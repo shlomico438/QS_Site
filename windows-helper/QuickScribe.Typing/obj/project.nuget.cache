@@ -1,8 +1,13 @@
 {
   "version": 2,
-  "dgSpecHash": "cw4vizu+Z8g=",
+  "dgSpecHash": "yTDxF4WMtwg=",
   "success": true,
   "projectFilePath": "C:\\Work\\QuickScribe\\Site\\windows-helper\\QuickScribe.Typing\\QuickScribe.Typing.csproj",
-  "expectedPackageFiles": [],
+  "expectedPackageFiles": [
+    "C:\\Users\\User\\AppData\\Local\\Temp\\cursor-sandbox-cache\\803b334aaae20cbff6ec1d8e1f1a4714\\nuget\\microsoft.net.illink.tasks\\8.0.34\\microsoft.net.illink.tasks.8.0.34.nupkg.sha512",
+    "C:\\Users\\User\\AppData\\Local\\Temp\\cursor-sandbox-cache\\803b334aaae20cbff6ec1d8e1f1a4714\\nuget\\microsoft.netcore.app.runtime.win-x64\\8.0.34\\microsoft.netcore.app.runtime.win-x64.8.0.34.nupkg.sha512",
+    "C:\\Users\\User\\AppData\\Local\\Temp\\cursor-sandbox-cache\\803b334aaae20cbff6ec1d8e1f1a4714\\nuget\\microsoft.windowsdesktop.app.runtime.win-x64\\8.0.34\\microsoft.windowsdesktop.app.runtime.win-x64.8.0.34.nupkg.sha512",
+    "C:\\Users\\User\\AppData\\Local\\Temp\\cursor-sandbox-cache\\803b334aaae20cbff6ec1d8e1f1a4714\\nuget\\microsoft.aspnetcore.app.runtime.win-x64\\8.0.34\\microsoft.aspnetcore.app.runtime.win-x64.8.0.34.nupkg.sha512"
+  ],
   "logs": []
 }

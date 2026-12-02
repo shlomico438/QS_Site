@@ -882,7 +882,7 @@
     ]
   },
   "packageFolders": {
-    "C:\\Users\\User\\AppData\\Local\\Temp\\cursor-sandbox-cache\\17c3db4fb6ba91ba1a45d1142447ade4\\nuget": {}
+    "C:\\Users\\User\\AppData\\Local\\Temp\\cursor-sandbox-cache\\803b334aaae20cbff6ec1d8e1f1a4714\\nuget": {}
   },
   "project": {
     "version": "1.0.0",
@@ -890,7 +890,7 @@
       "projectUniqueName": "C:\\Work\\QuickScribe\\Site\\windows-helper\\QuickScribe.Typing.Tests\\QuickScribe.Typing.Tests.csproj",
       "projectName": "QuickScribe.Typing.Tests",
       "projectPath": "C:\\Work\\QuickScribe\\Site\\windows-helper\\QuickScribe.Typing.Tests\\QuickScribe.Typing.Tests.csproj",
-      "packagesPath": "C:\\Users\\User\\AppData\\Local\\Temp\\cursor-sandbox-cache\\17c3db4fb6ba91ba1a45d1142447ade4\\nuget",
+      "packagesPath": "C:\\Users\\User\\AppData\\Local\\Temp\\cursor-sandbox-cache\\803b334aaae20cbff6ec1d8e1f1a4714\\nuget",
       "outputPath": "C:\\Work\\QuickScribe\\Site\\windows-helper\\QuickScribe.Typing.Tests\\obj\\",
       "projectStyle": "PackageReference",
       "configFilePaths": [

@@ -1,5 +1,6 @@
-**/bin/
-**/obj/
-*.user
-*.suo
+bin/
+obj/
 .vs/
+*.user
+installer/dist/
+installer/publish/

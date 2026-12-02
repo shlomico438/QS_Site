@@ -12,4 +12,10 @@
   <ItemGroup Condition=" '$(ExcludeRestorePackageImports)' != 'true' ">
     <SourceRoot Include="C:\Users\User\AppData\Local\Temp\cursor-sandbox-cache\803b334aaae20cbff6ec1d8e1f1a4714\nuget\" />
   </ItemGroup>
+  <ImportGroup Condition=" '$(ExcludeRestorePackageImports)' != 'true' ">
+    <Import Project="$(NuGetPackageRoot)\microsoft.net.illink.tasks\8.0.34\build\Microsoft.NET.ILLink.Tasks.props" Condition="Exists('$(NuGetPackageRoot)\microsoft.net.illink.tasks\8.0.34\build\Microsoft.NET.ILLink.Tasks.props')" />
+  </ImportGroup>
+  <PropertyGroup Condition=" '$(ExcludeRestorePackageImports)' != 'true' ">
+    <PkgMicrosoft_NET_ILLink_Tasks Condition=" '$(PkgMicrosoft_NET_ILLink_Tasks)' == '' ">C:\Users\User\AppData\Local\Temp\cursor-sandbox-cache\803b334aaae20cbff6ec1d8e1f1a4714\nuget\microsoft.net.illink.tasks\8.0.34</PkgMicrosoft_NET_ILLink_Tasks>
+  </PropertyGroup>
 </Project>

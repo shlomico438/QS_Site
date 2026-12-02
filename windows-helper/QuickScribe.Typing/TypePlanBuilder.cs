@@ -67,11 +67,11 @@ public sealed class TypePlanBuilder
                 if (_options.UseEnterForNewlines)
                     plan.Add(TypeAction.VirtualKey(VkReturn));
                 else
-                    plan.Add(TypeAction.VirtualKey(VkSpace));
+                    AppendSpace(plan);
             }
             else if (ch == ' ')
             {
-                plan.Add(TypeAction.VirtualKey(VkSpace));
+                AppendSpace(plan);
             }
             else if (HebrewLayoutMap.IsHebrewLetter(ch))
             {
@@ -124,6 +124,24 @@ public sealed class TypePlanBuilder
                 plan.Add(TypeAction.Pause(_options.ChunkPauseMs));
             }
         }
+    }
+
+    /// <summary>
+    /// Local apps accept VK_SPACE. Citrix/Clicks often swallows it between scancode
+    /// letters, so the spacebar scancode is sent instead, with a short gap so the
+    /// next letter does not overtake it.
+    /// </summary>
+    private void AppendSpace(List<TypeAction> plan)
+    {
+        if (_options.UseUnicodeForHebrew)
+        {
+            plan.Add(TypeAction.VirtualKey(VkSpace));
+            return;
+        }
+
+        plan.Add(TypeAction.Scan(HebrewLayoutMap.SpaceScan));
+        if (_options.SwitchDelayMs > 0)
+            plan.Add(TypeAction.Pause(15));
     }
 
     private static bool IsNeutral(char ch) =>

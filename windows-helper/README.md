@@ -16,8 +16,10 @@ Citrix-safe medical overlay: record → upload/gaps/finalize → type into Click
 Small always-on-top bar so most of the Citrix window stays visible. Collapsed by
 default (Start / Stop only); expand ▾ for transcript preview and settings.
 
+Run the commands below from this folder. In the private site checkout, that folder is `windows-helper`.
+
 ```powershell
-dotnet run --project windows-helper/QuickScribe.Overlay
+dotnet run --project QuickScribe.Overlay
 ```
 
 Flow: focus a Clicks/Notepad field → **הקלטה** → speak → **תמלול חי** types into
@@ -42,10 +44,10 @@ http://127.0.0.1:17864/oauth/callback
 Builds a self-contained Setup.exe (no .NET install required on the target PC):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File windows-helper/installer/build.ps1
+powershell -ExecutionPolicy Bypass -File installer/build.ps1
 ```
 
-Output goes to `windows-helper/installer/dist/`:
+Output goes to `installer/dist/`:
 
 - `QuickScribeMedicalHelper-Setup-0.1.0.exe` — double-click install (per-user, no admin)
 - `QuickScribeMedicalHelper-Portable-0.1.0.zip` — unzip and run `QuickScribe.Overlay.exe`
@@ -55,17 +57,16 @@ Requires [Inno Setup](https://jrsoftware.org/isinfo.php) for the `.exe` installe
 ## Unit tests
 
 ```powershell
-cd windows-helper
 dotnet test
 ```
 
 ## Live test (Notepad or Clicks via Citrix)
 
 1. Open Notepad (or a Clicks field in Citrix) and click into it.
-2. From the Site repo root:
+2. From this folder:
 
 ```powershell
-dotnet run --project windows-helper/QuickScribe.Typing.Harness -- --delay-ms 5000 --text "שלום amoxicillin"
+dotnet run --project QuickScribe.Typing.Harness -- --delay-ms 5000 --text "שלום amoxicillin"
 ```
 
 3. Within 5 seconds, click into Notepad. Esc aborts.

@@ -63,8 +63,34 @@ public class TypePlanBuilderTests
     public void Newline_defaults_to_space_not_enter()
     {
         var plan = new TypePlanBuilder(FastHe()).Build("a\nb");
-        Assert.Contains(plan, a => a.Kind == TypeActionKind.VirtualKey && a.Code == TypePlanBuilder.VkSpace);
+        Assert.Contains(plan, a => a.Kind == TypeActionKind.ScanCode && a.Code == HebrewLayoutMap.SpaceScan);
         Assert.DoesNotContain(plan, a => a.Kind == TypeActionKind.VirtualKey && a.Code == TypePlanBuilder.VkReturn);
+    }
+
+    [Fact]
+    public void Citrix_space_is_a_scancode_with_a_gap_before_the_next_letter()
+    {
+        var opts = new TypePlanOptions
+        {
+            FieldsStartIn = KeyboardLayoutKind.Hebrew,
+            StartDelayMs = 0,
+            SwitchDelayMs = 45,
+            ChunkSize = 0,
+            UseUnicodeForHebrew = false,
+        };
+        var plan = new TypePlanBuilder(opts).Build("\u05D0 \u05D1");
+        var space = Assert.Single(plan, a => a.Kind == TypeActionKind.ScanCode && a.Code == HebrewLayoutMap.SpaceScan);
+        var spaceAt = plan.ToList().IndexOf(space);
+        Assert.Equal(TypeActionKind.Pause, plan[spaceAt + 1].Kind);
+        Assert.Equal(15, plan[spaceAt + 1].Milliseconds);
+    }
+
+    [Fact]
+    public void Local_mode_still_types_space_as_virtual_key()
+    {
+        var plan = new TypePlanBuilder(FastHe(unicodeHebrew: true)).Build("a b");
+        Assert.Contains(plan, a => a.Kind == TypeActionKind.VirtualKey && a.Code == TypePlanBuilder.VkSpace);
+        Assert.DoesNotContain(plan, a => a.Kind == TypeActionKind.ScanCode && a.Code == HebrewLayoutMap.SpaceScan);
     }
 
     [Fact]

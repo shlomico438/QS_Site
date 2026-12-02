@@ -38,6 +38,9 @@ public static class HebrewLayoutMap
         ['\u05E5'] = 0x34, // ץ
     };
 
+    /// <summary>Spacebar (set-1 scancode). Citrix drops VK_SPACE often enough to glue words.</summary>
+    public const ushort SpaceScan = 0x39;
+
     /// <summary>Period / full stop while Hebrew layout is active (AHK sc035).</summary>
     public const ushort HebrewPeriodScan = 0x35;
 

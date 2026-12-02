@@ -51,7 +51,10 @@ public sealed class SendInputSink : IInputSink
 
     public void SendScanCode(ushort scanCode)
     {
-        ActivateOsLayout(KeyboardLayoutKind.Hebrew);
+        // Space is layout-independent. Forcing Hebrew here switches away from English
+        // mid-sentence and is the moment Citrix drops the following word gap.
+        if (scanCode != HebrewLayoutMap.SpaceScan)
+            ActivateOsLayout(KeyboardLayoutKind.Hebrew);
         Send(MakeScan(scanCode, keyUp: false), MakeScan(scanCode, keyUp: true));
     }
 

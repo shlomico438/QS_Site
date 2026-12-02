@@ -7,6 +7,3 @@ C:\Work\QuickScribe\Site\windows-helper\QuickScribe.Typing\obj\Release\net8.0-wi
 C:\Work\QuickScribe\Site\windows-helper\QuickScribe.Typing\obj\Release\net8.0-windows\QuickScribe.Typing.dll
 C:\Work\QuickScribe\Site\windows-helper\QuickScribe.Typing\obj\Release\net8.0-windows\refint\QuickScribe.Typing.dll
 C:\Work\QuickScribe\Site\windows-helper\QuickScribe.Typing\obj\Release\net8.0-windows\ref\QuickScribe.Typing.dll
-c:\Work\QuickScribe\Site\windows-helper\QuickScribe.Typing\bin\Release\net8.0-windows\QuickScribe.Typing.pdb
-c:\Work\QuickScribe\Site\windows-helper\QuickScribe.Typing\obj\Release\net8.0-windows\QuickScribe.Typing.sourcelink.json
-c:\Work\QuickScribe\Site\windows-helper\QuickScribe.Typing\obj\Release\net8.0-windows\QuickScribe.Typing.pdb
