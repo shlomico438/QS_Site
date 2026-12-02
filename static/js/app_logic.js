@@ -12422,7 +12422,7 @@ async function createJobOnUpload({ jobId, s3Key, displayName, patientName, patie
         try {
             const { data: existing } = await supabase
                 .from('jobs')
-                .select('id')
+                .select('id,user_name,user_email,credit_minutes_used')
                 .eq('runpod_job_id', jobId)
                 .eq('user_id', user.id)
                 .order('created_at', { ascending: false })
@@ -12432,6 +12432,26 @@ async function createJobOnUpload({ jobId, s3Key, displayName, patientName, patie
                 localStorage.setItem('lastJobDbId', existing.id);
                 if (typeof isMedicalModeEnabled === 'function' && isMedicalModeEnabled()) {
                     qsBindMedicalSessionJobDbId(existing.id);
+                }
+                const identityPatch = { updated_at: new Date().toISOString() };
+                if (user_name && !existing.user_name) identityPatch.user_name = user_name;
+                if (user_email && !existing.user_email) identityPatch.user_email = user_email;
+                if (
+                    (existing.credit_minutes_used == null || existing.credit_minutes_used === '')
+                    && Number.isFinite(durationSec)
+                    && durationSec > 0
+                ) {
+                    identityPatch.file_duration_sec = durationSec;
+                    identityPatch.credit_minutes_used = Math.max(1, Math.ceil(durationSec / 60));
+                }
+                if (Object.keys(identityPatch).length > 1) {
+                    const { error: identityError } = await supabase
+                        .from('jobs')
+                        .update(identityPatch)
+                        .eq('id', existing.id);
+                    if (identityError) {
+                        console.warn('[qs] job identity patch failed', identityError);
+                    }
                 }
                 return existing.id;
             }

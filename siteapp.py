@@ -10855,6 +10855,124 @@ def medical_app_he():
     return redirect(target, code=301)
 
 
+_HELPER_SETUP_KEY_RE = re.compile(
+    r"^download/QuickScribeMedicalHelper-Setup-(\d+)\.(\d+)\.(\d+)\.exe$"
+)
+_HELPER_LATEST_CACHE = {"at": 0.0, "value": None}
+_HELPER_LATEST_LOCK = threading.Lock()
+MEDICAL_HELPER_DOWNLOAD_URL = "https://www.getquickscribe.com/download/medical-helper"
+
+
+def _helper_setup_version_key(object_key):
+    """(major, minor, patch) for a versioned helper setup object, else None."""
+    match = _HELPER_SETUP_KEY_RE.match(str(object_key or "").strip())
+    if not match:
+        return None
+    return tuple(int(part) for part in match.groups())
+
+
+def _latest_helper_setup_key(keys):
+    """Highest X.Y.Z among download/QuickScribeMedicalHelper-Setup-X.Y.Z.exe keys."""
+    best_key = None
+    best_version = None
+    for key in keys or []:
+        version = _helper_setup_version_key(key)
+        if version is None:
+            continue
+        if best_version is None or version > best_version:
+            best_key = str(key).strip()
+            best_version = version
+    return best_key
+
+
+def _medical_helper_latest_object():
+    """Newest helper installer in the R2 bucket. Cached for one minute."""
+    now = time.time()
+    with _HELPER_LATEST_LOCK:
+        cached = _HELPER_LATEST_CACHE.get("value")
+        if cached and (now - float(_HELPER_LATEST_CACHE.get("at") or 0)) < 60:
+            return cached
+    bucket = _standard_s3_bucket_name()
+    if not bucket or not _r2_configured():
+        return None
+    try:
+        client = _s3_boto_client(bucket=bucket, read_timeout=20)
+        keys = []
+        token = None
+        while True:
+            kwargs = {
+                "Bucket": bucket,
+                "Prefix": "download/QuickScribeMedicalHelper-Setup-",
+                "MaxKeys": 100,
+            }
+            if token:
+                kwargs["ContinuationToken"] = token
+            resp = client.list_objects_v2(**kwargs)
+            for item in resp.get("Contents") or []:
+                key = str((item or {}).get("Key") or "").strip()
+                if key:
+                    keys.append(key)
+            if not resp.get("IsTruncated"):
+                break
+            token = resp.get("NextContinuationToken")
+            if not token:
+                break
+    except Exception:
+        logging.exception("medical helper installer lookup failed")
+        return None
+    object_key = _latest_helper_setup_key(keys)
+    version = _helper_setup_version_key(object_key)
+    if not object_key or not version:
+        return None
+    found = {
+        "key": object_key,
+        "version": ".".join(str(part) for part in version),
+        "filename": object_key.rsplit("/", 1)[-1],
+    }
+    with _HELPER_LATEST_LOCK:
+        _HELPER_LATEST_CACHE["at"] = time.time()
+        _HELPER_LATEST_CACHE["value"] = found
+    return found
+
+
+@app.route("/download/medical-helper/version")
+def download_medical_helper_version():
+    """Permanent version check for installed helpers. Latest object under download/."""
+    found = _medical_helper_latest_object()
+    if not found:
+        return jsonify({"error": "installer_not_found"}), 404
+    return jsonify({
+        "version": found["version"],
+        "filename": found["filename"],
+        "url": MEDICAL_HELPER_DOWNLOAD_URL,
+    })
+
+
+@app.route("/download/medical-helper")
+def download_medical_helper():
+    """Permanent customer link. Redirects to the newest setup file in R2."""
+    found = _medical_helper_latest_object()
+    if not found:
+        return jsonify({"error": "installer_not_found"}), 404
+    bucket = _standard_s3_bucket_name()
+    try:
+        client = _s3_boto_client(bucket=bucket, read_timeout=20)
+        url = client.generate_presigned_url(
+            "get_object",
+            Params={
+                "Bucket": bucket,
+                "Key": found["key"],
+                "ResponseContentType": "application/octet-stream",
+                "ResponseContentDisposition": 'attachment; filename="%s"' % found["filename"],
+            },
+            ExpiresIn=900,
+        )
+    except Exception:
+        logging.exception("medical helper installer presign failed")
+        return jsonify({"error": "installer_unavailable"}), 503
+    return redirect(url, code=302)
+
+
 @app.route('/favicon.ico')
 def favicon_ico():
     """Browsers request /favicon.ico by default; base.html uses images/favicon.png."""
@@ -11686,6 +11804,16 @@ def _get_job_timings_from_db(runpod_job_id: str, user_id: str = None) -> dict:
     return {}
 
 
+def _jobs_auth_identity(user_id):
+    """Display name and email for jobs.user_name / jobs.user_email."""
+    auth_user = _supabase_admin_get_user(user_id)
+    if not isinstance(auth_user, dict):
+        return None, None
+    name = _user_display_name_from_auth_payload(auth_user)
+    email = str(_auth_user_email(auth_user) or '').strip() or None
+    return name, email
+
+
 def _jobs_ensure_medical_row(
     user_id,
     runpod_job_id,
@@ -11715,9 +11843,14 @@ def _jobs_ensure_medical_row(
     if not supabase_url or not service_key:
         return None
 
+    if not user_email or not user_name:
+        auth_name, auth_email = _jobs_auth_identity(uid)
+        user_name = user_name or auth_name
+        user_email = user_email or auth_email
+
     rows = _get_job_rows_by_runpod_job_id(
         jid,
-        select="id,user_id,input_s3_key,status,metadata",
+        select="id,user_id,input_s3_key,status,metadata,user_name,user_email,credit_minutes_used",
     )
     owned = None
     for row in rows or []:
@@ -11754,9 +11887,9 @@ def _jobs_ensure_medical_row(
         'status': str(status or 'uploaded'),
         'type': 'transcription',
     }
-    if user_email:
+    if user_email and not str((owned or {}).get('user_email') or '').strip():
         patch['user_email'] = str(user_email).strip()
-    if user_name:
+    if user_name and not str((owned or {}).get('user_name') or '').strip():
         patch['user_name'] = str(user_name).strip()
     try:
         dur = float(duration_sec or 0)
@@ -11767,6 +11900,9 @@ def _jobs_ensure_medical_row(
         md['file_duration_sec'] = dur
         md['credit_file_duration_sec'] = dur
         patch['metadata'] = md
+        minutes_used = _credit_minutes_from_duration(dur)
+        if minutes_used > 0 and (owned or {}).get('credit_minutes_used') is None:
+            patch['credit_minutes_used'] = float(minutes_used)
 
     headers = {**_supabase_service_headers(service_key), 'Prefer': 'return=representation'}
     try:
@@ -15512,6 +15648,57 @@ def api_medical_client_v1_process():
     )
     payload['processingMs'] = int(round((time.time() - started) * 1000))
     return jsonify(payload), 200
+
+
+@app.route('/api/medical/client/v1/record_visit', methods=['POST'])
+def api_medical_client_v1_record_visit():
+    """Write the signed-in user and billed minutes onto a medical jobs row.
+
+    The Windows helper keeps a live transcript without the browser insert that
+    normally fills user_name, user_email, and credit_minutes_used.
+    """
+    data = request.get_json(silent=True) or {}
+    user_id, error_response = _medical_client_require_access(data)
+    if error_response:
+        return error_response
+    job_id = str(data.get('jobId') or data.get('job_id') or '').strip()
+    s3_key = str(data.get('s3Key') or data.get('s3_key') or '').strip()
+    try:
+        duration_sec = float(data.get('durationSec') or data.get('duration_sec') or 0)
+    except (TypeError, ValueError):
+        duration_sec = 0.0
+    if not job_id or not s3_key:
+        return jsonify({'error': 'jobId and s3Key required'}), 400
+    if duration_sec < 0:
+        duration_sec = 0.0
+    name, email = _jobs_auth_identity(user_id)
+    job_db_id = _jobs_ensure_medical_row(
+        user_id,
+        job_id,
+        s3_key,
+        status='processed' if duration_sec > 0 else 'uploaded',
+        duration_sec=duration_sec,
+        user_name=name,
+        user_email=email,
+    )
+    if duration_sec > 0:
+        _record_completed_medical_usage(
+            user_id,
+            job_id,
+            duration_sec=duration_sec,
+            input_s3_key=s3_key,
+            bucket=str(data.get('bucket') or '').strip() or None,
+            pending_info={'is_medical': True, 'credit_file_duration_sec': duration_sec},
+        )
+    minutes = _credit_minutes_from_duration(duration_sec) if duration_sec > 0 else 0
+    return jsonify({
+        'ok': bool(job_db_id),
+        'jobId': job_id,
+        'jobsDbId': job_db_id,
+        'user_name': name,
+        'user_email': email,
+        'credit_minutes_used': minutes or None,
+    }), 200
 
 
 @app.route('/api/medical/client/v1/finalize', methods=['POST'])

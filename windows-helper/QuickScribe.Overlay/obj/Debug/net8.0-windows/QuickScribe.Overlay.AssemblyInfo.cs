@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("QuickScribe")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("0.1.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("0.1.0+64ead466211284d142d148b0825db75c5c29a116")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("0.1.0")]
 [assembly: System.Reflection.AssemblyProductAttribute("QuickScribe Medical Helper")]
 [assembly: System.Reflection.AssemblyTitleAttribute("QuickScribe.Overlay")]
 [assembly: System.Reflection.AssemblyVersionAttribute("0.1.0.0")]

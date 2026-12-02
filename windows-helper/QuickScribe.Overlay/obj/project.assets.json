@@ -758,7 +758,7 @@
     ]
   },
   "packageFolders": {
-    "C:\\Users\\User\\AppData\\Local\\Temp\\cursor-sandbox-cache\\d0b71c9fed9e9574663f124c9a1d73f7\\nuget": {}
+    "C:\\Users\\User\\AppData\\Local\\Temp\\cursor-sandbox-cache\\803b334aaae20cbff6ec1d8e1f1a4714\\nuget": {}
   },
   "project": {
     "version": "0.1.0",
@@ -766,7 +766,7 @@
       "projectUniqueName": "C:\\Work\\QuickScribe\\Site\\windows-helper\\QuickScribe.Overlay\\QuickScribe.Overlay.csproj",
       "projectName": "QuickScribe.Overlay",
       "projectPath": "C:\\Work\\QuickScribe\\Site\\windows-helper\\QuickScribe.Overlay\\QuickScribe.Overlay.csproj",
-      "packagesPath": "C:\\Users\\User\\AppData\\Local\\Temp\\cursor-sandbox-cache\\d0b71c9fed9e9574663f124c9a1d73f7\\nuget",
+      "packagesPath": "C:\\Users\\User\\AppData\\Local\\Temp\\cursor-sandbox-cache\\803b334aaae20cbff6ec1d8e1f1a4714\\nuget",
       "outputPath": "C:\\Work\\QuickScribe\\Site\\windows-helper\\QuickScribe.Overlay\\obj\\",
       "projectStyle": "PackageReference",
       "configFilePaths": [

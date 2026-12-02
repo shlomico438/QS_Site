@@ -4,13 +4,13 @@
     <RestoreSuccess Condition=" '$(RestoreSuccess)' == '' ">True</RestoreSuccess>
     <RestoreTool Condition=" '$(RestoreTool)' == '' ">NuGet</RestoreTool>
     <ProjectAssetsFile Condition=" '$(ProjectAssetsFile)' == '' ">$(MSBuildThisFileDirectory)project.assets.json</ProjectAssetsFile>
-    <NuGetPackageRoot Condition=" '$(NuGetPackageRoot)' == '' ">$(UserProfile)\AppData\Local\Temp\cursor-sandbox-cache\d0b71c9fed9e9574663f124c9a1d73f7\nuget</NuGetPackageRoot>
-    <NuGetPackageFolders Condition=" '$(NuGetPackageFolders)' == '' ">C:\Users\User\AppData\Local\Temp\cursor-sandbox-cache\d0b71c9fed9e9574663f124c9a1d73f7\nuget</NuGetPackageFolders>
+    <NuGetPackageRoot Condition=" '$(NuGetPackageRoot)' == '' ">$(UserProfile)\AppData\Local\Temp\cursor-sandbox-cache\17c3db4fb6ba91ba1a45d1142447ade4\nuget</NuGetPackageRoot>
+    <NuGetPackageFolders Condition=" '$(NuGetPackageFolders)' == '' ">C:\Users\User\AppData\Local\Temp\cursor-sandbox-cache\17c3db4fb6ba91ba1a45d1142447ade4\nuget</NuGetPackageFolders>
     <NuGetProjectStyle Condition=" '$(NuGetProjectStyle)' == '' ">PackageReference</NuGetProjectStyle>
     <NuGetToolVersion Condition=" '$(NuGetToolVersion)' == '' ">6.11.2</NuGetToolVersion>
   </PropertyGroup>
   <ItemGroup Condition=" '$(ExcludeRestorePackageImports)' != 'true' ">
-    <SourceRoot Include="C:\Users\User\AppData\Local\Temp\cursor-sandbox-cache\d0b71c9fed9e9574663f124c9a1d73f7\nuget\" />
+    <SourceRoot Include="C:\Users\User\AppData\Local\Temp\cursor-sandbox-cache\17c3db4fb6ba91ba1a45d1142447ade4\nuget\" />
   </ItemGroup>
   <ImportGroup Condition=" '$(ExcludeRestorePackageImports)' != 'true' ">
     <Import Project="$(NuGetPackageRoot)\xunit.runner.visualstudio\2.8.2\build\net6.0\xunit.runner.visualstudio.props" Condition="Exists('$(NuGetPackageRoot)\xunit.runner.visualstudio\2.8.2\build\net6.0\xunit.runner.visualstudio.props')" />
@@ -20,6 +20,6 @@
     <Import Project="$(NuGetPackageRoot)\microsoft.net.test.sdk\17.11.1\build\netcoreapp3.1\Microsoft.NET.Test.Sdk.props" Condition="Exists('$(NuGetPackageRoot)\microsoft.net.test.sdk\17.11.1\build\netcoreapp3.1\Microsoft.NET.Test.Sdk.props')" />
   </ImportGroup>
   <PropertyGroup Condition=" '$(ExcludeRestorePackageImports)' != 'true' ">
-    <Pkgxunit_analyzers Condition=" '$(Pkgxunit_analyzers)' == '' ">C:\Users\User\AppData\Local\Temp\cursor-sandbox-cache\d0b71c9fed9e9574663f124c9a1d73f7\nuget\xunit.analyzers\1.16.0</Pkgxunit_analyzers>
+    <Pkgxunit_analyzers Condition=" '$(Pkgxunit_analyzers)' == '' ">C:\Users\User\AppData\Local\Temp\cursor-sandbox-cache\17c3db4fb6ba91ba1a45d1142447ade4\nuget\xunit.analyzers\1.16.0</Pkgxunit_analyzers>
   </PropertyGroup>
 </Project>

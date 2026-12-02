@@ -9,8 +9,8 @@ setlocal EnableExtensions EnableDelayedExpansion
 ::   deploy.bat "commit message"
 ::   deploy.bat "commit message" default quickscribe-site
 ::
-:: With a commit message: stages all changes, commits, then deploys.
-:: With no message: deploys only (no commit). Does not pause at the end.
+:: With a commit message: stages all changes, commits, pushes, then deploys.
+:: With no message: deploys only (no commit, no push). Does not pause at the end.
 
 set AWS_REGION=eu-north-1
 set AWS_ACCOUNT_ID=760351563015
@@ -46,6 +46,12 @@ if not "%COMMIT_MSG%"=="" (
             exit /b 1
         )
         echo Commit created.
+        git push origin HEAD
+        if errorlevel 1 (
+            echo Error: git push failed.
+            exit /b 1
+        )
+        echo Pushed.
     )
 )
 

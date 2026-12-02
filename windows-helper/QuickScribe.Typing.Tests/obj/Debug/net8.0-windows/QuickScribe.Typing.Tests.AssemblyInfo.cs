@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("QuickScribe.Typing.Tests")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+122bf9d558a8e6c988fb32de057a6ffe8417bb93")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+8aaf3a0582a0a79134e692a22c71fa20ec63843c")]
 [assembly: System.Reflection.AssemblyProductAttribute("QuickScribe.Typing.Tests")]
 [assembly: System.Reflection.AssemblyTitleAttribute("QuickScribe.Typing.Tests")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]
