@@ -1820,10 +1820,9 @@ function qsMedicalSyncPlanPrices(root) {
     if (!root || !root.querySelectorAll) return;
     const isEn = qsMedicalIsEnglish();
     const interval = qsMedicalSelectedInterval(root);
-    root.querySelectorAll('[data-price-year]').forEach((el) => {
-        const next = interval === 'year'
-            ? el.getAttribute('data-price-year')
-            : el.getAttribute('data-price-month');
+    const lang = isEn ? 'en' : 'he';
+    root.querySelectorAll('.medical-plan-amount').forEach((el) => {
+        const next = el.getAttribute(interval === 'year' ? `data-price-year-${lang}` : `data-price-month-${lang}`);
         if (next) el.textContent = next;
     });
     root.querySelectorAll('[data-note-year-he]').forEach((el) => {
@@ -1842,8 +1841,8 @@ function qsMedicalSyncPlanPrices(root) {
         const per = Number(clinic.getAttribute(interval === 'year' ? 'data-year-per-seat' : 'data-month-per-seat') || 0);
         const amount = Math.round(per * seats).toLocaleString(isEn ? 'en-US' : 'he-IL');
         total.textContent = interval === 'year'
-            ? (isEn ? `${seats} doctors · ₪${amount} per year` : `${seats} רופאים · ₪${amount} לשנה`)
-            : (isEn ? `${seats} doctors · ₪${amount} per month` : `${seats} רופאים · ₪${amount} לחודש`);
+            ? (isEn ? `${seats} doctors · NIS ${amount} per year` : `${seats} רופאים · ₪${amount} לשנה`)
+            : (isEn ? `${seats} doctors · NIS ${amount} per month` : `${seats} רופאים · ₪${amount} לחודש`);
     }
 }
 

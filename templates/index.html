@@ -198,16 +198,38 @@ try {
         <section id="medical-onboarding-screen" class="medical-onboarding-screen" data-qs-locale-dir>
             <div class="medical-onboarding-hero">
                 <span class="medical-onboarding-kicker">QuickScribe Medical</span>
-                <h1 data-i18n="medical_onboarding_hero_title">{% if qs_is_en %}AI Documentation for Healthcare Professionals{% else %}תיעוד AI לאנשי מקצוע בתחום הבריאות{% endif %}</h1>
+                <h1 data-i18n="medical_onboarding_hero_title">{% if qs_is_en %}AI Summaries written in your style, not someone else's template{% else %}סיכום קליני בסגנון שלך, ובתבנית&nbsp;שלך{% endif %}</h1>
                 <p data-i18n="medical_onboarding_hero_sub">
-                    {% if qs_is_en %}Secure clinical transcription and summary for physicians, psychologists, occupational therapists, physiotherapists, speech therapists, and other healthcare professionals.{% else %}תמלול וסיכום קליני מאובטח לרופאים, פסיכולוגים, מרפאים בעיסוק, פיזיותרפיסטים, קלינאי תקשורת ואנשי מקצוע נוספים בתחום הבריאות.{% endif %}
+                    {% if qs_is_en %}QuickScribe learns each doctor's templates and summary style, and produces visit summaries that read the way you would have written them.{% else %}QuickScribe לומדת את התבניות ואת סגנון הסיכום של כל רופא, ומפיקה סיכומי ביקור שנקראים כפי שהייתם כותבים אותם.{% endif %}
                 </p>
                 <div class="medical-trust-row" aria-label="{% if qs_is_en %}Medical product benefits{% else %}יתרונות המוצר הרפואי{% endif %}">
                     <span data-i18n="medical_onboarding_trust_trial">{% if qs_is_en %}7-day pilot{% else %}פיילוט ל-7 ימים{% endif %}</span>
-                    <span data-i18n="medical_onboarding_trust_hours">{% if qs_is_en %}30 transcription hours{% else %}30 שעות תמלול{% endif %}</span>
                     <span data-i18n="medical_onboarding_trust_no_card">{% if qs_is_en %}No credit card required{% else %}ללא כרטיס אשראי{% endif %}</span>
                 </div>
             </div>
+
+            <div class="medical-style-points">
+                <article class="medical-style-point">
+                    <h2 data-i18n="medical_style_generic_title">{% if qs_is_en %}No generic template.{% else %}בלי תבנית גנרית.{% endif %}</h2>
+                    <p data-i18n="medical_style_generic_body">{% if qs_is_en %}Most tools give you a handful of fixed templates and you adapt to them. QuickScribe adapts to you.{% else %}רוב הכלים נותנים קומץ תבניות קבועות, ואתם מתאימים את עצמכם אליהן. QuickScribe מתאימה את עצמה אליכם.{% endif %}</p>
+                </article>
+                <article class="medical-style-point">
+                    <h2 data-i18n="medical_style_first_title">{% if qs_is_en %}Learns from your very first visit.{% else %}לומדת כבר מהביקור הראשון.{% endif %}</h2>
+                    <p data-i18n="medical_style_first_body">{% if qs_is_en %}QuickScribe picks up your template on the first summary, and if you use more than one, it learns them all.{% else %}QuickScribe קולטת את התבנית כבר בסיכום הראשון, ואם אתם עובדים עם יותר מתבנית אחת, היא לומדת את כולן.{% endif %}</p>
+                </article>
+                <article class="medical-style-point">
+                    <h2 data-i18n="medical_style_mimic_title">{% if qs_is_en %}Mimics your style.{% else %}מחקה את הסגנון שלכם.{% endif %}</h2>
+                    <p data-i18n="medical_style_mimic_body">{% if qs_is_en %}Length, phrasing and level of detail, so there is less to edit before you paste into the chart.{% else %}אורך, ניסוח ורמת פירוט, כך שנשאר פחות לערוך לפני ההדבקה לתיק.{% endif %}</p>
+                </article>
+            </div>
+
+            <aside class="medical-helper-promo">
+                <div class="medical-helper-promo-copy">
+                    <h2 data-i18n="medical_helper_title">{% if qs_is_en %}New in beta: dictate straight into your forms.{% else %}חדש בבטא: הכתבה ישירות לטפסים שלך.{% endif %}</h2>
+                    <p data-i18n="medical_helper_sub">{% if qs_is_en %}No copy and paste. The text goes directly into the form fields.{% else %}בלי העתקה והדבקה, המלל נכנס ישירות לשדות הטופס.{% endif %}</p>
+                </div>
+                <a class="medical-helper-promo-btn" href="/download/medical-helper" data-i18n="medical_helper_cta">{% if qs_is_en %}Join the beta{% else %}הצטרף לבטא{% endif %}</a>
+            </aside>
 
             <div class="medical-onboarding-grid">
                 <div class="medical-activation-card" id="medical-activation-card">
@@ -220,7 +242,7 @@ try {
                     <button type="button" id="medical-open-login-btn" class="medical-secondary-cta" data-i18n="medical_onboarding_login_cta">
                         {% if qs_is_en %}I already have a medical account — Sign in{% else %}כבר יש לי חשבון רפואי — התחברות{% endif %}
                     </button>
-                    <small data-i18n="medical_onboarding_activate_note">{% if qs_is_en %}No payment details required. The pilot lasts 7 days and includes 30 transcription hours.{% else %}לא נדרשים פרטי תשלום. הפיילוט הוא ל-7 ימים וכולל 30 שעות תמלול.{% endif %}</small>
+                    <small data-i18n="medical_onboarding_activate_note">{% if qs_is_en %}No payment details required. The pilot lasts 7 days.{% else %}לא נדרשים פרטי תשלום. הפיילוט הוא ל-7 ימים.{% endif %}</small>
                 </div>
 
                 <div class="medical-security-card">
@@ -234,11 +256,17 @@ try {
                 </div>
             </div>
 
-            {% include 'snippets/medical_pricing_section.html' %}
             <p class="medical-aws-footnote" dir="auto" data-i18n="medical_aws_footnote">Built on AWS infrastructure</p>
         </section>
 
         <section id="medical-session-header">
+            <aside class="medical-helper-promo medical-helper-promo--session">
+                <div class="medical-helper-promo-copy">
+                    <h2 data-i18n="medical_helper_title">{% if qs_is_en %}New in beta: dictate straight into your forms.{% else %}חדש בבטא: הכתבה ישירות לטפסים שלך.{% endif %}</h2>
+                    <p data-i18n="medical_helper_sub">{% if qs_is_en %}No copy and paste. The text goes directly into the form fields.{% else %}בלי העתקה והדבקה, המלל נכנס ישירות לשדות הטופס.{% endif %}</p>
+                </div>
+                <a class="medical-helper-promo-btn" href="/download/medical-helper" data-i18n="medical_helper_cta">{% if qs_is_en %}Join the beta{% else %}הצטרף לבטא{% endif %}</a>
+            </aside>
             <div class="medical-session-header-main">
                 <h2 id="medical-session-title" data-i18n="medical_session_secure_recording">Secure medical recording session</h2>
                 <span id="medical-session-subtitle" class="medical-hipaa-badge" data-i18n="medical_session_hipaa_active">Clinical transcription with HIPAA mode active</span>

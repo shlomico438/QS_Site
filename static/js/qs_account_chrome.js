@@ -190,10 +190,11 @@
     }
 
     function qsShowGuestAccountChrome() {
+        const showFreeTier = !isMedicalEntryPage();
         const guestLine = document.getElementById('nav-guest-free-tier');
-        if (guestLine) guestLine.hidden = false;
+        if (guestLine) guestLine.hidden = !showFreeTier;
         const guestLineMobile = document.getElementById('nav-guest-free-tier-mobile');
-        if (guestLineMobile) guestLineMobile.hidden = false;
+        if (guestLineMobile) guestLineMobile.hidden = !showFreeTier;
         const signedIn = document.getElementById('nav-utility-signed-in');
         if (signedIn) signedIn.style.display = 'none';
         const credits = document.getElementById('nav-credit-balance');

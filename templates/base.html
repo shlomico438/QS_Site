@@ -318,7 +318,9 @@
                     </div>
                     {# Account balance / profile omitted from guest SSR; injected by qs_account_chrome.js after auth. #}
                     <span id="nav-credit-balance-host"></span>
+                    {% if not (medical_entry | default(false) or request.path.startswith('/medical') or request.path.startswith('/en/medical')) %}
                     <span id="nav-guest-free-tier" class="nav-guest-free-tier">30 דקות תמלול חינם בכל חודש</span>
+                    {% endif %}
                     <a href="{% if qs_is_en %}/en/legal{% else %}/legal{% endif %}" class="nav-utility-link nav-legal-link" data-i18n="footer_legal">{% if qs_is_en %}Terms &amp; Policy{% else %}תנאים ומדיניות{% endif %}</a>
                 </div>
                 <div class="navbar-utility-end" id="nav-utility-session">
@@ -385,7 +387,9 @@
                 <a href="{{ nav_blog_href }}" class="nav-item nav-blog-link" data-i18n="nav_blog">{% if qs_is_en %}Blog{% else %}בלוג{% endif %}</a>
                 <a href="{{ nav_contact_href }}" class="nav-item nav-contact-link" data-i18n="nav_contact">{% if qs_is_en %}Contact{% else %}צור קשר{% endif %}</a>
                 <a href="/personal" class="nav-item nav-cta-btn nav-cta-btn--mobile" id="nav-new-session-btn" data-i18n="nav_personal" hidden style="display:none;">Personal Area</a>
+                {% if not (medical_entry | default(false) or request.path.startswith('/medical') or request.path.startswith('/en/medical')) %}
                 <span id="nav-guest-free-tier-mobile" class="nav-guest-free-tier nav-guest-free-tier--mobile">30 דקות תמלול חינם בכל חודש</span>
+                {% endif %}
                 <span id="nav-mobile-signed-in-host"></span>
                 <button type="button" class="nav-item nav-auth-btn-mobile" id="nav-auth-btn-mobile" data-i18n="nav_sign_in">{% if qs_is_en %}Sign In{% else %}התחברות{% endif %}</button>
             </nav>
