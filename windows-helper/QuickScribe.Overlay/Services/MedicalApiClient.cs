@@ -23,21 +23,109 @@ internal sealed class VisitResult
     public string Recommendations { get; set; } = "";
 }
 
+internal enum SessionLink
+{
+    Accepted,
+    Rejected,
+    Unreachable,
+}
+
 internal sealed class MedicalApiClient
 {
     private readonly Func<string> _tokenProvider;
     private readonly Func<string> _apiBaseProvider;
     private readonly Func<CancellationToken, Task<bool>>? _refreshSession;
+    private readonly Action? _onSessionRejected;
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(4) };
 
     public MedicalApiClient(
         Func<string> tokenProvider,
         Func<string> apiBaseProvider,
-        Func<CancellationToken, Task<bool>>? refreshSession = null)
+        Func<CancellationToken, Task<bool>>? refreshSession = null,
+        Action? onSessionRejected = null)
     {
         _tokenProvider = tokenProvider;
         _apiBaseProvider = apiBaseProvider;
         _refreshSession = refreshSession;
+        _onSessionRejected = onSessionRejected;
+    }
+
+    /// <summary>
+    /// Asks the site whether this login is accepted. The saved email alone is not enough.
+    /// </summary>
+    public async Task<SessionLink> ProbeSessionAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            using var res = await SendAsync(
+                    HttpMethod.Get,
+                    "/api/medical/client/v1/config",
+                    null,
+                    ct,
+                    timeoutMs: 12_000)
+                .ConfigureAwait(false);
+            var code = (int)res.StatusCode;
+            if (code is >= 200 and < 300 or 403 or 428)
+                return SessionLink.Accepted;
+            if (code == 401)
+                return SessionLink.Rejected;
+            return SessionLink.Unreachable;
+        }
+        catch (Exception ex)
+        {
+            OverlayDebugLog.Write($"session probe failed: {ex.GetType().Name}: {ex.Message}");
+            return SessionLink.Unreachable;
+        }
+    }
+
+    public async Task<string> ReportMicEventAsync(
+        string cause,
+        string phase,
+        string? deviceLabel,
+        string sessionId,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            var payload = new Dictionary<string, object?>
+            {
+                ["cause"] = cause,
+                ["phase"] = phase,
+                ["browser_family"] = "other",
+                ["os_family"] = "windows",
+                ["device_label"] = string.IsNullOrWhiteSpace(deviceLabel) ? null : deviceLabel.Trim(),
+                ["session_id"] = sessionId,
+            };
+            using var res = await SendAsync(HttpMethod.Post, "/api/medical/mic-event", payload, ct, timeoutMs: 8_000)
+                .ConfigureAwait(false);
+            if (!res.IsSuccessStatusCode)
+                return "";
+            using var doc = await ReadJson(res, ct).ConfigureAwait(false);
+            return doc.RootElement.TryGetProperty("id", out var id) ? (id.GetString() ?? "") : "";
+        }
+        catch (Exception ex)
+        {
+            OverlayDebugLog.Write($"mic event failed: {ex.GetType().Name}: {ex.Message}");
+            return "";
+        }
+    }
+
+    public async Task ReportMicRecoveryAsync(string eventId, int recoverySeconds, CancellationToken ct = default)
+    {
+        try
+        {
+            using var res = await SendAsync(
+                    HttpMethod.Post,
+                    $"/api/medical/mic-event/{eventId}/recovered",
+                    new Dictionary<string, object?> { ["recovery_seconds"] = recoverySeconds },
+                    ct,
+                    timeoutMs: 8_000)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            OverlayDebugLog.Write($"mic recovery failed: {ex.GetType().Name}: {ex.Message}");
+        }
     }
 
     public async Task EnsureConfigAsync(CancellationToken ct = default)
@@ -412,22 +500,18 @@ internal sealed class MedicalApiClient
             return res;
 
         res.Dispose();
-        var refreshed = false;
         try
         {
-            refreshed = await _refreshSession(ct).ConfigureAwait(false);
+            await _refreshSession(ct).ConfigureAwait(false);
         }
         catch
         {
-            refreshed = false;
+            // The retry below still carries the rejected login to the caller.
         }
-        if (!refreshed)
-        {
-            // Re-run once so EnsureOk/ReadJson still see a 401 response.
-            return await SendOnceAsync(method, path, body, ct, timeoutMs).ConfigureAwait(false);
-        }
-
-        return await SendOnceAsync(method, path, body, ct, timeoutMs).ConfigureAwait(false);
+        var again = await SendOnceAsync(method, path, body, ct, timeoutMs).ConfigureAwait(false);
+        if ((int)again.StatusCode == 401)
+            _onSessionRejected?.Invoke();
+        return again;
     }
 
     private async Task<HttpResponseMessage> SendOnceAsync(

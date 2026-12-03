@@ -12,6 +12,11 @@ internal sealed class VisitSession
     private MedicalLiveStream? _stream;
     private UploadSession? _upload;
     private DateTime _startedUtc;
+    private MicSilenceWatch? _micWatch;
+    private readonly MicEventReporter _micEvents;
+    private string? _micHold;
+    private Action<string>? _status;
+    private int _resumeBusy;
 
     public bool IsRecording => _recorder?.IsRecording == true;
     public VisitResult? LastResult { get; private set; }
@@ -28,6 +33,21 @@ internal sealed class VisitSession
         _tokenProvider = tokenProvider;
         _apiBaseProvider = apiBaseProvider;
         _languageProvider = languageProvider ?? (() => "he-IL");
+        _micEvents = new MicEventReporter(api);
+    }
+
+    private void ShowStatus(Action<string> status, string text)
+    {
+        if (_micHold is not null)
+            return;
+        status(text);
+    }
+
+    private void StopMicWatch()
+    {
+        try { _micWatch?.Stop(); } catch { /* ignore */ }
+        try { _micWatch?.Dispose(); } catch { /* ignore */ }
+        _micWatch = null;
     }
 
     public async Task StartAsync(Action<string> status, CancellationToken ct = default)
@@ -36,31 +56,81 @@ internal sealed class VisitSession
             return;
 
         // Mic first — doctor can speak immediately. Live Socket.IO + S3 sign run in parallel.
-        status("מקליט…");
+        _status = status;
+        ShowStatus(status, "מקליט…");
         var stream = new MedicalLiveStream(_tokenProvider, _apiBaseProvider);
-        stream.PartialChanged += text => LiveTranscriptChanged?.Invoke(text);
-        stream.StatusChanged += s =>
-        {
-            if (s.StartsWith("error:", StringComparison.OrdinalIgnoreCase))
-                status($"תמלול חי נכשל ({s[6..]}) — ממשיכים מההקלטה");
-            else if (s is "ready" or "מקליט (תמלול חי)")
-                status("מקליט · תמלול חי");
-        };
+        WireStream(stream);
         _stream = stream;
+
+        _micWatch = new MicSilenceWatch(
+            (cause, phase, message) =>
+            {
+                _micHold = message;
+                OverlayDebugLog.Write($"mic problem cause={cause} phase={phase}");
+                status(message);
+                _micEvents.Report(cause, phase);
+            },
+            () =>
+            {
+                if (_micHold is null)
+                    return;
+                _micHold = null;
+                _micEvents.MarkRecovered();
+                if (IsRecording)
+                    status("מקליט · תמלול חי");
+            },
+            () =>
+            {
+                var opened = false;
+                try { opened = _recorder?.TryReopen() == true; }
+                catch (Exception ex)
+                {
+                    OverlayDebugLog.Write($"mic reopen threw: {ex.GetType().Name}: {ex.Message}");
+                }
+                if (opened)
+                {
+                    _micWatch?.NoteReopened();
+                    RequestLiveResume();
+                }
+            });
 
         _recorder = new WavRecorder();
         _recorder.LevelChanged += level =>
         {
-            LevelChanged?.Invoke(level);
-            if (level >= 0.04f)
-                stream.NoteSpeech();
+            LevelChanged?.Invoke(level.Peak);
+            if (level.Peak >= 0.04f || level.Rms >= 0.02f)
+                _stream?.NoteSpeech();
+            _micWatch?.NoteSample(level.Peak, level.Rms);
+        };
+        _recorder.DeviceFault += ex =>
+        {
+            OverlayDebugLog.Write($"mic fault: {ex.GetType().Name}: {ex.Message}");
+            _micWatch?.NoteDeviceFault();
         };
         _recorder.PcmAvailable += (buf, offset, count) =>
         {
             // Stream buffers PCM until AWS ready, then flushes — keeps opening words.
             _stream?.SendPcm(buf, offset, count);
         };
-        _recorder.Start(16000);
+        try
+        {
+            _recorder.Start(16000);
+        }
+        catch (MicAccessException ex)
+        {
+            OverlayDebugLog.Write($"mic open failed cause={ex.Cause}: {ex.Message}");
+            _micEvents.SetDevice(_recorder.DeviceLabel);
+            if (!string.IsNullOrEmpty(ex.Cause))
+                _micEvents.Report(ex.Cause, "start");
+            try { _recorder.Dispose(); } catch { /* ignore */ }
+            _recorder = null;
+            try { stream.Dispose(); } catch { /* ignore */ }
+            _stream = null;
+            StopMicWatch();
+            throw;
+        }
+        _micEvents.SetDevice(_recorder.DeviceLabel);
+        _micWatch.Start();
         _startedUtc = DateTime.UtcNow;
 
         // Backup upload sign (for archive fallback) — do not block the mic.
@@ -86,11 +156,12 @@ internal sealed class VisitSession
         {
             try
             {
-                status("מקליט · מתחבר לתמלול חי…");
+                ShowStatus(status, "מקליט · מתחבר לתמלול חי…");
                 var language = OverlaySettings.NormalizeLanguage(_languageProvider());
                 OverlayDebugLog.Write($"live start language={language} identify_multiple=false");
                 await stream.StartAsync(16000, language, ct).ConfigureAwait(false);
-                status("מקליט · תמלול חי");
+                if (ReferenceEquals(_stream, stream))
+                    ShowStatus(status, "מקליט · תמלול חי");
             }
             catch (Exception ex)
             {
@@ -99,7 +170,7 @@ internal sealed class VisitSession
                 {
                     try { stream.Dispose(); } catch { /* ignore */ }
                     _stream = null;
-                    status("מקליט · תמלול אחרי השהיה");
+                    ShowStatus(status, "מקליט · תמלול אחרי השהיה");
                 }
                 System.Diagnostics.Debug.WriteLine($"live stream skipped: {ex.Message}");
             }
@@ -109,12 +180,92 @@ internal sealed class VisitSession
         await Task.CompletedTask.ConfigureAwait(false);
     }
 
+    private void WireStream(MedicalLiveStream stream)
+    {
+        stream.PartialChanged += text =>
+        {
+            if (!ReferenceEquals(_stream, stream))
+                return;
+            LiveTranscriptChanged?.Invoke(text);
+        };
+        stream.StatusChanged += s =>
+        {
+            if (!ReferenceEquals(_stream, stream) || _status is null)
+                return;
+            if (s.StartsWith("error:", StringComparison.OrdinalIgnoreCase))
+                ShowStatus(_status, $"תמלול חי נכשל ({s[6..]}) — ממשיכים מההקלטה");
+            else if (s is "ready" or "מקליט (תמלול חי)")
+                ShowStatus(_status, "מקליט · תמלול חי");
+        };
+    }
+
+    /// <summary>
+    /// The microphone is back. The AWS session from before the unplug does not
+    /// resume on its own, so start a new one that keeps the text already heard.
+    /// </summary>
+    private void RequestLiveResume()
+    {
+        if (Interlocked.Exchange(ref _resumeBusy, 1) == 1)
+            return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await ResumeLiveAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                OverlayDebugLog.Write($"live resume failed: {ex.GetType().Name}: {ex.Message}");
+                if (_status is not null)
+                    ShowStatus(_status, "מקליט · תמלול אחרי השהיה");
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _resumeBusy, 0);
+            }
+        });
+    }
+
+    private async Task ResumeLiveAsync()
+    {
+        if (!IsRecording || _status is null)
+            return;
+        var previous = _stream;
+        var prefix = (previous?.Transcript ?? "").Trim();
+        var stream = new MedicalLiveStream(_tokenProvider, _apiBaseProvider);
+        WireStream(stream);
+        stream.BeginBuffering();
+        _stream = stream;
+        try { previous?.Dispose(); } catch { /* the old socket is done */ }
+        OverlayDebugLog.Write($"live resume prefixChars={prefix.Length}");
+        ShowStatus(_status, "מקליט · מתחבר לתמלול חי…");
+        try
+        {
+            var language = OverlaySettings.NormalizeLanguage(_languageProvider());
+            await stream.StartAsync(16000, language, CancellationToken.None, prefix).ConfigureAwait(false);
+            if (ReferenceEquals(_stream, stream))
+                ShowStatus(_status, "מקליט · תמלול חי");
+        }
+        catch (Exception ex)
+        {
+            OverlayDebugLog.Write($"live resume start failed: {ex.Message}");
+            if (ReferenceEquals(_stream, stream))
+            {
+                try { stream.Dispose(); } catch { /* ignore */ }
+                _stream = null;
+                ShowStatus(_status, "מקליט · תמלול אחרי השהיה");
+            }
+        }
+    }
+
     /// <summary>Stop mic; prefer live transcript, else archive + gaps fallback.</summary>
     public async Task<string> StopAndTranscribeAsync(Action<string> status, CancellationToken ct = default)
     {
         if (_recorder is null)
             throw new InvalidOperationException("אין הקלטה פעילה");
 
+        _micHold = null;
+        StopMicWatch();
         status("עוצר הקלטה…");
         var path = _recorder.Stop();
         var durationSec = Math.Max(0.25, (DateTime.UtcNow - _startedUtc).TotalSeconds);
@@ -225,6 +376,8 @@ internal sealed class VisitSession
 
     public void CancelSoft()
     {
+        _micHold = null;
+        StopMicWatch();
         try { _stream?.Dispose(); } catch { /* ignore */ }
         _stream = null;
         try { _recorder?.Dispose(); } catch { /* ignore */ }

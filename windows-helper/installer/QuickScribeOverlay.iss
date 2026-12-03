@@ -2,7 +2,7 @@
 ; Installs per-user (no admin) under %LOCALAPPDATA%\QuickScribe\Overlay
 
 #define MyAppName "QuickScribe Medical Helper"
-#define MyAppVersion "0.1.0"
+#define MyAppVersion "0.1.3"
 #define MyAppPublisher "QuickScribe"
 #define MyAppExeName "QuickScribe.Overlay.exe"
 #define MyAppURL "https://www.getquickscribe.com"
@@ -70,6 +70,9 @@ begin
   if CurUninstallStep = usUninstall then
     CredDelete('QuickScribeMedicalHelper', CRED_TYPE_GENERIC, 0);
 end;
+
+
+
 
 
 

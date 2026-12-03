@@ -179,7 +179,8 @@ internal sealed class TypingService
         OverlaySettings settings,
         IProgress<string>? status = null,
         CancellationToken ct = default,
-        bool typeNewlinesAsEnter = false)
+        bool typeNewlinesAsEnter = false,
+        bool selectionOnly = false)
     {
         if (string.IsNullOrEmpty(text))
             throw new InvalidOperationException("אין טקסט להקלדה");
@@ -203,7 +204,13 @@ internal sealed class TypingService
             };
             var plan = new TypePlanBuilder(options).Build(text);
             status?.Report("מחליף טקסט בשדה… (Esc לביטול)");
-            await PlayPlanAsync(plan, settings, options.SwitchChord, ct, clearFieldFirst: true)
+            await PlayPlanAsync(
+                plan,
+                settings,
+                options.SwitchChord,
+                ct,
+                clearFieldFirst: true,
+                selectionOnly: selectionOnly)
                 .ConfigureAwait(false);
             status?.Report("ההחלפה הושלמה");
         }
@@ -243,7 +250,8 @@ internal sealed class TypingService
         OverlaySettings settings,
         LayoutSwitchChord chord,
         CancellationToken ct,
-        bool clearFieldFirst = false)
+        bool clearFieldFirst = false,
+        bool selectionOnly = false)
     {
         var sink = new SendInputSink();
         if (clearFieldFirst)
@@ -257,8 +265,12 @@ internal sealed class TypingService
                 sink.Sleep(40);
             }
 
-            sink.SelectAll();
-            sink.Sleep(100);
+            // A marked stretch is already selected. Select-all would replace the whole note.
+            if (!selectionOnly)
+            {
+                sink.SelectAll();
+                sink.Sleep(100);
+            }
             // Delete selection — more reliable than typing over a selection when
             // Citrix/layout chords would otherwise drop the start of the new text.
             sink.SendVirtualKey(0x2E); // VK_DELETE

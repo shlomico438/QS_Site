@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Text;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -30,6 +32,7 @@ public partial class MainWindow : NonActivatingWindow
     private readonly LiveFieldTyper _liveTyper;
     private OverlaySettings _settings = SettingsStore.Load();
     private AuthSession? _session;
+    private int _linkCheck;
     private MedicalApiClient? _api;
     private VisitSession? _visit;
     private string _lastTranscript = "";
@@ -112,20 +115,13 @@ public partial class MainWindow : NonActivatingWindow
         return null;
     }
 
-    private async void OnLoaded(object sender, RoutedEventArgs e)
+    private void OnLoaded(object sender, RoutedEventArgs e)
     {
         ApplySettingsToUi();
         RestoreSavedPosition();
         SetExpanded(_settings.Expanded, persist: false);
         SetStatus("בודק התחברות…");
-        try
-        {
-            _session = await _auth.TryRestoreAndRefreshAsync();
-        }
-        catch
-        {
-            _session = _auth.TryRestore();
-        }
+        _session = _auth.TryRestore();
 
         if (_session is not null)
             EnterMain();
@@ -136,6 +132,14 @@ public partial class MainWindow : NonActivatingWindow
         }
 
         StartUpdateChecks();
+        StartFocusTracking();
+    }
+
+    private void StartFocusTracking()
+    {
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        timer.Tick += (_, _) => RememberTypeTarget();
+        timer.Start();
     }
 
     private void StartUpdateChecks()
@@ -180,6 +184,62 @@ public partial class MainWindow : NonActivatingWindow
         }
     }
 
+    private async Task ConfirmSessionAsync(int check)
+    {
+        if (_api is null)
+            return;
+        var link = await _api.ProbeSessionAsync();
+        if (check != _linkCheck)
+            return;
+        ApplySessionLink(link);
+    }
+
+    private void ApplySessionLink(SessionLink link)
+    {
+        Dispatcher.Invoke(() =>
+        {
+            if (link == SessionLink.Accepted)
+            {
+                var email = _session?.Email;
+                UserLabel.Text = string.IsNullOrWhiteSpace(email) ? "מחובר" : $"מחובר: {email}";
+                UserLabel.Foreground = (System.Windows.Media.Brush)FindResource("QsMuted");
+                return;
+            }
+            if (link == SessionLink.Unreachable)
+            {
+                UserLabel.Text = "אין קשר לאתר";
+                UserLabel.Foreground = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromRgb(0xB4, 0x53, 0x09));
+                if (_visit?.IsRecording != true)
+                    SetStatus("אין קשר לאתר. בדקו את החיבור ונסו שוב.");
+                return;
+            }
+            MarkSessionRejected();
+        });
+    }
+
+    private void MarkSessionRejected()
+    {
+        Dispatcher.Invoke(() =>
+        {
+            _linkCheck++;
+            UserLabel.Text = "לא מחובר";
+            UserLabel.Foreground = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromRgb(0xB9, 0x1C, 0x1C));
+            if (_visit?.IsRecording == true)
+            {
+                SetStatus("ההתחברות פגה. התחברו שוב אחרי ההקלטה.");
+                return;
+            }
+            if (_session is null && LoginPanel.Visibility == Visibility.Visible)
+                return;
+            _auth.SignOut();
+            _session = null;
+            ShowLogin();
+            SetStatus("ההתחברות פגה. התחברו שוב.");
+        });
+    }
+
     private void ShowLogin()
     {
         LoginPanel.Visibility = Visibility.Visible;
@@ -196,12 +256,6 @@ public partial class MainWindow : NonActivatingWindow
         try
         {
             _session = await _auth.RefreshAsync(refresh, _session?.Email, ct);
-            Dispatcher.Invoke(() =>
-            {
-                UserLabel.Text = string.IsNullOrWhiteSpace(_session?.Email)
-                    ? "מחובר"
-                    : $"מחובר: {_session!.Email}";
-            });
             return true;
         }
         catch
@@ -214,13 +268,15 @@ public partial class MainWindow : NonActivatingWindow
     {
         LoginPanel.Visibility = Visibility.Collapsed;
         MainPanel.Visibility = Visibility.Visible;
-        UserLabel.Text = string.IsNullOrWhiteSpace(_session?.Email)
-            ? "מחובר"
-            : $"מחובר: {_session!.Email}";
+        UserLabel.Text = "בודק חיבור…";
+        UserLabel.Foreground = (System.Windows.Media.Brush)FindResource("QsMuted");
         _api = new MedicalApiClient(
             () => _session?.AccessToken ?? "",
             () => _settings.ApiBase,
-            RefreshSessionAsync);
+            RefreshSessionAsync,
+            MarkSessionRejected);
+        var check = ++_linkCheck;
+        _ = ConfirmSessionAsync(check);
         _visit = new VisitSession(
             _api,
             () => _session?.AccessToken ?? "",
@@ -232,7 +288,8 @@ public partial class MainWindow : NonActivatingWindow
             Dispatcher.BeginInvoke(() =>
             {
                 var preview = text.Length > 80 ? "…" + text[^80..] : text;
-                StatusText.Text = preview;
+                if (!_statusIsError)
+                    SetStatus(preview);
                 if (_expanded)
                     TranscriptBox.Text = text;
 
@@ -342,6 +399,13 @@ public partial class MainWindow : NonActivatingWindow
             SetRecordActiveUi();
             BtnMedicalFix.IsEnabled = false;
             BtnMedicalFix.Visibility = Visibility.Collapsed;
+        }
+        catch (MicAccessException ex)
+        {
+            SetStatus(ex.Message);
+            _visit.CancelSoft();
+            SetRecordIdleUi();
+            UpdateTranscriptActionsEnabled();
         }
         catch (Exception ex)
         {
@@ -484,38 +548,61 @@ public partial class MainWindow : NonActivatingWindow
         if (_api is null || _busy || _visit?.IsRecording == true)
             return;
 
-        var text = (TranscriptBox.Text ?? "").Trim();
-        if (string.IsNullOrEmpty(text))
-            text = _lastTranscript;
+        // The note in the focused field is the text to adapt. The overlay transcript
+        // keeps earlier pauses, and sending that makes the correction invent old lines.
+        ProtectFocus = true;
+        RememberTypeTarget();
+        FocusTypeTarget();
+        await Task.Delay(180);
+        var read = await TryReadFocusedFieldAsync();
+        if (read is null)
+        {
+            SetStatus("לא ניתן לקרוא את השדה להתאמה");
+            return;
+        }
+        var field = read.Text;
+        var text = field.Trim();
         if (string.IsNullOrWhiteSpace(text))
         {
-            SetStatus("אין תמלול להתאמה");
+            SetStatus("אין טקסט בשדה להתאמה");
             return;
         }
 
-        // Capture the EMR hwnd now — the GPT call can take long enough to lose focus.
-        ProtectFocus = true;
-        RememberTypeTarget();
         ReadSettingsFromUi();
         _busy = true;
         BtnMedicalFix.IsEnabled = false;
         BtnToggleRecord.IsEnabled = false;
         try
         {
-            SetStatus("מבצע התאמה רפואית…");
+            OverlayDebugLog.Write(
+                $"medical fix source={(read.SelectionOnly ? "selection" : "field")} chars={text.Length} storedTranscript={_lastTranscript.Length}");
+            SetStatus(read.SelectionOnly ? "מתאים את הקטע המסומן…" : "מבצע התאמה רפואית…");
             var (cleaned, changed) = await _api.FixMedicalTyposAsync(text);
-            _lastTranscript = cleaned;
-            TranscriptBox.Text = cleaned;
-            UpdateTranscriptActionsEnabled();
+            var withDigits = HebrewNumberWords.Apply(cleaned);
+            if (!string.Equals(withDigits, cleaned, StringComparison.Ordinal))
+            {
+                cleaned = withDigits;
+                changed = true;
+            }
+            if (!read.SelectionOnly)
+            {
+                _lastTranscript = cleaned;
+                TranscriptBox.Text = cleaned;
+                UpdateTranscriptActionsEnabled();
+            }
 
             ProtectFocus = true;
-            RestoreTypeTarget();
+            FocusTypeTarget();
             await Task.Delay(250);
+            if (read.SelectionOnly)
+            {
+                try { read.Range?.Select(); }
+                catch { /* the marked stretch is still selected */ }
+            }
 
-            var field = TryReadFocusedField();
-            var toType = field is null ? cleaned : FieldLineBreaks.Preserve(field, cleaned);
+            var toType = FieldLineBreaks.Preserve(field, cleaned);
             var lineBreaks = toType.Count(ch => ch == '\n');
-            if (!changed || (field is not null && FieldLineBreaks.SameVisible(field, toType)))
+            if (!changed || FieldLineBreaks.SameVisible(field, toType))
             {
                 OverlayDebugLog.Write($"medical fix unchanged; kept lineBreaks={lineBreaks}");
                 SetStatus("התאמה רפואית — ללא שינוי");
@@ -524,11 +611,14 @@ public partial class MainWindow : NonActivatingWindow
 
             _liveTyper.Reset();
             OverlayDebugLog.Write(
-                $"medical fix replace changed={changed} lineBreaks={lineBreaks} copied={(field is null ? "no" : "yes")}");
-            await ReplaceFocusedFieldAsync(toType, typeNewlinesAsEnter: lineBreaks > 0);
-            SetStatus(changed
-                ? "התאמה רפואית הושלמה — השדה עודכן"
-                : "התאמה רפואית — ללא שינוי, השדה רוענן");
+                $"medical fix replace changed={changed} lineBreaks={lineBreaks} fieldChars={text.Length}");
+            await ReplaceFocusedFieldAsync(
+                toType,
+                typeNewlinesAsEnter: lineBreaks > 0,
+                selectionOnly: read.SelectionOnly);
+            SetStatus(read.SelectionOnly
+                ? "התאמה רפואית הושלמה — הקטע המסומן עודכן"
+                : "התאמה רפואית הושלמה — השדה עודכן");
         }
         catch (OperationCanceledException)
         {
@@ -583,7 +673,10 @@ public partial class MainWindow : NonActivatingWindow
         }
     }
 
-    private async Task ReplaceFocusedFieldAsync(string text, bool typeNewlinesAsEnter = false)
+    private async Task ReplaceFocusedFieldAsync(
+        string text,
+        bool typeNewlinesAsEnter = false,
+        bool selectionOnly = false)
     {
         if (_typing.IsTyping)
         {
@@ -601,14 +694,53 @@ public partial class MainWindow : NonActivatingWindow
             text,
             _settings,
             new Progress<string>(SetStatus),
-            typeNewlinesAsEnter: typeNewlinesAsEnter);
+            typeNewlinesAsEnter: typeNewlinesAsEnter,
+            selectionOnly: selectionOnly);
+    }
+
+    private sealed class FieldRead
+    {
+        public required string Text { get; init; }
+        public bool SelectionOnly { get; init; }
+        public TextPatternRange? Range { get; init; }
     }
 
     /// <summary>
-    /// Ctrl+A, Ctrl+C on the focused note so a correction can keep manual Enter keys.
+    /// Read the focused note. Notepad and other local editors expose the text
+    /// directly. Citrix often does not, so those fall back to Ctrl+A, Ctrl+C.
     /// Returns null when the field text cannot be read.
     /// </summary>
-    private string? TryReadFocusedField()
+    private async Task<FieldRead?> TryReadFocusedFieldAsync()
+    {
+        var viaUi = TryReadViaAutomation();
+        if (viaUi is not null && viaUi.Text.Length > 0)
+        {
+            OverlayDebugLog.Write(
+                $"field read via ui chars={viaUi.Text.Length} selection={viaUi.SelectionOnly} {OverlayDebugLog.Preview(viaUi.Text, 80)}");
+            return viaUi;
+        }
+
+        FocusTypeTarget();
+        var marked = false;
+        if (_typeTargetHwnd != nint.Zero)
+            Win32.FocusEditor(_typeTargetHwnd, out marked);
+        var copied = await ReadFieldViaClipboardAsync(preferWholeField: !marked);
+        if (copied.Text is not null)
+        {
+            OverlayDebugLog.Write(
+                $"field read via copy chars={copied.Text.Length} selection={copied.SelectionOnly} {OverlayDebugLog.Preview(copied.Text, 80)}");
+            return new FieldRead { Text = copied.Text, SelectionOnly = copied.SelectionOnly };
+        }
+
+        OverlayDebugLog.Write("field read failed: copy did not change the clipboard");
+        return null;
+    }
+
+    /// <summary>
+    /// Copy the focused note. A marked stretch is copied as-is unless the caller
+    /// already has a fragment and needs the whole field.
+    /// </summary>
+    private async Task<(string? Text, bool SelectionOnly)> ReadFieldViaClipboardAsync(bool preferWholeField)
     {
         var hadClipboard = false;
         var previous = "";
@@ -628,35 +760,40 @@ public partial class MainWindow : NonActivatingWindow
         var marker = "\u0001qs" + Guid.NewGuid().ToString("N");
         try
         {
-            Clipboard.SetText(marker);
+            Clipboard.SetDataObject(marker, true);
         }
         catch
         {
-            return null;
+            OverlayDebugLog.Write("field read failed: clipboard unavailable");
+            return (null, false);
         }
 
         var sink = new SendInputSink();
+        if (!preferWholeField)
+        {
+            var marked = await WaitForCopyAsync(marker);
+            if (marked is not null)
+            {
+                RestoreClipboard(hadClipboard, previous);
+                return (marked, true);
+            }
+        }
+
         sink.SelectAll();
-        sink.Sleep(80);
-        sink.Copy();
-        sink.Sleep(400);
+        await Task.Delay(120);
+        var copied = await WaitForCopyAsync(marker);
+        RestoreClipboard(hadClipboard, previous);
+        if (copied is not null)
+            sink.SendVirtualKey(0x23);
+        return (copied, false);
+    }
 
-        string? copied = null;
-        try
-        {
-            var now = Clipboard.ContainsText() ? (Clipboard.GetText() ?? "") : "";
-            if (now.Length > 0 && now != marker)
-                copied = now;
-        }
-        catch
-        {
-            copied = null;
-        }
-
+    private static void RestoreClipboard(bool hadClipboard, string previous)
+    {
         try
         {
             if (hadClipboard)
-                Clipboard.SetText(previous);
+                Clipboard.SetDataObject(previous, true);
             else
                 Clipboard.Clear();
         }
@@ -664,10 +801,147 @@ public partial class MainWindow : NonActivatingWindow
         {
             // Leave the note text on the clipboard rather than failing the correction.
         }
-
-        sink.SendVirtualKey(0x23);
-        return copied;
     }
+
+    private static async Task<string?> WaitForCopyAsync(string marker)
+    {
+        var sink = new SendInputSink();
+        sink.Copy();
+        for (var attempt = 0; attempt < 8; attempt++)
+        {
+            await Task.Delay(80);
+            try
+            {
+                var now = Clipboard.ContainsText() ? (Clipboard.GetText() ?? "") : "";
+                if (now.Length > 0 && now != marker)
+                    return now;
+            }
+            catch
+            {
+                // Keep waiting while the target app finishes the copy.
+            }
+        }
+
+        return null;
+    }
+
+    private FieldRead? TryReadViaAutomation()
+    {
+        try
+        {
+            var self = Process.GetCurrentProcess().Id;
+            var hwnd = _typeTargetHwnd;
+            if (hwnd == nint.Zero)
+                hwnd = Win32.GetForegroundWindow();
+            var selfHwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+            if (hwnd == nint.Zero || hwnd == selfHwnd)
+                return null;
+
+            var window = AutomationElement.FromHandle(hwnd);
+            if (window is null || window.Current.ProcessId == self)
+                return null;
+
+            TextPattern? bestPattern = null;
+            var bestDocument = "";
+            void Consider(AutomationElement candidate)
+            {
+                if (candidate.Current.ProcessId == self)
+                    return;
+                if (!candidate.TryGetCurrentPattern(TextPattern.Pattern, out var textObj) || textObj is not TextPattern pattern)
+                    return;
+                var document = DocumentText(pattern);
+                if (document.Length > bestDocument.Length)
+                {
+                    bestDocument = document;
+                    bestPattern = pattern;
+                }
+            }
+
+            Consider(window);
+            AutomationElementCollection? matches = null;
+            try
+            {
+                matches = window.FindAll(
+                    TreeScope.Descendants,
+                    new PropertyCondition(AutomationElement.IsTextPatternAvailableProperty, true));
+            }
+            catch
+            {
+                matches = null;
+            }
+
+            if (matches is not null)
+            {
+                foreach (AutomationElement match in matches)
+                    Consider(match);
+            }
+
+            if (bestPattern is null || bestDocument.Length == 0)
+                return null;
+
+            try
+            {
+                var ranges = bestPattern.GetSelection();
+                if (ranges is { Length: > 0 } && !IsCollapsed(ranges[0]))
+                {
+                    var markedText = NormalizeFieldText(ranges[0].GetText(-1));
+                    if (!string.IsNullOrWhiteSpace(markedText) && !FieldLineBreaks.SameVisible(bestDocument, markedText))
+                        return new FieldRead { Text = markedText, SelectionOnly = true, Range = ranges[0] };
+                }
+            }
+            catch
+            {
+                // No selection range: the whole note is the text to adapt.
+            }
+
+            return new FieldRead { Text = bestDocument, SelectionOnly = false };
+        }
+        catch (Exception ex)
+        {
+            OverlayDebugLog.Write($"field ui read failed: {ex.GetType().Name}");
+        }
+
+        return null;
+    }
+
+    private static bool IsCollapsed(TextPatternRange range)
+    {
+        try
+        {
+            return range.CompareEndpoints(
+                TextPatternRangeEndpoint.Start,
+                range,
+                TextPatternRangeEndpoint.End) == 0;
+        }
+        catch
+        {
+            return string.IsNullOrEmpty(range.GetText(-1));
+        }
+    }
+
+    private static string DocumentText(TextPattern pattern)
+    {
+        var document = NormalizeFieldText(pattern.DocumentRange.GetText(-1));
+        if (document.Length > 0)
+            return document;
+
+        try
+        {
+            var ranges = pattern.GetSelection();
+            if (ranges is not { Length: > 0 })
+                return document;
+            var expanded = ranges[0].Clone();
+            expanded.ExpandToEnclosingUnit(TextUnit.Document);
+            return NormalizeFieldText(expanded.GetText(-1));
+        }
+        catch
+        {
+            return document;
+        }
+    }
+
+    private static string NormalizeFieldText(string? value)
+        => (value ?? "").Replace("\r\n", "\n").Replace('\r', '\n');
 
     private void RememberTypeTarget()
     {
@@ -677,16 +951,18 @@ public partial class MainWindow : NonActivatingWindow
             _typeTargetHwnd = hwnd;
     }
 
-    private void RestoreTypeTarget()
+    private void FocusTypeTarget()
     {
         if (_typeTargetHwnd == nint.Zero || !Win32.IsWindow(_typeTargetHwnd))
             return;
         var self = new System.Windows.Interop.WindowInteropHelper(this).Handle;
         if (_typeTargetHwnd == self)
             return;
-        try { Win32.SetForegroundWindow(_typeTargetHwnd); }
-        catch { /* ignore */ }
+        try { Win32.FocusEditor(_typeTargetHwnd, out _); }
+        catch { /* the last known note window is enough */ }
     }
+
+    private void RestoreTypeTarget() => FocusTypeTarget();
 
     private void BtnExpand_OnClick(object sender, RoutedEventArgs e)
         => SetExpanded(!_expanded);
@@ -736,12 +1012,22 @@ public partial class MainWindow : NonActivatingWindow
         }
         else
         {
-            MinWidth = CollapsedWidth;
-            MinHeight = 100;
-            Width = CollapsedWidth;
-            Height = UpdateNotice.Visibility == Visibility.Visible
-                ? CollapsedHeight + 36
-                : CollapsedHeight;
+            if (_statusIsError)
+            {
+                MinWidth = 300;
+                MinHeight = 180;
+                Width = 340;
+                Height = 300;
+            }
+            else
+            {
+                MinWidth = CollapsedWidth;
+                MinHeight = 100;
+                Width = CollapsedWidth;
+                Height = UpdateNotice.Visibility == Visibility.Visible
+                    ? CollapsedHeight + 36
+                    : CollapsedHeight;
+            }
             ResizeMode = ResizeMode.NoResize;
             ApplyWindowPosition(center: false, topMargin: 16);
         }
@@ -799,11 +1085,53 @@ public partial class MainWindow : NonActivatingWindow
         return "he-IL";
     }
 
+    private bool _statusIsError;
+
+    private static bool IsErrorStatus(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return false;
+        if (text.StartsWith("שגיאה", StringComparison.Ordinal) || text.StartsWith("שגיאת", StringComparison.Ordinal))
+            return true;
+        if (text.Contains("נכשל", StringComparison.Ordinal) || text.Contains("פגה", StringComparison.Ordinal))
+            return true;
+        return text is MicMessages.NoDevice
+            or MicMessages.OsBlock
+            or MicMessages.Busy
+            or MicMessages.DeviceFailed
+            or MicMessages.HardwareMute
+            or MicMessages.DeadDevice
+            or MicMessages.Cutoff
+            or MicMessages.LowLevel;
+    }
+
     private void SetStatus(string text) =>
         Dispatcher.Invoke(() =>
         {
+            var error = IsErrorStatus(text);
+            var changed = error != _statusIsError;
+            _statusIsError = error;
             StatusText.Text = text;
             StatusText.ToolTip = text;
+            if (error)
+            {
+                StatusText.Foreground = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromRgb(0xB9, 0x1C, 0x1C));
+                StatusText.FontSize = 14;
+                StatusText.FontWeight = FontWeights.SemiBold;
+                StatusText.MaxHeight = 140;
+                StatusText.TextTrimming = TextTrimming.None;
+            }
+            else
+            {
+                StatusText.Foreground = (System.Windows.Media.Brush)FindResource("QsMuted");
+                StatusText.FontSize = 10;
+                StatusText.FontWeight = FontWeights.Normal;
+                StatusText.MaxHeight = 46;
+                StatusText.TextTrimming = TextTrimming.CharacterEllipsis;
+            }
+            if (changed)
+                FitWindowToContent();
         });
 
     private void RestoreSavedPosition()

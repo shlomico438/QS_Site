@@ -13546,6 +13546,60 @@ function buildTranscriptPlainBodyForExport(options) {
     return paragraphs.join('\n\n');
 }
 
+/** Regular transcript export: one block per speaker turn, using the names on screen. */
+function qsRegularSpeakerExportBlocks() {
+    if (typeof isMedicalModeEnabled === 'function' && isMedicalModeEnabled()) return null;
+    const toggle = document.getElementById('toggle-speaker');
+    if (toggle && !toggle.checked) return null;
+
+    let segs = Array.isArray(window.currentSegments) ? window.currentSegments : [];
+    const segmentsHaveSpeaker = segs.some((s) => {
+        const id = typeof _speakerFromObj === 'function'
+            ? _speakerFromObj(s)
+            : (typeof _normalizeSpeakerId === 'function' ? _normalizeSpeakerId(s && s.speaker) : '');
+        return !!id;
+    });
+    if (
+        !segmentsHaveSpeaker &&
+        Array.isArray(window.currentWords) &&
+        Array.isArray(window.currentCaptions) &&
+        window.currentWords.length > 0 &&
+        window.currentCaptions.length > 0 &&
+        typeof _captionsToCues === 'function'
+    ) {
+        try {
+            const fromModel = _captionsToCues(window.currentWords, window.currentCaptions);
+            if (Array.isArray(fromModel) && fromModel.length) segs = fromModel;
+        } catch (_) {}
+    }
+    if (!segs.length || typeof groupSegmentsBySpeaker !== 'function') return null;
+
+    const blocks = [];
+    let labeled = 0;
+    groupSegmentsBySpeaker(segs, true).forEach((g) => {
+        const text = String((g && g.text) || '').replace(/\s+/g, ' ').trim();
+        if (!text) return;
+        const raw = typeof _speakerFromObj === 'function' ? (_speakerFromObj(g) || (g && g.speaker)) : (g && g.speaker);
+        const hasReal = typeof _normalizeSpeakerId === 'function'
+            ? !!_normalizeSpeakerId(raw)
+            : !!(raw && raw !== 'monologue' && raw !== 'none');
+        const label = hasReal && typeof formatSpeaker === 'function'
+            ? String(formatSpeaker(raw) || '').trim()
+            : '';
+        if (label) labeled += 1;
+        blocks.push({ label, text });
+    });
+    return labeled ? blocks : null;
+}
+
+function qsSpeakerBlocksToPlainText(blocks) {
+    return (Array.isArray(blocks) ? blocks : [])
+        .map((b) => (b && b.label ? `${b.label}\n\n${b.text}` : String((b && b.text) || '')))
+        .filter((part) => String(part || '').trim())
+        .join('\n\n')
+        .trim();
+}
+
 function qsJobEngineFromPayload(rawResult) {
     if (!rawResult || typeof rawResult !== 'object') return '';
     return String(
@@ -16986,7 +17040,13 @@ window.downloadFile = async function(type, bypassUser = null, options = {}) {
             const mc = String((fmt && fmt.medical_chief_complaint) || '').trim();
             const me = String((fmt && fmt.medical_examination_transcript) || '').trim();
             const mr = String((fmt && fmt.medical_patient_recommendations) || '').trim();
-            return { clean, overview, keyPoints, actionItems, mc, me, mr };
+            const speakerBlocks = (typeof qsRegularSpeakerExportBlocks === 'function')
+                ? qsRegularSpeakerExportBlocks()
+                : null;
+            if (speakerBlocks && speakerBlocks.length) {
+                clean = qsSpeakerBlocksToPlainText(speakerBlocks);
+            }
+            return { clean, overview, keyPoints, actionItems, mc, me, mr, speakerBlocks };
         };
         const _buildKindText = (kind, payload) => {
             if (kind === 'summary') {
@@ -17111,6 +17171,9 @@ window.downloadFile = async function(type, bypassUser = null, options = {}) {
                     templateHeadings: Array.isArray(window._medicalTemplateHeadings) ? window._medicalTemplateHeadings : [],
                     screenLines: kind === 'summary'
                         ? ((_qsVisibleMedicalSummaryExport() || {}).lines || [])
+                        : [],
+                    speakerBlocks: kind === 'transcript' && Array.isArray(payload.speakerBlocks)
+                        ? payload.speakerBlocks
                         : []
                 })
             });

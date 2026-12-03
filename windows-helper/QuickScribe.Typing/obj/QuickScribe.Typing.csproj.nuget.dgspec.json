@@ -5,12 +5,12 @@
   },
   "projects": {
     "C:\\Work\\QuickScribe\\Site\\windows-helper\\QuickScribe.Typing\\QuickScribe.Typing.csproj": {
-      "version": "0.1.0",
+      "version": "0.1.3",
       "restore": {
         "projectUniqueName": "C:\\Work\\QuickScribe\\Site\\windows-helper\\QuickScribe.Typing\\QuickScribe.Typing.csproj",
         "projectName": "QuickScribe.Typing",
         "projectPath": "C:\\Work\\QuickScribe\\Site\\windows-helper\\QuickScribe.Typing\\QuickScribe.Typing.csproj",
-        "packagesPath": "C:\\Users\\User\\AppData\\Local\\Temp\\cursor-sandbox-cache\\803b334aaae20cbff6ec1d8e1f1a4714\\nuget",
+        "packagesPath": "C:\\Users\\User\\AppData\\Local\\Temp\\cursor-sandbox-cache\\ab6a3cc6d59e6d8c6e7468eff9e96450\\nuget",
         "outputPath": "C:\\Work\\QuickScribe\\Site\\windows-helper\\QuickScribe.Typing\\obj\\",
         "projectStyle": "PackageReference",
         "configFilePaths": [

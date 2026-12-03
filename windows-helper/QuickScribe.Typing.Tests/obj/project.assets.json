@@ -882,16 +882,16 @@
     ]
   },
   "packageFolders": {
-    "C:\\Users\\User\\AppData\\Local\\Temp\\cursor-sandbox-cache\\803b334aaae20cbff6ec1d8e1f1a4714\\nuget": {}
+    "C:\\Users\\User\\AppData\\Local\\Temp\\cursor-sandbox-cache\\ab6a3cc6d59e6d8c6e7468eff9e96450\\nuget": {}
   },
   "project": {
     "version": "1.0.0",
     "restore": {
-      "projectUniqueName": "C:\\Work\\QuickScribe\\Site\\windows-helper\\QuickScribe.Typing.Tests\\QuickScribe.Typing.Tests.csproj",
+      "projectUniqueName": "c:\\Work\\QuickScribe\\Site\\windows-helper\\QuickScribe.Typing.Tests\\QuickScribe.Typing.Tests.csproj",
       "projectName": "QuickScribe.Typing.Tests",
-      "projectPath": "C:\\Work\\QuickScribe\\Site\\windows-helper\\QuickScribe.Typing.Tests\\QuickScribe.Typing.Tests.csproj",
-      "packagesPath": "C:\\Users\\User\\AppData\\Local\\Temp\\cursor-sandbox-cache\\803b334aaae20cbff6ec1d8e1f1a4714\\nuget",
-      "outputPath": "C:\\Work\\QuickScribe\\Site\\windows-helper\\QuickScribe.Typing.Tests\\obj\\",
+      "projectPath": "c:\\Work\\QuickScribe\\Site\\windows-helper\\QuickScribe.Typing.Tests\\QuickScribe.Typing.Tests.csproj",
+      "packagesPath": "C:\\Users\\User\\AppData\\Local\\Temp\\cursor-sandbox-cache\\ab6a3cc6d59e6d8c6e7468eff9e96450\\nuget",
+      "outputPath": "c:\\Work\\QuickScribe\\Site\\windows-helper\\QuickScribe.Typing.Tests\\obj\\",
       "projectStyle": "PackageReference",
       "configFilePaths": [
         "C:\\Users\\User\\AppData\\Roaming\\NuGet\\NuGet.Config"
@@ -906,8 +906,8 @@
         "net8.0-windows7.0": {
           "targetAlias": "net8.0-windows",
           "projectReferences": {
-            "C:\\Work\\QuickScribe\\Site\\windows-helper\\QuickScribe.Typing\\QuickScribe.Typing.csproj": {
-              "projectPath": "C:\\Work\\QuickScribe\\Site\\windows-helper\\QuickScribe.Typing\\QuickScribe.Typing.csproj"
+            "c:\\Work\\QuickScribe\\Site\\windows-helper\\QuickScribe.Typing\\QuickScribe.Typing.csproj": {
+              "projectPath": "c:\\Work\\QuickScribe\\Site\\windows-helper\\QuickScribe.Typing\\QuickScribe.Typing.csproj"
             }
           }
         }

@@ -36,6 +36,83 @@ internal static class Win32
     [DllImport("user32.dll")]
     public static extern bool IsWindow(nint hWnd);
 
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(nint hWnd, out uint processId);
+
+    [DllImport("kernel32.dll")]
+    public static extern uint GetCurrentThreadId();
+
+    [DllImport("user32.dll")]
+    public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool attach);
+
+    [DllImport("user32.dll")]
+    public static extern nint SetFocus(nint hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool GetGUIThreadInfo(uint idThread, ref GuiThreadInfo info);
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    public static extern nint SendMessage(nint hWnd, int msg, ref int wParam, ref int lParam);
+
+    public const int EmGetSel = 0x00B0;
+
+    /// <summary>
+    /// Put the keyboard in the note the doctor was editing.
+    /// Returns whether that editor already has a marked stretch.
+    /// </summary>
+    public static bool FocusEditor(nint hwnd, out bool hasSelection)
+    {
+        hasSelection = false;
+        if (hwnd == nint.Zero || !IsWindow(hwnd))
+            return false;
+
+        SetForegroundWindow(hwnd);
+        var thread = GetWindowThreadProcessId(hwnd, out _);
+        var current = GetCurrentThreadId();
+        var attached = thread != 0 && thread != current && AttachThreadInput(current, thread, true);
+        try
+        {
+            var info = new GuiThreadInfo { cbSize = Marshal.SizeOf<GuiThreadInfo>() };
+            var focus = hwnd;
+            if (GetGUIThreadInfo(thread, ref info) && info.hwndFocus != nint.Zero)
+                focus = info.hwndFocus;
+            SetFocus(focus);
+            var start = 0;
+            var end = 0;
+            SendMessage(focus, EmGetSel, ref start, ref end);
+            hasSelection = end > start;
+            return true;
+        }
+        finally
+        {
+            if (attached)
+                AttachThreadInput(current, thread, false);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct GuiThreadInfo
+    {
+        public int cbSize;
+        public int flags;
+        public nint hwndActive;
+        public nint hwndFocus;
+        public nint hwndCapture;
+        public nint hwndMenuOwner;
+        public nint hwndMoveSize;
+        public nint hwndCaret;
+        public Rect rcCaret;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Rect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
     [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     public static extern bool CredWrite(ref NativeCredential credential, uint flags);
 

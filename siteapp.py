@@ -4644,6 +4644,27 @@ def _normalize_clean_transcript_storage(text):
     return _ensure_paragraph_breaks(_merge_caption_lines_into_paragraphs(text))
 
 
+def _docx_lines_from_speaker_blocks(blocks):
+    """Bold speaker name, then that turn's text. Blank line between turns."""
+    if not isinstance(blocks, list):
+        return []
+    lines = []
+    for block in blocks:
+        if not isinstance(block, dict):
+            continue
+        label = re.sub(r'\s+', ' ', str(block.get('label') or '')).strip()[:80]
+        text = re.sub(r'\s+', ' ', str(block.get('text') or '')).strip()
+        if not label and not text:
+            continue
+        if lines:
+            lines.append('')
+        if label:
+            lines.append([{'text': label, 'bold': True}])
+        if text:
+            lines.append(text)
+    return lines
+
+
 def _docx_body_lines_from_clean_transcript(text):
     """One DOCX paragraph per logical \\n\\n block; collapse single-\\n line wraps inside each block to spaces."""
     text = _normalize_clean_transcript_storage(text).strip()
@@ -13894,6 +13915,136 @@ def _format_summary_focused_openai(
     }
 
 
+def _hebrew_number_words_to_digits(text):
+    """חמש מיליגרם → 5 מיליגרם. The typo-fix model often leaves number-words unchanged."""
+    raw = str(text or '')
+    if not raw:
+        return raw
+    words = {
+        'אפס': ('u', 0), 'אחד': ('u', 1), 'אחת': ('u', 1),
+        'שניים': ('u', 2), 'שתיים': ('u', 2), 'שנים': ('u', 2), 'שתים': ('u', 2),
+        'שני': ('u', 2), 'שתי': ('u', 2),
+        'שלושה': ('u', 3), 'שלוש': ('u', 3),
+        'ארבעה': ('u', 4), 'ארבע': ('u', 4),
+        'חמישה': ('u', 5), 'חמש': ('u', 5),
+        'שישה': ('u', 6), 'שש': ('u', 6),
+        'שבעה': ('u', 7), 'שבע': ('u', 7),
+        'שמונה': ('u', 8),
+        'תשעה': ('u', 9), 'תשע': ('u', 9),
+        'עשרה': ('u', 10), 'עשר': ('u', 10),
+        'עשרים': ('t', 20), 'שלושים': ('t', 30), 'ארבעים': ('t', 40), 'חמישים': ('t', 50),
+        'שישים': ('t', 60), 'שבעים': ('t', 70), 'שמונים': ('t', 80), 'תשעים': ('t', 90),
+        'מאה': ('h', 100), 'מאתיים': ('h', 200), 'מאתים': ('h', 200),
+        'מאות': ('m', 100),
+        'אלף': ('k', 1000), 'אלפיים': ('k', 2000),
+        'חצי': ('f', 0), 'רבע': ('q', 0),
+    }
+
+    def lookup(token):
+        found = words.get(token)
+        if found:
+            return found
+        if len(token) > 1 and token[0] == 'ו':
+            return words.get(token[1:])
+        return None
+
+    spans = list(re.finditer(r'[\u0590-\u05FF]+', raw))
+    if not spans:
+        return raw
+
+    def gap_ok(left, right):
+        middle = raw[left.end():right.start()]
+        return all(ch.isspace() or ch == '\u05BE' for ch in middle)
+
+    def at(i):
+        if i >= len(spans):
+            return None
+        if i > 0 and not gap_ok(spans[i - 1], spans[i]):
+            return None
+        return lookup(spans[i].group(0))
+
+    def take(i, kind):
+        found = at(i)
+        if not found or found[0] != kind:
+            return None
+        return found[1], i + 1
+
+    def teen(i):
+        if i >= len(spans) or (i > 0 and not gap_ok(spans[i - 1], spans[i])):
+            return None
+        word = spans[i].group(0)
+        if word[0] == 'ו' and len(word) > 1:
+            word = word[1:]
+        if word not in ('עשר', 'עשרה'):
+            return None
+        return i + 1
+
+    def add_units(i, value):
+        found = at(i)
+        if found and found[0] == 'u' and 1 <= found[1] <= 9:
+            return value + found[1], i + 1
+        return value, i
+
+    def add_after_hundred(i, value):
+        tens = take(i, 't')
+        if tens:
+            value += tens[0]
+            return add_units(tens[1], value)
+        found = at(i)
+        if found and found[0] == 'u' and 1 <= found[1] <= 9:
+            jumped = teen(i + 1)
+            if jumped:
+                return value + 10 + found[1], jumped
+            return value + found[1], i + 1
+        return value, i
+
+    out = []
+    cursor = 0
+    i = 0
+    while i < len(spans):
+        found = lookup(spans[i].group(0))
+        if not found or found[0] in ('m', 'q'):
+            i += 1
+            continue
+        kind, value = found
+        nxt = i + 1
+        if kind == 'f':
+            rendered = '0.5'
+        else:
+            if kind == 'u' and 1 <= value <= 9:
+                hundreds = take(nxt, 'm')
+                if hundreds:
+                    value *= 100
+                    nxt = hundreds[1]
+                else:
+                    jumped = teen(nxt)
+                    if jumped:
+                        value += 10
+                        nxt = jumped
+            elif kind == 't':
+                value, nxt = add_units(nxt, value)
+            elif kind == 'h':
+                value, nxt = add_after_hundred(nxt, value)
+            frac = take(nxt, 'f')
+            if frac:
+                rendered = f'{value}.5'
+                nxt = frac[1]
+            else:
+                quarter = take(nxt, 'q')
+                if quarter:
+                    rendered = f'{value}.25'
+                    nxt = quarter[1]
+                else:
+                    rendered = str(value)
+        start = spans[i].start()
+        out.append(raw[cursor:start])
+        out.append(rendered)
+        cursor = spans[nxt - 1].end()
+        i = nxt
+    out.append(raw[cursor:])
+    return ''.join(out)
+
+
 def _finalize_medical_typo_fix_text(text):
     """Keep התאמה רפואית output in doctor sections; do not sentence-paragraphize.
 
@@ -13908,11 +14059,15 @@ def _finalize_medical_typo_fix_text(text):
     mark = _GPT_MEDICAL_TYPO_FIX_BOX_MARK
     if mark in clean:
         parts = [p.strip() for p in re.split(r'\s*' + re.escape(mark) + r'\s*', clean)]
-        parts = [re.sub(r'\n{2,}', '\n', p).strip() for p in parts]
+        parts = [
+            _hebrew_number_words_to_digits(_apply_medical_term_glossary(re.sub(r'\n{2,}', '\n', p).strip()))
+            for p in parts
+        ]
         return ('\n\n' + mark + '\n\n').join(parts).strip()
     # No markers: collapse extra blank lines so the UI does not create a box per sentence.
     clean = re.sub(r'\n{2,}', '\n', clean).strip()
-    return _apply_medical_term_glossary(clean)
+    clean = _apply_medical_term_glossary(clean)
+    return _hebrew_number_words_to_digits(clean)
 
 
 _HEBREW_LETTERS = re.compile(r'[\u0590-\u05FF]')
@@ -16912,8 +17067,14 @@ def api_export_docx():
                 lines.extend(action_items or ['לא הוחזרו פריטי פעולה.'])
             dl_name = filename + '_summary.docx'
         else:
-            clean = str(fmt.get('clean_transcript') or '').strip() or raw_text
-            lines = _docx_body_lines_from_clean_transcript(clean)
+            speaker_lines = []
+            if not _request_json_is_medical(data):
+                speaker_lines = _docx_lines_from_speaker_blocks(data.get('speakerBlocks'))
+            if speaker_lines:
+                lines = speaker_lines
+            else:
+                clean = str(fmt.get('clean_transcript') or '').strip() or raw_text
+                lines = _docx_body_lines_from_clean_transcript(clean)
             dl_name = filename + '.docx'
 
         docx_bytes = _build_rtl_docx(lines, bold_mask=bold_mask)

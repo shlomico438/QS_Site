@@ -1,5 +1,5 @@
 ﻿QuickScribe.Overlay
-0.1.0.0
+0.1.3.0
 
 winexe
 C#
@@ -12,8 +12,8 @@ TRACE;RELEASE;NET;NET8_0;NETCOREAPP
 C:\Work\QuickScribe\Site\windows-helper\QuickScribe.Overlay\App.xaml
 11407045341
 
-181138060270
-218-135441526
+20-478434774
+218-1693691000
 MainWindow.xaml;
 
 False

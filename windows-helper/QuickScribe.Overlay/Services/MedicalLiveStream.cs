@@ -90,7 +90,7 @@ internal sealed class MedicalLiveStream : IDisposable
     }
 
     public string MicTrace() =>
-        $"micChunks={_captureChunks} micBytes={_captureBytes} rms={_lastRms:F4} peak={_lastPeak:F4} gain=1.00";
+        $"micChunks={_captureChunks} micBytes={_captureBytes} rms={_lastRms:F4} peak={_lastPeak:F4} gain={SpeechGain.Last:F2}";
 
     public event Action<string>? PartialChanged;
     public event Action<string>? StatusChanged;
@@ -101,14 +101,25 @@ internal sealed class MedicalLiveStream : IDisposable
         _apiBaseProvider = apiBaseProvider;
     }
 
+    /// <summary>Start accepting PCM before the socket is up, so the words spoken during reconnect are kept.</summary>
+    public void BeginBuffering()
+    {
+        Ready = false;
+        Failed = false;
+        DrainQueue();
+        Volatile.Write(ref _acceptingPcm, 1);
+    }
+
     public async Task StartAsync(
         int sampleRateHz = 16000,
         string languageCode = "he-IL",
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? committedTranscript = null)
     {
+        var keepQueue = Volatile.Read(ref _acceptingPcm) == 1;
         Failed = false;
         Ready = false;
-        Transcript = "";
+        Transcript = (committedTranscript ?? "").Trim();
         _chunksSent = 0;
         _bytesPosted = 0;
         _postOk = 0;
@@ -120,8 +131,11 @@ internal sealed class MedicalLiveStream : IDisposable
         Volatile.Write(ref _socketAudio, 0);
         _lastRms = 0;
         _lastPeak = 0;
-        DrainQueue();
-        Volatile.Write(ref _acceptingPcm, 1);
+        if (!keepQueue)
+        {
+            DrainQueue();
+            Volatile.Write(ref _acceptingPcm, 1);
+        }
 
         _apiBase = NormalizeBase(_apiBaseProvider());
         var token = _tokenProvider();
@@ -200,6 +214,8 @@ internal sealed class MedicalLiveStream : IDisposable
                 ["language_code"] = lang,
                 ["identify_multiple_languages"] = false,
                 ["preferred_language"] = lang,
+                ["committed_transcript"] = Transcript,
+                ["transcript_prefix"] = Transcript,
             }).WaitAsync(tokenCt).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
@@ -240,7 +256,7 @@ internal sealed class MedicalLiveStream : IDisposable
         if (chunkNo == 1 || chunkNo == 10 || chunkNo == 25 || chunkNo % 50 == 0)
         {
             OverlayDebugLog.Write(
-                $"mic chunks={chunkNo} rms={rms:F4} peak={peak:F4} gain=1.00 queued={Volatile.Read(ref _queuedBytes)} ready={Ready} postOk={_postOk} postFail={_postFail}");
+                $"mic chunks={chunkNo} rms={rms:F4} peak={peak:F4} gain={SpeechGain.Last:F2} queued={Volatile.Read(ref _queuedBytes)} ready={Ready} postOk={_postOk} postFail={_postFail}");
         }
 
         var copy = new byte[count];
