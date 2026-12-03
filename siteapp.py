@@ -5616,10 +5616,25 @@ def _gpu_callback_server_format_enabled(is_medical_job):
     return v in ('1', 'true', 'yes', 'on')
 
 
+def _speaker_id_from_obj(obj):
+    """WhisperX speaker id from a segment or word. Empty when there is no real speaker."""
+    if not isinstance(obj, dict):
+        return ""
+    for key in ("speaker", "spk", "speaker_id", "speakerId", "Speaker"):
+        raw = obj.get(key)
+        if isinstance(raw, dict):
+            raw = raw.get("id") or raw.get("label") or raw.get("name") or ""
+        val = str(raw or "").strip()
+        if val and val.lower() not in ("monologue", "none", "unknown"):
+            return val
+    return ""
+
+
 def _flatten_words_from_segments(segments):
     """Flatten WhisperX-style segment words into flat words[] + captions[].
 
     Returns (words, captions) if word timestamps exist, else (None, None).
+    Speaker labels stay on each word so a saved recording can be exported with speakers.
     """
     if not isinstance(segments, list) or not segments:
         return None, None
@@ -5632,6 +5647,7 @@ def _flatten_words_from_segments(segments):
         seg_words = seg.get("words")
         if not isinstance(seg_words, list) or len(seg_words) == 0:
             continue
+        seg_speaker = _speaker_id_from_obj(seg)
         start_index = wi
         for w in seg_words:
             if not isinstance(w, dict):
@@ -5642,12 +5658,16 @@ def _flatten_words_from_segments(segments):
             if not isinstance(start, (int, float)) or not isinstance(end, (int, float)):
                 # If ANY word is missing timing, we can't build a timing-safe word model.
                 return None, None
-            words.append({
+            entry = {
                 "id": f"w{wi}",
                 "text": str(text),
                 "start": float(start),
                 "end": float(end),
-            })
+            }
+            speaker = _speaker_id_from_obj(w) or seg_speaker
+            if speaker:
+                entry["speaker"] = speaker
+            words.append(entry)
             wi += 1
         end_index = wi - 1
         if end_index >= start_index:

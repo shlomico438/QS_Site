@@ -4575,6 +4575,13 @@ async function qsFetchTranscriptJsonFromS3Key(resultS3Key) {
     }
 }
 
+/** Saved word lists often dropped the speaker. Copy it back from the timed segments. */
+function qsKeepSpeakersOnSavedWords(words, segments) {
+    if (!Array.isArray(words) || !words.length || !Array.isArray(segments) || !segments.length) return words;
+    try { _assignSpeakersFromSegmentsToWords(words, segments); } catch (_) {}
+    return words;
+}
+
 /** Apply words/captions/segments from a transcript JSON object; returns segment list used for render. */
 function qsApplyTranscriptPayloadFromJson(tr) {
     if (!tr || typeof tr !== 'object') return [];
@@ -4591,6 +4598,7 @@ function qsApplyTranscriptPayloadFromJson(tr) {
     }
     if (Array.isArray(tr.words) && Array.isArray(tr.captions) && tr.words.length > 0 && tr.captions.length > 0) {
         window.currentWords = tr.words;
+        qsKeepSpeakersOnSavedWords(window.currentWords, tr.segments);
         window.currentCaptions = reflowCaptionsByMaxChars(window.currentWords, tr.captions, 54);
         window.currentSegments = _captionsToCues(window.currentWords, window.currentCaptions);
         return window.currentSegments;
@@ -11097,6 +11105,7 @@ async function initOpenInAppImpl(jobIdStr) {
                         : _captionsToCues(tr.words, tr.captions);
                 } else {
                     window.currentWords = tr.words;
+                    qsKeepSpeakersOnSavedWords(window.currentWords, tr.segments);
                     window.currentCaptions = reflowCaptionsByMaxChars(window.currentWords, tr.captions, 54);
                     window.currentSegments = _captionsToCues(window.currentWords, window.currentCaptions);
                     segments = window.currentSegments;
@@ -11130,6 +11139,7 @@ async function initOpenInAppImpl(jobIdStr) {
             const medicalOpen = typeof isMedicalModeEnabled === 'function' && isMedicalModeEnabled();
             if (!medicalOpen && Array.isArray(res.words) && Array.isArray(res.captions) && res.words.length > 0 && res.captions.length > 0) {
                 window.currentWords = res.words;
+                qsKeepSpeakersOnSavedWords(window.currentWords, res.segments);
                 window.currentCaptions = reflowCaptionsByMaxChars(window.currentWords, res.captions, 54);
                 segments = _captionsToCues(window.currentWords, window.currentCaptions);
                 hasTranscriptForOpen = true;
@@ -32801,18 +32811,38 @@ function _speakerFromObj(obj) {
     );
 }
 
+function _speakerLabelFromSegment(seg) {
+    const direct = _speakerFromObj(seg);
+    if (direct) return direct;
+    const ws = seg && Array.isArray(seg.words) ? seg.words : [];
+    for (const w of ws) {
+        const sp = _speakerFromObj(w);
+        if (sp) return sp;
+    }
+    return '';
+}
+
 /** When flat word_segments lack speaker, copy from overlapping segment speaker labels. */
 function _assignSpeakersFromSegmentsToWords(words, segments) {
     if (!Array.isArray(words) || !words.length || !Array.isArray(segments) || !segments.length) return;
-    const labeled = segments
-        .map((seg) => {
-            const sp = _speakerFromObj(seg);
-            const start = _asTranscriptTime(seg && seg.start);
-            const end = _asTranscriptTime(seg && seg.end);
-            if (!sp || !Number.isFinite(start) || !Number.isFinite(end)) return null;
-            return { sp, start, end };
-        })
-        .filter(Boolean);
+    for (const w of words) {
+        if (!w || _normalizeSpeakerId(w.speaker)) continue;
+        const alias = _speakerFromObj(w);
+        if (alias) w.speaker = alias;
+    }
+    const labeled = [];
+    for (let i = 0; i < segments.length; i++) {
+        const seg = segments[i];
+        const sp = _speakerLabelFromSegment(seg);
+        const start = _asTranscriptTime(seg && seg.start);
+        let end = _asTranscriptTime(seg && seg.end);
+        if (!sp || !Number.isFinite(start)) continue;
+        if (!Number.isFinite(end) || end <= start) {
+            const nextStart = _asTranscriptTime(segments[i + 1] && segments[i + 1].start);
+            end = Number.isFinite(nextStart) && nextStart > start ? nextStart : start + 9999;
+        }
+        labeled.push({ sp, start, end });
+    }
     if (!labeled.length) return;
     for (const w of words) {
         if (!w || _normalizeSpeakerId(w.speaker)) continue;
@@ -36130,6 +36160,7 @@ async function handleSubtitleFile(file) {
         if (tr && Array.isArray(tr.words) && Array.isArray(tr.captions) && tr.words.length > 0 && tr.captions.length > 0) {
             console.log('[word-edit] using words/captions from transcript JSON for subtitle import', { words: tr.words.length, captions: tr.captions.length });
             window.currentWords = tr.words;
+            qsKeepSpeakersOnSavedWords(window.currentWords, tr.segments);
             window.currentCaptions = tr.captions;
             _applyCueTextsOntoWordModel(cues, window.currentWords, window.currentCaptions);
             window.currentSegments = _captionsToCues(window.currentWords, window.currentCaptions);
