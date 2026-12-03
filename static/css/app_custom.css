@@ -2226,6 +2226,49 @@ html[dir="rtl"] .seo-credit-bundle-item {
 .medical-security-card ul { margin: 18px 0 0; padding-inline-start: 22px; line-height: 2; color: #475569; }
 .medical-pricing-section { margin-top: 34px; text-align: center; }
 .medical-pricing-section > h2 { color: #134e4a; }
+.medical-billing-interval {
+    display: inline-flex;
+    gap: 6px;
+    margin-top: 14px;
+    padding: 4px;
+    border-radius: 999px;
+    background: #f0fdfa;
+    border: 1px solid #99f6e4;
+}
+.medical-billing-interval label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 14px;
+    border-radius: 999px;
+    color: #115e59;
+    font-weight: 800;
+    cursor: pointer;
+}
+.medical-billing-interval label.is-selected {
+    background: #0f766e;
+    color: #fff;
+}
+.medical-billing-interval input { accent-color: #0f766e; }
+.medical-plan-aside { color: #475569; font-size: .92rem; font-weight: 700; }
+.medical-clinic-seats {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    color: #134e4a;
+    font-weight: 800;
+}
+.medical-clinic-seats-input {
+    width: 4.5rem;
+    padding: 6px 8px;
+    border: 1px solid #99f6e4;
+    border-radius: 8px;
+    font: inherit;
+    font-weight: 800;
+    text-align: center;
+}
+.medical-clinic-total { color: #0f766e; }
 .medical-pricing-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));

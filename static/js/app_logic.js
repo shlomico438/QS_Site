@@ -1733,6 +1733,10 @@ function qsMedicalRenderUsage(account) {
             days: Math.max(0, Number(trialDays || 0)),
         })
         : `${plan}`;
+    if (account.unlimitedHours) {
+        el.textContent = `${prefix} · ${qsMedicalFormatUsageText('medical_usage_unlimited')}`;
+        return;
+    }
     const overage = Number(account.overageHours || 0);
     el.textContent = overage > 0
         ? `${prefix} · ${qsMedicalFormatUsageText('medical_usage_overage', {
@@ -1787,8 +1791,68 @@ function qsMedicalRefreshPricingUi() {
     if (typeof qsMedicalRenderUsage === 'function' && window.__QS_MEDICAL_ACCOUNT) {
         qsMedicalRenderUsage(window.__QS_MEDICAL_ACCOUNT);
     }
+    qsMedicalSyncPlanPrices(document.getElementById('medical-pricing-section'));
+    qsMedicalSyncPlanPrices(document.getElementById('medical-pricing-modal-content'));
 }
 window.qsMedicalRefreshPricingUi = qsMedicalRefreshPricingUi;
+
+function qsMedicalIsEnglish() {
+    return String(window.currentLocale || document.documentElement.lang || 'he')
+        .toLowerCase()
+        .startsWith('en');
+}
+
+function qsMedicalSelectedInterval(root) {
+    const selected = root && root.querySelector
+        ? root.querySelector('input.medical-billing-interval-input:checked')
+        : null;
+    return selected && selected.value === 'month' ? 'month' : 'year';
+}
+
+function qsMedicalClinicSeats(root) {
+    const input = root && root.querySelector ? root.querySelector('.medical-clinic-seats-input') : null;
+    const raw = input ? parseInt(input.value, 10) : 3;
+    if (!Number.isFinite(raw)) return 3;
+    return Math.max(3, Math.min(30, raw));
+}
+
+function qsMedicalSyncPlanPrices(root) {
+    if (!root || !root.querySelectorAll) return;
+    const isEn = qsMedicalIsEnglish();
+    const interval = qsMedicalSelectedInterval(root);
+    root.querySelectorAll('[data-price-year]').forEach((el) => {
+        const next = interval === 'year'
+            ? el.getAttribute('data-price-year')
+            : el.getAttribute('data-price-month');
+        if (next) el.textContent = next;
+    });
+    root.querySelectorAll('[data-note-year-he]').forEach((el) => {
+        const key = `${interval === 'year' ? 'year' : 'month'}-${isEn ? 'en' : 'he'}`;
+        const next = el.getAttribute(`data-note-${key}`);
+        el.textContent = next || '';
+    });
+    root.querySelectorAll('input.medical-billing-interval-input').forEach((input) => {
+        const label = input.closest('label');
+        if (label) label.classList.toggle('is-selected', input.checked);
+    });
+    const clinic = root.querySelector('[data-medical-plan-card="clinic"]');
+    const total = root.querySelector('.medical-clinic-total');
+    if (clinic && total) {
+        const seats = qsMedicalClinicSeats(root);
+        const per = Number(clinic.getAttribute(interval === 'year' ? 'data-year-per-seat' : 'data-month-per-seat') || 0);
+        const amount = Math.round(per * seats).toLocaleString(isEn ? 'en-US' : 'he-IL');
+        total.textContent = interval === 'year'
+            ? (isEn ? `${seats} doctors · ₪${amount} per year` : `${seats} רופאים · ₪${amount} לשנה`)
+            : (isEn ? `${seats} doctors · ₪${amount} per month` : `${seats} רופאים · ₪${amount} לחודש`);
+    }
+}
+
+function qsMedicalBillingChoice(root) {
+    return {
+        interval: qsMedicalSelectedInterval(root),
+        seats: qsMedicalClinicSeats(root),
+    };
+}
 
 function qsMedicalWirePlanButtons(root = document) {
     const cards = Array.from(root.querySelectorAll('.medical-pricing-card'));
@@ -1823,7 +1887,7 @@ function qsMedicalWirePlanButtons(root = document) {
             });
         }
         card.addEventListener('click', (event) => {
-            if (event.target && event.target.closest && event.target.closest('[data-medical-plan]')) return;
+            if (event.target && event.target.closest && event.target.closest('[data-medical-plan], .medical-clinic-seats')) return;
             if (radio) {
                 radio.checked = true;
                 selectCard(card);
@@ -1838,6 +1902,22 @@ function qsMedicalWirePlanButtons(root = document) {
     }) || cards.find((card) => card.classList.contains('is-recommended')) || cards[0];
     if (preselected) selectCard(preselected);
 
+    root.querySelectorAll('input.medical-billing-interval-input').forEach((input) => {
+        if (input._qsMedicalIntervalWired === true) return;
+        input._qsMedicalIntervalWired = true;
+        input.addEventListener('change', () => qsMedicalSyncPlanPrices(root));
+    });
+    root.querySelectorAll('.medical-clinic-seats-input').forEach((input) => {
+        if (input._qsMedicalSeatsWired === true) return;
+        input._qsMedicalSeatsWired = true;
+        input.addEventListener('input', () => qsMedicalSyncPlanPrices(root));
+        input.addEventListener('change', () => {
+            input.value = String(qsMedicalClinicSeats(root));
+            qsMedicalSyncPlanPrices(root);
+        });
+    });
+    qsMedicalSyncPlanPrices(root);
+
     root.querySelectorAll('[data-medical-plan]').forEach((button) => {
         if (button._qsMedicalPlanWired === true) return;
         button._qsMedicalPlanWired = true;
@@ -1846,7 +1926,8 @@ function qsMedicalWirePlanButtons(root = document) {
             const ownerCard = button.closest('.medical-pricing-card');
             if (ownerCard) selectCard(ownerCard);
             if (typeof window.qsStartMedicalPlanCheckout === 'function') {
-                void window.qsStartMedicalPlanCheckout(plan);
+                const scope = button.closest('.medical-pricing-section') || root;
+                void window.qsStartMedicalPlanCheckout(plan, qsMedicalBillingChoice(scope));
                 return;
             }
             const card = document.getElementById('medical-activation-card');
@@ -2017,6 +2098,9 @@ function qsOpenMedicalPricingModal() {
     });
     pricing.querySelectorAll('input.medical-plan-radio').forEach((el) => {
         el.setAttribute('name', 'medical_plan_modal');
+    });
+    pricing.querySelectorAll('input.medical-billing-interval-input').forEach((el) => {
+        el.setAttribute('name', 'medical_billing_interval_modal');
     });
     content.replaceChildren(pricing);
     qsMedicalWirePlanButtons(content);
@@ -2460,9 +2544,10 @@ async function qsPromptInvoiceBillingIfNeeded() {
     });
 }
 
-async function qsStartMedicalPlanCheckout(plan) {
+async function qsStartMedicalPlanCheckout(plan, billingChoice) {
     const normalized = String(plan || '').trim().toLowerCase();
     if (!['starter', 'professional', 'clinic'].includes(normalized)) return;
+    const choice = billingChoice && typeof billingChoice === 'object' ? billingChoice : { interval: 'year', seats: 3 };
     const T = typeof window.t === 'function' ? window.t : (k) => k;
     try {
         qsMedicalSetPricingMessage(T('medical_pricing_checking_plan'));
@@ -2498,6 +2583,8 @@ async function qsStartMedicalPlanCheckout(plan) {
             headers: await qsMedicalJsonHeaders(),
             body: JSON.stringify({
                 plan: normalized,
+                billing_interval: normalized === 'starter' ? 'month' : (choice.interval === 'month' ? 'month' : 'year'),
+                seats: normalized === 'clinic' ? Math.max(3, Math.min(30, Number(choice.seats) || 3)) : 1,
                 invoice_tax_id: billing.invoice_tax_id,
                 invoice_city: billing.invoice_city,
             }),

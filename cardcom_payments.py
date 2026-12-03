@@ -512,8 +512,26 @@ def _medical_invoices_enabled() -> bool:
     return True
 
 
-def _cardcom_medical_invoice_description(plan: str, included_hours: int, is_he: bool = True) -> str:
+def _cardcom_medical_invoice_description(
+    plan: str,
+    included_hours: int,
+    is_he: bool = True,
+    *,
+    unlimited: bool = False,
+    interval: str = 'month',
+    seats: int = 1,
+) -> str:
     label = str(plan or 'medical').strip().title() or 'Medical'
+    yearly = str(interval or '').strip().lower() == 'year'
+    seat_count = max(1, int(seats or 1))
+    if unlimited:
+        if is_he:
+            span = 'שנתי' if yearly else 'חודשי'
+            extra = f', {seat_count} רופאים' if seat_count > 1 else ''
+            return f'מנוי QuickScribe Medical — {label} ({span}, ללא הגבלת שעות{extra})'
+        span = 'yearly' if yearly else 'monthly'
+        extra = f', {seat_count} doctors' if seat_count > 1 else ''
+        return f'QuickScribe Medical {label} subscription ({span}, unlimited hours{extra})'
     hours = int(included_hours or 0)
     if is_he:
         return f'מנוי QuickScribe Medical — {label} ({hours} שעות תמלול)'

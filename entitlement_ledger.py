@@ -83,6 +83,9 @@ def _iso(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+MEDICAL_PILOT_DAYS = 7
+
+
 def medical_account_insert_payload(
     user_id: str,
     full_name: str,
@@ -92,6 +95,7 @@ def medical_account_insert_payload(
     now: Optional[datetime] = None,
     trial_included_seconds: int = 30 * 3600,
     overage_rate_agorot_per_hour: int = 600,
+    pilot_days: int = MEDICAL_PILOT_DAYS,
 ) -> dict:
     """Build medical_accounts insert. Returning emails do not get a fresh trial."""
     now = now or datetime.now(timezone.utc)
@@ -108,6 +112,11 @@ def medical_account_insert_payload(
         "overage_seconds": 0,
     }
     if not ledger or not ledger.get("medical_trial_used"):
+        pilot_end = now + timedelta(days=max(1, int(pilot_days)))
+        payload["trial_started_at"] = _iso(now)
+        payload["trial_expires_at"] = _iso(pilot_end)
+        payload["billing_cycle_started_at"] = _iso(now)
+        payload["billing_cycle_ends_at"] = _iso(pilot_end)
         return payload
 
     plan = str(ledger.get("medical_subscription_plan") or "trial").strip().lower() or "trial"

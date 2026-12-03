@@ -14,13 +14,21 @@ from urllib.parse import quote
 from flask import jsonify, request
 
 
+# New pilots last 7 days. The plan id stays "trial" so existing rows and the
+# database check constraint do not need a rename.
+MEDICAL_PILOT_DAYS = 7
+# Fits medical_accounts.included_seconds (32-bit). Professional and Clinic
+# have no hour cap; this allowance never bills overage.
+MEDICAL_UNLIMITED_SECONDS = 2_000_000_000
+
 MEDICAL_PLANS: Dict[str, Dict[str, Any]] = {
     "trial": {
-        "name": "30-day trial",
+        "name": "Pilot",
         "monthly_price_ils": 0,
         "included_hours": 30,
         "included_seconds": 30 * 3600,
         "seat_limit": 1,
+        "pilot_days": MEDICAL_PILOT_DAYS,
     },
     "starter": {
         "name": "Starter",
@@ -32,21 +40,156 @@ MEDICAL_PLANS: Dict[str, Dict[str, Any]] = {
     "professional": {
         "name": "Professional",
         "monthly_price_ils": 249,
-        "included_hours": 60,
-        "included_seconds": 60 * 3600,
+        "yearly_price_ils": 2388,
+        "yearly_monthly_equivalent_ils": 199,
+        "included_seconds": MEDICAL_UNLIMITED_SECONDS,
         "seat_limit": 1,
+        "unlimited_hours": True,
+        "default_interval": "year",
     },
     "clinic": {
         "name": "Clinic",
-        "monthly_price_ils": 699,
-        "included_hours": 180,
-        "included_seconds": 180 * 3600,
-        "seat_limit": 5,
+        # Prices are per doctor. Yearly is 179 a month, charged once a year.
+        "monthly_price_ils": 215,
+        "yearly_price_ils_per_seat": 179 * 12,
+        "yearly_monthly_equivalent_ils": 179,
+        "included_seconds": MEDICAL_UNLIMITED_SECONDS,
+        "seat_limit": 3,
+        "min_seats": 3,
+        "max_seats": 30,
+        "per_seat": True,
+        "unlimited_hours": True,
+        "default_interval": "year",
     },
 }
 
 OVERAGE_ILS_PER_HOUR = 6
 QS_MEDICAL_USER_COOKIE = "qs_medical_user"
+
+
+def _add_months(dt: datetime, months: int) -> datetime:
+    """Calendar month add. Day clamps to the last day of the destination month."""
+    import calendar
+
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    month_index = dt.month - 1 + int(months)
+    year = dt.year + month_index // 12
+    month = month_index % 12 + 1
+    day = min(dt.day, calendar.monthrange(year, month)[1])
+    return dt.replace(year=year, month=month, day=day)
+
+
+def medical_cycle_end(start: datetime, interval: str) -> datetime:
+    if str(interval or "").strip().lower() == "year":
+        return _add_months(start, 12)
+    return _add_months(start, 1)
+
+
+def medical_plan_unlimited(plan: str) -> bool:
+    return bool((MEDICAL_PLANS.get(str(plan or "").strip().lower()) or {}).get("unlimited_hours"))
+
+
+def medical_checkout_quote(plan: str, interval: str = "", seats: int = 0) -> dict:
+    """Price a paid plan. Yearly is the default for Professional and Clinic."""
+    key = str(plan or "").strip().lower()
+    config = MEDICAL_PLANS.get(key)
+    if not config or key == "trial":
+        raise ValueError("Unknown medical plan")
+    per_seat = bool(config.get("per_seat"))
+    default_interval = "year" if config.get("default_interval") == "year" else "month"
+    chosen = str(interval or default_interval).strip().lower()
+    if chosen not in ("year", "month"):
+        raise ValueError("Unknown billing interval")
+    if key == "starter" or chosen == "year" and not (
+        config.get("yearly_price_ils") or config.get("yearly_price_ils_per_seat")
+    ):
+        chosen = "month"
+    min_seats = int(config.get("min_seats") or 1)
+    max_seats = int(config.get("max_seats") or min_seats)
+    if per_seat:
+        try:
+            count = int(seats or min_seats)
+        except (TypeError, ValueError):
+            count = min_seats
+        if count < min_seats or count > max_seats:
+            raise ValueError(f"Clinic seats must be between {min_seats} and {max_seats}")
+    else:
+        count = 1
+    if chosen == "year":
+        per = int(config.get("yearly_price_ils_per_seat") or config.get("yearly_price_ils") or 0)
+        amount = per * count if per_seat else per
+    else:
+        per = int(config.get("monthly_price_ils") or 0)
+        amount = per * count if per_seat else per
+    if amount <= 0:
+        raise ValueError("Invalid medical plan price")
+    return {
+        "plan": key,
+        "interval": chosen,
+        "seats": count,
+        "amount_ils": float(amount),
+        "included_seconds": int(config["included_seconds"]),
+        "unlimited_hours": bool(config.get("unlimited_hours")),
+    }
+
+
+def medical_billing_interval(account: Optional[dict]) -> str:
+    """Yearly vs monthly. Prefer the stored interval, then the cycle length."""
+    account = account or {}
+    explicit = str(account.get("billing_interval") or "").strip().lower()
+    if explicit in ("year", "month"):
+        return explicit
+    start = _parse_timestamp(account.get("billing_cycle_started_at"))
+    end = _parse_timestamp(account.get("billing_cycle_ends_at"))
+    if start and end and (end - start) >= timedelta(days=300):
+        return "year"
+    return "month"
+
+
+def quote_for_activation(plan: str, payment: Optional[dict] = None, account: Optional[dict] = None) -> dict:
+    """Terms to apply after a charge. Stored interval wins, then the live account, then the amount."""
+    payment = payment or {}
+    interval = str(payment.get("billing_interval") or "").strip().lower()
+    try:
+        seats = int(payment.get("seat_count") or 0)
+    except (TypeError, ValueError):
+        seats = 0
+    if interval in ("year", "month") and seats > 0:
+        return medical_checkout_quote(plan, interval, seats)
+    if account and str(account.get("subscription_plan") or "").strip().lower() == str(plan or "").strip().lower():
+        return medical_checkout_quote(
+            plan,
+            medical_billing_interval(account),
+            int(account.get("seat_limit") or 0),
+        )
+    return medical_terms_from_payment({**payment, "plan": plan})
+
+
+def medical_terms_from_payment(payment: dict) -> dict:
+    """Recover interval and seats from the payment row, or from the charged amount."""
+    plan = str((payment or {}).get("plan") or "").strip().lower()
+    interval = str((payment or {}).get("billing_interval") or "").strip().lower()
+    try:
+        seats = int((payment or {}).get("seat_count") or 0)
+    except (TypeError, ValueError):
+        seats = 0
+    if interval in ("year", "month") and seats > 0:
+        return medical_checkout_quote(plan, interval, seats)
+    try:
+        amount = float((payment or {}).get("amount_ils") or 0)
+    except (TypeError, ValueError):
+        amount = 0.0
+    seat_choices = (1,) if plan != "clinic" else range(3, 31)
+    for candidate in ("year", "month"):
+        for count in seat_choices:
+            try:
+                quote = medical_checkout_quote(plan, candidate, count)
+            except ValueError:
+                continue
+            if abs(float(quote["amount_ils"]) - amount) < 0.01:
+                return quote
+    return medical_checkout_quote(plan, "month", 3 if plan == "clinic" else 1)
 
 
 def attach_medical_user_lock_cookie(resp):
@@ -270,8 +413,9 @@ def medical_account_public(account: dict) -> dict:
     status = str(account.get("subscription_status") or "")
     usage_seconds = max(0, int(account.get("current_period_usage_seconds") or 0))
     included_seconds = max(0, int(account.get("included_seconds") or 0))
-    overage_seconds = max(0, int(account.get("overage_seconds") or 0))
-    remaining_seconds = max(0, included_seconds - usage_seconds)
+    unlimited = medical_plan_unlimited(plan)
+    overage_seconds = 0 if unlimited else max(0, int(account.get("overage_seconds") or 0))
+    remaining_seconds = None if unlimited else max(0, included_seconds - usage_seconds)
     trial_end = _parse_timestamp(account.get("trial_expires_at"))
     now = datetime.now(timezone.utc)
     trial_days_remaining = (
@@ -313,10 +457,12 @@ def medical_account_public(account: dict) -> dict:
         "billingCycleEndsAt": account.get("billing_cycle_ends_at"),
         "usageSeconds": usage_seconds,
         "usageHours": round(usage_seconds / 3600.0, 2),
-        "includedSeconds": included_seconds,
-        "includedHours": round(included_seconds / 3600.0, 2),
+        "includedSeconds": None if unlimited else included_seconds,
+        "includedHours": None if unlimited else round(included_seconds / 3600.0, 2),
         "remainingSeconds": remaining_seconds,
-        "remainingHours": round(remaining_seconds / 3600.0, 2),
+        "remainingHours": None if unlimited else round(remaining_seconds / 3600.0, 2),
+        "unlimitedHours": unlimited,
+        "billingInterval": None if plan == "trial" else medical_billing_interval(account),
         "overageSeconds": overage_seconds,
         "overageHours": round(overage_seconds / 3600.0, 2),
         "overageAmountIls": round(overage_seconds / 3600.0 * OVERAGE_ILS_PER_HOUR, 2),
@@ -559,6 +705,8 @@ _MEDICAL_PAYMENT_OPTIONAL_COLUMNS = frozenset(
         "invoice_url",
         "failure_reason",
         "card_last_four",
+        "billing_interval",
+        "seat_count",
     }
 )
 
@@ -873,24 +1021,74 @@ def _medical_billing_method_upsert(
         raise RuntimeError(r.text or f"medical billing method upsert HTTP {r.status_code}")
 
 
-def _medical_activate_paid_plan(user_id: str, plan: str) -> dict:
+def _medical_account_patch(user_id: str, body: dict) -> dict:
     sa = _sa()
     supabase_url, _, headers = sa._supabase_rest_config()
     h = dict(headers)
     h["Prefer"] = "return=representation"
+    payload = dict(body or {})
+    r = sa._supabase_http_request(
+        "PATCH",
+        f"{supabase_url}/rest/v1/medical_accounts?user_id=eq.{quote(user_id, safe='')}",
+        headers=h,
+        json=payload,
+        timeout=10,
+    )
+    if r.status_code not in (200, 204) and "billing_interval" in payload:
+        body_text = r.text or ""
+        if r.status_code == 400 or "PGRST204" in body_text or "billing_interval" in body_text:
+            payload.pop("billing_interval", None)
+            r = sa._supabase_http_request(
+                "PATCH",
+                f"{supabase_url}/rest/v1/medical_accounts?user_id=eq.{quote(user_id, safe='')}",
+                headers=h,
+                json=payload,
+                timeout=10,
+            )
+    if r.status_code not in (200, 204):
+        raise RuntimeError(r.text or f"medical account update HTTP {r.status_code}")
+    rows = r.json() if r.text else []
+    return rows[0] if isinstance(rows, list) and rows else (_medical_account_get(user_id) or {})
+
+
+def _medical_activate_paid_plan(
+    user_id: str,
+    plan: str,
+    interval: str = "",
+    seats: int = 0,
+) -> dict:
+    sa = _sa()
+    supabase_url, _, headers = sa._supabase_rest_config()
+    h = dict(headers)
+    h["Prefer"] = "return=representation"
+    quote = medical_checkout_quote(plan, interval, seats)
+    started = datetime.now(timezone.utc)
+    rpc_body = {"p_user_id": user_id, "p_plan": quote["plan"]}
     r = sa._supabase_http_request(
         "POST",
         f"{supabase_url}/rest/v1/rpc/activate_medical_plan",
         headers=h,
-        json={"p_user_id": user_id, "p_plan": plan},
+        json=rpc_body,
         timeout=12,
     )
     if r.status_code not in (200, 201):
         raise RuntimeError(r.text or f"medical plan activation HTTP {r.status_code}")
     payload = r.json() if r.text else {}
-    if isinstance(payload, list):
-        return payload[0] if payload else {}
-    return payload if isinstance(payload, dict) else {}
+    account = payload[0] if isinstance(payload, list) and payload else payload if isinstance(payload, dict) else {}
+    cycle_start = _parse_timestamp((account or {}).get("billing_cycle_started_at")) or started
+    cycle_end = medical_cycle_end(cycle_start, quote["interval"])
+    return _medical_account_patch(
+        user_id,
+        {
+            "billing_cycle_started_at": cycle_start.isoformat(),
+            "billing_cycle_ends_at": cycle_end.isoformat(),
+            "included_seconds": int(quote["included_seconds"]),
+            "seat_limit": int(quote["seats"]),
+            "current_period_usage_seconds": 0,
+            "overage_seconds": 0,
+            "billing_interval": quote["interval"],
+        },
+    )
 
 
 def _cardcom_token_info(result: dict) -> Optional[dict]:
@@ -1063,9 +1261,12 @@ def _verify_medical_cardcom_payment(
                 # Safe from webhook or browser confirm (idempotent activate RPC).
                 try:
                     plan_paid = str(payment.get("plan") or "")
+                    paid_quote = quote_for_activation(plan_paid, payment, account)
                     refreshed = _medical_activate_paid_plan(
                         str(payment.get("user_id") or ""),
-                        plan_paid,
+                        paid_quote["plan"],
+                        paid_quote["interval"],
+                        paid_quote["seats"],
                     )
                     out["renewal"] = {
                         "ok": True,
@@ -1139,7 +1340,13 @@ def _verify_medical_cardcom_payment(
     )
     account = _medical_account_get(user_id) or {}
     if not is_card_update:
-        account = _medical_activate_paid_plan(user_id, plan)
+        paid_quote = quote_for_activation(plan, payment, account)
+        account = _medical_activate_paid_plan(
+            user_id,
+            paid_quote["plan"],
+            paid_quote["interval"],
+            paid_quote["seats"],
+        )
     transaction_id = (
         result.get("TranzactionId")
         or (result.get("TranzactionInfo") or {}).get("TranzactionId")
@@ -1188,7 +1395,13 @@ def _verify_medical_cardcom_payment(
         catchup = _medical_card_update_is_catchup_charge(payment)
         if catchup:
             # Month was charged on the hosted page with the new card + CVV.
-            account = _medical_activate_paid_plan(user_id, plan)
+            paid_quote = quote_for_activation(plan, payment, account)
+            account = _medical_activate_paid_plan(
+                user_id,
+                paid_quote["plan"],
+                paid_quote["interval"],
+                paid_quote["seats"],
+            )
             payment_patch_cycle = {
                 "billing_cycle_started_at": account.get("billing_cycle_started_at"),
                 "billing_cycle_ends_at": account.get("billing_cycle_ends_at"),
@@ -1385,8 +1598,17 @@ def _charge_medical_renewal(account: dict, *, resume_pending: bool = True) -> di
     cycle_end = str(account.get("billing_cycle_ends_at") or "")
     if not cycle_end:
         raise ValueError("Missing billing_cycle_ends_at")
-    base_amount = float(config["monthly_price_ils"])
-    overage_seconds = max(0, int(account.get("overage_seconds") or 0))
+    renewal_quote = medical_checkout_quote(
+        plan,
+        medical_billing_interval(account),
+        int(account.get("seat_limit") or 0),
+    )
+    base_amount = float(renewal_quote["amount_ils"])
+    overage_seconds = (
+        0
+        if renewal_quote["unlimited_hours"]
+        else max(0, int(account.get("overage_seconds") or 0))
+    )
     overage_amount = round(overage_seconds / 3600.0 * OVERAGE_ILS_PER_HOUR, 2)
     amount_ils = round(base_amount + overage_amount, 2)
 
@@ -1402,6 +1624,8 @@ def _charge_medical_renewal(account: dict, *, resume_pending: bool = True) -> di
             "order_id": order_id,
             "plan": plan,
             "amount_ils": amount_ils,
+            "billing_interval": renewal_quote["interval"],
+            "seat_count": int(renewal_quote["seats"]),
             "payment_kind": "renewal",
             "status": "pending",
             "billing_cycle_started_at": cycle_start,
@@ -1470,7 +1694,11 @@ def _charge_medical_renewal(account: dict, *, resume_pending: bool = True) -> di
         "IsAutoRecurringPayment": True,
         "TransactionType": "Recurring",
         "ExternalId": order_id,
-        "ProductName": f"QuickScribe Medical {config['name']}"[:50],
+        "ProductName": (
+            f"QuickScribe Medical {config['name']}"
+            + (" yearly" if renewal_quote["interval"] == "year" else "")
+            + (f" x{int(renewal_quote['seats'])}" if int(renewal_quote["seats"]) > 1 else "")
+        )[:50],
     }
     from cardcom_payments import (
         _cardcom_build_invoice_document,
@@ -1487,7 +1715,12 @@ def _charge_medical_renewal(account: dict, *, resume_pending: bool = True) -> di
             payload["Document"] = _cardcom_build_invoice_document(
                 product_id=f"qs-med-{plan}",
                 description=_cardcom_medical_invoice_description(
-                    plan, int(config.get("included_hours") or 0), True
+                    plan,
+                    int(config.get("included_hours") or 0),
+                    True,
+                    unlimited=bool(renewal_quote["unlimited_hours"]),
+                    interval=renewal_quote["interval"],
+                    seats=int(renewal_quote["seats"]),
                 ),
                 amount_ils=amount_ils,
                 contact=contact,
@@ -1506,7 +1739,12 @@ def _charge_medical_renewal(account: dict, *, resume_pending: bool = True) -> di
         if response_code != 0:
             desc = str(result.get("Description") or "Cardcom recurring charge failed").strip()
             raise RuntimeError(f"Cardcom {response_code}: {desc}")
-        account_after = _medical_activate_paid_plan(user_id, plan)
+        account_after = _medical_activate_paid_plan(
+            user_id,
+            renewal_quote["plan"],
+            renewal_quote["interval"],
+            renewal_quote["seats"],
+        )
         transaction_id = (
             result.get("TranzactionId")
             or result.get("TransactionId")
@@ -1919,10 +2157,22 @@ def register_medical_saas_routes(app) -> None:
             return jsonify({"error": "Unknown medical plan"}), 400
         if not _medical_account_get(user_id):
             return jsonify({"error": "Activate the medical trial before choosing a plan"}), 428
+        try:
+            requested_seats = int(data.get("seats") or data.get("seat_count") or 0)
+        except (TypeError, ValueError):
+            return jsonify({"error": "Invalid clinic size"}), 400
+        try:
+            quote = medical_checkout_quote(
+                plan,
+                str(data.get("billing_interval") or data.get("interval") or ""),
+                requested_seats,
+            )
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
 
         order_id = f"qs_med_{uuid.uuid4().hex}"
         low_profile_id = str(uuid.uuid4())
-        amount_ils = float(config["monthly_price_ils"])
+        amount_ils = float(quote["amount_ils"])
         base = request.url_root.rstrip("/")
         payment = _medical_payment_insert(
             {
@@ -1931,6 +2181,8 @@ def register_medical_saas_routes(app) -> None:
                 "low_profile_id": low_profile_id,
                 "plan": plan,
                 "amount_ils": amount_ils,
+                "billing_interval": quote["interval"],
+                "seat_count": int(quote["seats"]),
                 "payment_kind": "initial",
                 "status": "pending",
             }
@@ -1951,7 +2203,11 @@ def register_medical_saas_routes(app) -> None:
             "Amount": amount_ils,
             "ISOCoinId": 1,
             "Language": "he",
-            "ProductName": f"QuickScribe Medical {config['name']}"[:50],
+            "ProductName": (
+                f"QuickScribe Medical {config['name']}"
+                + (" yearly" if quote["interval"] == "year" else "")
+                + (f" x{int(quote['seats'])}" if int(quote["seats"]) > 1 else "")
+            )[:50],
             "WebHookUrl": f"{base}/api/cardcom/webhook",
             "SuccessRedirectUrl": (
                 f"{base}/medical?medical_cardcom_success=1"
@@ -1976,7 +2232,12 @@ def register_medical_saas_routes(app) -> None:
                 payload["Document"] = _cardcom_build_invoice_document(
                     product_id=f"qs-med-{plan}",
                     description=_cardcom_medical_invoice_description(
-                        plan, int(config.get("included_hours") or 0), True
+                        plan,
+                        int(config.get("included_hours") or 0),
+                        True,
+                        unlimited=bool(quote["unlimited_hours"]),
+                        interval=quote["interval"],
+                        seats=int(quote["seats"]),
                     ),
                     amount_ils=amount_ils,
                     contact=contact,
@@ -2059,10 +2320,20 @@ def register_medical_saas_routes(app) -> None:
             # with Cardcom 60000004 (token charge without cardholder/CVV).
             # active: token-only J2 validation (no charge) for card replacement.
             past_due_catchup = status_now == "past_due"
+            catchup_quote = None
             if past_due_catchup:
-                overage_seconds = max(0, int(account.get("overage_seconds") or 0))
+                catchup_quote = medical_checkout_quote(
+                    plan,
+                    medical_billing_interval(account),
+                    int(account.get("seat_limit") or 0),
+                )
+                overage_seconds = (
+                    0
+                    if catchup_quote["unlimited_hours"]
+                    else max(0, int(account.get("overage_seconds") or 0))
+                )
                 overage_amount = round(overage_seconds / 3600.0 * OVERAGE_ILS_PER_HOUR, 2)
-                amount_ils = round(float(config.get("monthly_price_ils") or 0) + overage_amount, 2)
+                amount_ils = round(float(catchup_quote["amount_ils"]) + overage_amount, 2)
                 if amount_ils <= 0:
                     return jsonify({"error": "Invalid catch-up amount"}), 400
             else:
@@ -2080,7 +2351,9 @@ def register_medical_saas_routes(app) -> None:
                 "payment_kind": "initial",
                 "status": "pending",
             }
-            if past_due_catchup:
+            if past_due_catchup and catchup_quote:
+                payment_row["billing_interval"] = catchup_quote["interval"]
+                payment_row["seat_count"] = int(catchup_quote["seats"])
                 payment_row["billing_cycle_started_at"] = account.get("billing_cycle_started_at")
                 payment_row["billing_cycle_ends_at"] = account.get("billing_cycle_ends_at")
             _medical_payment_insert(payment_row)

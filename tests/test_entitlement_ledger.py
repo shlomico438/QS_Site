@@ -77,7 +77,8 @@ class MedicalPayloadFromLedgerTests(TestCase):
         self.assertEqual(payload["subscription_plan"], "trial")
         self.assertEqual(payload["subscription_status"], "trialing")
         self.assertEqual(payload["included_seconds"], 30 * 3600)
-        self.assertNotIn("trial_expires_at", payload)
+        expires = datetime.fromisoformat(payload["trial_expires_at"].replace("Z", "+00:00"))
+        self.assertEqual(expires - NOW, timedelta(days=7))
 
     def test_used_trial_does_not_restart(self):
         payload = medical_account_insert_payload(

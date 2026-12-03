@@ -1,13 +1,24 @@
 <section class="medical-pricing-section" id="medical-pricing-section" aria-labelledby="medical-pricing-title">
-    <h2 id="medical-pricing-title" data-i18n="medical_pricing_title">{% if qs_is_en %}Simple plans by transcription hours{% else %}מסלולים פשוטים לפי שעות תמלול{% endif %}</h2>
+    <h2 id="medical-pricing-title" data-i18n="medical_pricing_title">{% if qs_is_en %}Plans{% else %}מסלולים{% endif %}</h2>
+    <div class="medical-billing-interval" role="radiogroup" aria-label="{% if qs_is_en %}Billing period{% else %}תקופת חיוב{% endif %}">
+        <label>
+            <input type="radio" class="medical-billing-interval-input" name="medical_billing_interval" value="year" checked>
+            <span data-i18n="medical_billing_yearly">{% if qs_is_en %}Yearly{% else %}תשלום שנתי{% endif %}</span>
+        </label>
+        <label>
+            <input type="radio" class="medical-billing-interval-input" name="medical_billing_interval" value="month">
+            <span data-i18n="medical_billing_monthly">{% if qs_is_en %}Monthly{% else %}תשלום חודשי{% endif %}</span>
+        </label>
+    </div>
     <div class="medical-pricing-grid" role="radiogroup" aria-labelledby="medical-pricing-title">
         <article class="medical-pricing-card" data-medical-plan-card="starter">
             <input type="radio" class="visually-hidden medical-plan-radio" name="medical_plan" id="medical-plan-starter" value="starter">
             <label class="medical-pricing-card-body" for="medical-plan-starter">
                 <span class="medical-plan-selected-mark" data-i18n="medical_plan_selected" hidden>{% if qs_is_en %}Selected{% else %}נבחר{% endif %}</span>
                 <h3 lang="en">Starter</h3>
-                <div class="medical-plan-price"><span data-i18n="medical_plan_price_starter">{% if qs_is_en %}$50{% else %}₪149{% endif %}</span> <small data-i18n="medical_plan_per_month">{% if qs_is_en %}/ month{% else %}/ חודש{% endif %}</small></div>
+                <div class="medical-plan-price"><span>₪149</span> <small data-i18n="medical_plan_per_month">{% if qs_is_en %}/ month{% else %}/ חודש{% endif %}</small></div>
                 <strong data-i18n="medical_plan_hours_starter">{% if qs_is_en %}30 transcription hours per month{% else %}30 שעות תמלול בחודש{% endif %}</strong>
+                <span data-i18n="medical_plan_starter_monthly_only">{% if qs_is_en %}Billed monthly{% else %}חיוב חודשי{% endif %}</span>
             </label>
             <button type="button" data-medical-plan="starter" data-i18n="medical_plan_select_starter">{% if qs_is_en %}Choose Starter{% else %}בחירת Starter{% endif %}</button>
         </article>
@@ -17,22 +28,28 @@
                 <span class="medical-recommended-badge" id="medical-plan-recommended-badge" data-i18n="medical_plan_recommended">{% if qs_is_en %}Recommended{% else %}מומלץ{% endif %}</span>
                 <span class="medical-plan-selected-mark" data-i18n="medical_plan_selected" hidden>{% if qs_is_en %}Selected{% else %}נבחר{% endif %}</span>
                 <h3 lang="en">Professional</h3>
-                <div class="medical-plan-price"><span data-i18n="medical_plan_price_professional">{% if qs_is_en %}$85{% else %}₪249{% endif %}</span> <small data-i18n="medical_plan_per_month">{% if qs_is_en %}/ month{% else %}/ חודש{% endif %}</small></div>
-                <strong data-i18n="medical_plan_hours_professional">{% if qs_is_en %}60 transcription hours per month{% else %}60 שעות תמלול בחודש{% endif %}</strong>
+                <div class="medical-plan-price"><span class="medical-plan-amount" data-price-year="₪199" data-price-month="₪249">₪199</span> <small data-i18n="medical_plan_per_month">{% if qs_is_en %}/ month{% else %}/ חודש{% endif %}</small></div>
+                <span class="medical-plan-aside" data-note-year-he="₪2,388 לשנה" data-note-year-en="₪2,388 per year" data-note-month-he="או ₪199 לחודש בתשלום שנתי (₪2,388)" data-note-month-en="or ₪199/month billed yearly (₪2,388)">{% if qs_is_en %}₪2,388 per year{% else %}₪2,388 לשנה{% endif %}</span>
+                <strong data-i18n="medical_plan_hours_unlimited">{% if qs_is_en %}Unlimited transcription hours{% else %}ללא הגבלת שעות תמלול{% endif %}</strong>
             </label>
             <button type="button" data-medical-plan="professional" aria-describedby="medical-plan-recommended-badge" data-i18n="medical_plan_select_professional">{% if qs_is_en %}Choose Professional{% else %}בחירת Professional{% endif %}</button>
         </article>
-        <article class="medical-pricing-card" data-medical-plan-card="clinic">
+        <article class="medical-pricing-card" data-medical-plan-card="clinic"
+            data-year-per-seat="2148" data-month-per-seat="215">
             <input type="radio" class="visually-hidden medical-plan-radio" name="medical_plan" id="medical-plan-clinic" value="clinic">
             <label class="medical-pricing-card-body" for="medical-plan-clinic">
                 <span class="medical-plan-selected-mark" data-i18n="medical_plan_selected" hidden>{% if qs_is_en %}Selected{% else %}נבחר{% endif %}</span>
                 <h3 lang="en">Clinic</h3>
-                <div class="medical-plan-price"><span data-i18n="medical_plan_price_clinic">{% if qs_is_en %}$249{% else %}₪699{% endif %}</span> <small data-i18n="medical_plan_per_month">{% if qs_is_en %}/ month{% else %}/ חודש{% endif %}</small></div>
-                <strong data-i18n="medical_plan_hours_clinic">{% if qs_is_en %}180 transcription hours per month{% else %}180 שעות תמלול בחודש{% endif %}</strong>
-                <span data-i18n="medical_plan_seats_clinic">{% if qs_is_en %}Up to 5 professionals{% else %}עד 5 אנשי מקצוע{% endif %}</span>
+                <div class="medical-plan-price"><span class="medical-plan-amount" data-price-year="₪179" data-price-month="₪215">₪179</span> <small data-i18n="medical_plan_per_doctor_month">{% if qs_is_en %}/ month per doctor{% else %}/ חודש לרופא{% endif %}</small></div>
+                <span class="medical-plan-aside" data-note-year-he="בתשלום שנתי, החל מ-3 רופאים" data-note-year-en="Billed yearly, from 3 doctors" data-note-month-he="או ₪179 לחודש לרופא בתשלום שנתי" data-note-month-en="or ₪179/month per doctor billed yearly">{% if qs_is_en %}Billed yearly, from 3 doctors{% else %}בתשלום שנתי, החל מ-3 רופאים{% endif %}</span>
             </label>
+            <div class="medical-clinic-seats">
+                <label for="medical-clinic-seats" data-i18n="medical_plan_clinic_seats_label">{% if qs_is_en %}Doctors in the clinic{% else %}רופאים במרפאה{% endif %}</label>
+                <input class="medical-clinic-seats-input" id="medical-clinic-seats" type="number" min="3" max="30" value="3" inputmode="numeric">
+            </div>
+            <strong class="medical-clinic-total">{% if qs_is_en %}3 doctors · ₪6,444 per year{% else %}3 רופאים · ₪6,444 לשנה{% endif %}</strong>
             <button type="button" data-medical-plan="clinic" data-i18n="medical_plan_select_clinic">{% if qs_is_en %}Choose Clinic{% else %}בחירת Clinic{% endif %}</button>
         </article>
     </div>
-    <p class="medical-overage-note" data-i18n="medical_overage_note">{% if qs_is_en %}Additional transcription beyond quota: $2 per hour.{% else %}תמלול נוסף מעבר למכסה: ₪6 לשעה.{% endif %}</p>
+    <p class="medical-overage-note" data-i18n="medical_overage_note">{% if qs_is_en %}Starter includes 30 hours. Additional Starter transcription is ₪6 per hour. Professional and Clinic have no hour cap.{% else %}Starter כולל 30 שעות. תמלול נוסף ב-Starter: ₪6 לשעה. ב-Professional וב-Clinic אין הגבלת שעות.{% endif %}</p>
 </section>

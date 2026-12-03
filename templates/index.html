@@ -203,7 +203,7 @@ try {
                     {% if qs_is_en %}Secure clinical transcription and summary for physicians, psychologists, occupational therapists, physiotherapists, speech therapists, and other healthcare professionals.{% else %}תמלול וסיכום קליני מאובטח לרופאים, פסיכולוגים, מרפאים בעיסוק, פיזיותרפיסטים, קלינאי תקשורת ואנשי מקצוע נוספים בתחום הבריאות.{% endif %}
                 </p>
                 <div class="medical-trust-row" aria-label="{% if qs_is_en %}Medical product benefits{% else %}יתרונות המוצר הרפואי{% endif %}">
-                    <span data-i18n="medical_onboarding_trust_trial">{% if qs_is_en %}30-day free trial{% else %}30 ימי ניסיון ללא עלות{% endif %}</span>
+                    <span data-i18n="medical_onboarding_trust_trial">{% if qs_is_en %}7-day pilot{% else %}פיילוט ל-7 ימים{% endif %}</span>
                     <span data-i18n="medical_onboarding_trust_hours">{% if qs_is_en %}30 transcription hours{% else %}30 שעות תמלול{% endif %}</span>
                     <span data-i18n="medical_onboarding_trust_no_card">{% if qs_is_en %}No credit card required{% else %}ללא כרטיס אשראי{% endif %}</span>
                 </div>
@@ -211,16 +211,16 @@ try {
 
             <div class="medical-onboarding-grid">
                 <div class="medical-activation-card" id="medical-activation-card">
-                    <h2 data-i18n="medical_onboarding_activate_title">{% if qs_is_en %}Start your medical trial{% else %}הפעלת תקופת הניסיון הרפואית{% endif %}</h2>
+                    <h2 data-i18n="medical_onboarding_activate_title">{% if qs_is_en %}Start your pilot{% else %}הפעלת פיילוט{% endif %}</h2>
                     <p data-i18n="medical_onboarding_activate_sub">{% if qs_is_en %}Quick signup with Google or a secure email link — start documenting right away.{% else %}הרשמה קצרה באמצעות Google או קישור מאובטח לאימייל — ומתחילים לתעד מיד.{% endif %}</p>
                     <div id="medical-onboarding-message" class="medical-onboarding-message" role="status" aria-live="polite"></div>
                     <button type="button" id="medical-open-auth-btn" class="medical-primary-cta" data-i18n="medical_onboarding_start_cta">
-                        {% if qs_is_en %}Start 30-day trial{% else %}התחילו 30 ימי ניסיון{% endif %}
+                        {% if qs_is_en %}Start 7-day pilot{% else %}התחילו פיילוט ל-7 ימים{% endif %}
                     </button>
                     <button type="button" id="medical-open-login-btn" class="medical-secondary-cta" data-i18n="medical_onboarding_login_cta">
                         {% if qs_is_en %}I already have a medical account — Sign in{% else %}כבר יש לי חשבון רפואי — התחברות{% endif %}
                     </button>
-                    <small data-i18n="medical_onboarding_activate_note">{% if qs_is_en %}No payment details required. The trial includes 30 transcription hours.{% else %}לא נדרשים פרטי תשלום. תקופת הניסיון כוללת 30 שעות תמלול.{% endif %}</small>
+                    <small data-i18n="medical_onboarding_activate_note">{% if qs_is_en %}No payment details required. The pilot lasts 7 days and includes 30 transcription hours.{% else %}לא נדרשים פרטי תשלום. הפיילוט הוא ל-7 ימים וכולל 30 שעות תמלול.{% endif %}</small>
                 </div>
 
                 <div class="medical-security-card">

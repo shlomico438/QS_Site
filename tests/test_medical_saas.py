@@ -4,6 +4,9 @@ from medical_saas import (
     _cardcom_token_info,
     _medical_timestamps_equal,
     medical_account_public,
+    medical_billing_interval,
+    medical_checkout_quote,
+    medical_cycle_end,
     medical_entitlement,
     normalize_default_signature,
 )
@@ -236,6 +239,65 @@ def test_normalize_default_signature_preserves_line_breaks():
     assert normalize_default_signature("בברכה,\r\nד\"ר כהן") == "בברכה,\nד\"ר כהן"
     assert normalize_default_signature(None) == ""
     assert len(normalize_default_signature("א" * 800)) == 500
+
+
+def test_professional_yearly_is_the_default_price():
+    yearly = medical_checkout_quote("professional")
+    assert yearly["interval"] == "year"
+    assert yearly["amount_ils"] == 2388
+    assert yearly["unlimited_hours"] is True
+    monthly = medical_checkout_quote("professional", "month")
+    assert monthly["amount_ils"] == 249
+
+
+def test_starter_stays_monthly_at_149():
+    quote = medical_checkout_quote("starter", "year")
+    assert quote["interval"] == "month"
+    assert quote["amount_ils"] == 149
+    assert quote["included_seconds"] == 30 * 3600
+
+
+def test_clinic_is_per_doctor_from_three():
+    yearly = medical_checkout_quote("clinic", "year", 3)
+    assert yearly["amount_ils"] == 179 * 12 * 3
+    assert yearly["seats"] == 3
+    monthly = medical_checkout_quote("clinic", "month", 4)
+    assert monthly["amount_ils"] == 215 * 4
+    try:
+        medical_checkout_quote("clinic", "month", 2)
+    except ValueError as exc:
+        assert "3" in str(exc)
+    else:
+        raise AssertionError("clinic below 3 doctors should be rejected")
+
+
+def test_yearly_cycle_is_twelve_months():
+    start = datetime(2026, 1, 31, tzinfo=timezone.utc)
+    assert medical_cycle_end(start, "year") == datetime(2027, 1, 31, tzinfo=timezone.utc)
+    assert medical_cycle_end(start, "month") == datetime(2026, 2, 28, tzinfo=timezone.utc)
+
+
+def test_billing_interval_follows_a_year_long_cycle():
+    account = _account(
+        subscription_plan="professional",
+        billing_cycle_started_at="2026-01-01T00:00:00Z",
+        billing_cycle_ends_at="2027-01-01T00:00:00Z",
+    )
+    assert medical_billing_interval(account) == "year"
+
+
+def test_unlimited_plan_hides_the_hour_cap():
+    public = medical_account_public(
+        _account(
+            subscription_plan="professional",
+            subscription_status="active",
+            included_seconds=60 * 3600,
+            overage_seconds=5 * 3600,
+        )
+    )
+    assert public["unlimitedHours"] is True
+    assert public["overageSeconds"] == 0
+    assert public["includedHours"] is None
 
 
 def test_medical_invoice_description_is_hebrew():
