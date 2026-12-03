@@ -13556,50 +13556,105 @@ function buildTranscriptPlainBodyForExport(options) {
     return paragraphs.join('\n\n');
 }
 
-/** Regular transcript export: one block per speaker turn, using the names on screen. */
-function qsRegularSpeakerExportBlocks() {
-    if (typeof isMedicalModeEnabled === 'function' && isMedicalModeEnabled()) return null;
-    const toggle = document.getElementById('toggle-speaker');
-    if (toggle && !toggle.checked) return null;
+function qsSpeakerIdOf(obj) {
+    if (typeof _speakerFromObj === 'function') {
+        const direct = _speakerFromObj(obj);
+        if (direct) return direct;
+    }
+    if (typeof _speakerLabelFromSegment === 'function') {
+        const nested = _speakerLabelFromSegment(obj);
+        if (nested) return nested;
+    }
+    return '';
+}
 
-    let segs = Array.isArray(window.currentSegments) ? window.currentSegments : [];
-    const segmentsHaveSpeaker = segs.some((s) => {
-        const id = typeof _speakerFromObj === 'function'
-            ? _speakerFromObj(s)
-            : (typeof _normalizeSpeakerId === 'function' ? _normalizeSpeakerId(s && s.speaker) : '');
-        return !!id;
+function qsPushSpeakerBlock(blocks, label, text) {
+    const body = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!body) return blocks;
+    const name = String(label || '').replace(/\s+/g, ' ').trim();
+    const prev = blocks.length ? blocks[blocks.length - 1] : null;
+    if (prev && prev.label === name) {
+        prev.text = `${prev.text} ${body}`.trim();
+        return blocks;
+    }
+    blocks.push({ label: name, text: body });
+    return blocks;
+}
+
+/** Names currently painted on the transcript (not the summary tab). */
+function qsSpeakerBlocksFromTranscriptDom() {
+    if (typeof isSummaryViewEnabled === 'function' && isSummaryViewEnabled()) return null;
+    const root = document.getElementById('transcript-window');
+    if (!root) return null;
+    const rows = root.querySelectorAll('.paragraph-row, .caption-row');
+    if (!rows.length) return null;
+    const blocks = [];
+    let labeled = 0;
+    rows.forEach((row) => {
+        if (row.closest && row.closest('.qs-summary, .summary-view')) return;
+        const nameEl = row.querySelector('.qs-speaker-name');
+        const host = nameEl && nameEl.parentElement;
+        if (!nameEl || (host && host.style && host.style.display === 'none')) return;
+        const label = String(nameEl.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!label || label === 'monologue' || label === 'דובר לא ידוע' || label === 'Unknown') return;
+        const textEl = row.querySelector('.transcript-preview-line, .caption-text');
+        const text = String((textEl && (textEl.innerText || textEl.textContent)) || '').replace(/\s+/g, ' ').trim();
+        if (!text) return;
+        labeled += 1;
+        qsPushSpeakerBlock(blocks, label, text);
     });
+    return labeled ? blocks : null;
+}
+
+function qsSpeakerBlocksFromTranscriptData() {
+    const blocks = [];
+    let labeled = 0;
+    const note = (rawId, text) => {
+        const id = typeof _normalizeSpeakerId === 'function' ? _normalizeSpeakerId(rawId) : String(rawId || '').trim();
+        const label = id && typeof formatSpeaker === 'function' ? String(formatSpeaker(id) || '').trim() : '';
+        if (label) labeled += 1;
+        qsPushSpeakerBlock(blocks, label, text);
+    };
+
+    const words = Array.isArray(window.currentWords) ? window.currentWords : [];
+    if (words.some((w) => qsSpeakerIdOf(w))) {
+        words.forEach((w) => {
+            note(qsSpeakerIdOf(w), (w && (w.text || w.word)) || '');
+        });
+        return labeled ? blocks : null;
+    }
+
+    const segs = Array.isArray(window.currentSegments) ? window.currentSegments : [];
     if (
-        !segmentsHaveSpeaker &&
-        Array.isArray(window.currentWords) &&
+        !segs.some((s) => qsSpeakerIdOf(s)) &&
+        words.length &&
         Array.isArray(window.currentCaptions) &&
-        window.currentWords.length > 0 &&
-        window.currentCaptions.length > 0 &&
+        window.currentCaptions.length &&
         typeof _captionsToCues === 'function'
     ) {
         try {
-            const fromModel = _captionsToCues(window.currentWords, window.currentCaptions);
-            if (Array.isArray(fromModel) && fromModel.length) segs = fromModel;
+            const cues = _captionsToCues(words, window.currentCaptions);
+            if (Array.isArray(cues) && cues.some((s) => qsSpeakerIdOf(s))) {
+                cues.forEach((s) => note(qsSpeakerIdOf(s), s && s.text));
+                return labeled ? blocks : null;
+            }
         } catch (_) {}
     }
-    if (!segs.length || typeof groupSegmentsBySpeaker !== 'function') return null;
-
-    const blocks = [];
-    let labeled = 0;
-    groupSegmentsBySpeaker(segs, true).forEach((g) => {
-        const text = String((g && g.text) || '').replace(/\s+/g, ' ').trim();
-        if (!text) return;
-        const raw = typeof _speakerFromObj === 'function' ? (_speakerFromObj(g) || (g && g.speaker)) : (g && g.speaker);
-        const hasReal = typeof _normalizeSpeakerId === 'function'
-            ? !!_normalizeSpeakerId(raw)
-            : !!(raw && raw !== 'monologue' && raw !== 'none');
-        const label = hasReal && typeof formatSpeaker === 'function'
-            ? String(formatSpeaker(raw) || '').trim()
-            : '';
-        if (label) labeled += 1;
-        blocks.push({ label, text });
-    });
+    segs.forEach((s) => note(qsSpeakerIdOf(s), s && s.text));
     return labeled ? blocks : null;
+}
+
+/** Regular transcript export: one block per speaker turn, using the names on screen. */
+function qsRegularSpeakerExportBlocks() {
+    if (typeof isMedicalModeEnabled === 'function' && isMedicalModeEnabled()) return null;
+    try {
+        if (Array.isArray(window.currentWords) && Array.isArray(window.currentSegments)) {
+            qsKeepSpeakersOnSavedWords(window.currentWords, window.currentSegments);
+        }
+    } catch (_) {}
+    const fromDom = qsSpeakerBlocksFromTranscriptDom();
+    if (fromDom && fromDom.length) return fromDom;
+    return qsSpeakerBlocksFromTranscriptData();
 }
 
 function qsSpeakerBlocksToPlainText(blocks) {

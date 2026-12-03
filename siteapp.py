@@ -4644,11 +4644,27 @@ def _normalize_clean_transcript_storage(text):
     return _ensure_paragraph_breaks(_merge_caption_lines_into_paragraphs(text))
 
 
+def _docx_speaker_display_name(raw, seen):
+    """SPEAKER_00 → דובר 1, in the order speakers first appear. Keep a renamed name as-is."""
+    label = re.sub(r'\s+', ' ', str(raw or '')).strip()
+    if not label or label.lower() in ('monologue', 'none', 'unknown'):
+        return ''
+    if label not in seen:
+        seen.append(label)
+    if re.match(r'^SPEAKER_\d+$', label, re.I):
+        return f'דובר {seen.index(label) + 1}'
+    return label[:80]
+
+
 def _docx_lines_from_speaker_blocks(blocks):
-    """Bold speaker name, then that turn's text. Blank line between turns."""
+    """Bold speaker name, then that turn's text. Blank line between turns.
+
+    Returns [] when no block has a speaker name, so the plain transcript is kept.
+    """
     if not isinstance(blocks, list):
         return []
     lines = []
+    labeled = 0
     for block in blocks:
         if not isinstance(block, dict):
             continue
@@ -4659,10 +4675,41 @@ def _docx_lines_from_speaker_blocks(blocks):
         if lines:
             lines.append('')
         if label:
+            labeled += 1
             lines.append([{'text': label, 'bold': True}])
         if text:
             lines.append(text)
-    return lines
+    return lines if labeled else []
+
+
+def _docx_lines_from_transcript_segments(segments):
+    """Speaker turns from the segments posted with the export, when the client sent no labels."""
+    if not isinstance(segments, list):
+        return []
+    seen = []
+    blocks = []
+    buf = []
+    current = ''
+
+    def flush():
+        text = re.sub(r'\s+', ' ', ' '.join(buf)).strip()
+        buf.clear()
+        if text:
+            blocks.append({'label': current, 'text': text})
+
+    for seg in segments:
+        if not isinstance(seg, dict):
+            continue
+        text = str(seg.get('text') or '').strip()
+        if not text:
+            continue
+        label = _docx_speaker_display_name(_speaker_id_from_segment(seg), seen)
+        if buf and label != current:
+            flush()
+        current = label
+        buf.append(text)
+    flush()
+    return _docx_lines_from_speaker_blocks(blocks)
 
 
 def _docx_body_lines_from_clean_transcript(text):
@@ -5614,6 +5661,20 @@ def _gpu_callback_server_format_enabled(is_medical_job):
         return False
     v = (os.environ.get('GPT_FORMAT_ON_GPU_CALLBACK') or 'true').strip().lower()
     return v in ('1', 'true', 'yes', 'on')
+
+
+def _speaker_id_from_segment(seg):
+    """Segment speaker, or the first word speaker when only the words were labeled."""
+    direct = _speaker_id_from_obj(seg)
+    if direct:
+        return direct
+    words = seg.get("words") if isinstance(seg, dict) else None
+    if isinstance(words, list):
+        for word in words:
+            found = _speaker_id_from_obj(word)
+            if found:
+                return found
+    return ""
 
 
 def _speaker_id_from_obj(obj):
@@ -17090,6 +17151,8 @@ def api_export_docx():
             speaker_lines = []
             if not _request_json_is_medical(data):
                 speaker_lines = _docx_lines_from_speaker_blocks(data.get('speakerBlocks'))
+                if not speaker_lines:
+                    speaker_lines = _docx_lines_from_transcript_segments(segments)
             if speaker_lines:
                 lines = speaker_lines
             else:
