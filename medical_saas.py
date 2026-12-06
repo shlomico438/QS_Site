@@ -523,6 +523,120 @@ def normalize_professional_specialty(raw) -> str:
 _DEFAULT_SIGNATURE_MAX_CHARS = 500
 
 
+_SIGNATURE_IMAGE_MAX_BYTES = 200 * 1024
+_SIGNATURE_IMAGE_KEY_TMPL = "users/{user_id}/medical/default-signature"
+
+
+def signature_image_object_key(user_id: str) -> str:
+    uid = str(user_id or "").strip()
+    if not uid or "/" in uid or "\\" in uid or ".." in uid:
+        raise ValueError("invalid user id")
+    return _SIGNATURE_IMAGE_KEY_TMPL.format(user_id=uid)
+
+
+def sniff_signature_image(data: bytes):
+    """Return image/png or image/jpeg for a small signature file, else None."""
+    raw = bytes(data or b"")
+    if not raw or len(raw) > _SIGNATURE_IMAGE_MAX_BYTES:
+        return None
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if raw.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    return None
+
+
+def signature_image_pixel_size(data: bytes, content_type: str):
+    """Width and height in pixels, or None when the header cannot be read."""
+    raw = bytes(data or b"")
+    kind = str(content_type or "")
+    if kind == "image/png" and len(raw) >= 24 and raw[12:16] == b"IHDR":
+        import struct
+        width, height = struct.unpack(">II", raw[16:24])
+        if width > 0 and height > 0:
+            return int(width), int(height)
+        return None
+    if kind != "image/jpeg":
+        return None
+    import struct
+    index = 2
+    while index + 8 < len(raw):
+        if raw[index] != 0xFF:
+            index += 1
+            continue
+        marker = raw[index + 1]
+        if marker in (0xC0, 0xC1, 0xC2):
+            height, width = struct.unpack(">HH", raw[index + 5:index + 9])
+            if width > 0 and height > 0:
+                return int(width), int(height)
+            return None
+        if marker in (0xD8, 0xD9):
+            index += 2
+            continue
+        if index + 4 > len(raw):
+            break
+        segment = struct.unpack(">H", raw[index + 2:index + 4])[0]
+        if segment < 2:
+            break
+        index += 2 + segment
+    return None
+
+
+def _signature_image_bucket():
+    return (os.environ.get("S3_BUCKET") or "").strip()
+
+
+def load_default_signature_image(user_id: str):
+    """Return (bytes, content_type) for the doctor's stamp, or None."""
+    bucket = _signature_image_bucket()
+    uid = str(user_id or "").strip()
+    if not bucket or not uid:
+        return None
+    try:
+        key = signature_image_object_key(uid)
+        client = _sa()._s3_boto_client(bucket=bucket)
+        obj = client.get_object(Bucket=bucket, Key=key)
+        body = obj["Body"].read()
+        content_type = sniff_signature_image(body) or str(obj.get("ContentType") or "")
+        if content_type not in ("image/png", "image/jpeg"):
+            return None
+        return body, content_type
+    except Exception:
+        return None
+
+
+def default_signature_image_exists(user_id: str) -> bool:
+    bucket = _signature_image_bucket()
+    uid = str(user_id or "").strip()
+    if not bucket or not uid:
+        return False
+    try:
+        key = signature_image_object_key(uid)
+        client = _sa()._s3_boto_client(bucket=bucket)
+        client.head_object(Bucket=bucket, Key=key)
+        return True
+    except Exception:
+        return False
+
+
+def save_default_signature_image(user_id: str, data: bytes, content_type: str) -> None:
+    bucket = _signature_image_bucket()
+    if not bucket:
+        raise RuntimeError("S3_BUCKET missing")
+    key = signature_image_object_key(user_id)
+    client = _sa()._s3_boto_client(for_upload=True, bucket=bucket)
+    client.put_object(Bucket=bucket, Key=key, Body=data, ContentType=content_type)
+
+
+def delete_default_signature_image(user_id: str) -> None:
+    bucket = _signature_image_bucket()
+    if not bucket:
+        return
+    key = signature_image_object_key(user_id)
+    client = _sa()._s3_boto_client(for_upload=True, bucket=bucket)
+    client.delete_object(Bucket=bucket, Key=key)
+
+
 def normalize_default_signature(raw) -> str:
     """Store a trimmed standing signature while preserving intentional line breaks."""
     text = str(raw or "").replace("\r\n", "\n").replace("\r", "\n").strip()
@@ -2044,7 +2158,11 @@ def register_medical_saas_routes(app) -> None:
         try:
             account = _medical_account_get(user_id) or {}
             signature = normalize_default_signature(account.get("default_signature"))
-            return jsonify({"ok": True, "defaultSignature": signature}), 200
+            return jsonify({
+                "ok": True,
+                "defaultSignature": signature,
+                "hasSignatureImage": default_signature_image_exists(user_id),
+            }), 200
         except Exception as exc:
             logging.exception("api_medical_default_signature_get failed")
             return jsonify({"error": str(exc)}), 500
@@ -2066,6 +2184,55 @@ def register_medical_saas_routes(app) -> None:
         except Exception as exc:
             logging.exception("api_medical_default_signature_set failed")
             return jsonify({"error": str(exc)}), 500
+
+    @app.route("/api/medical/default-signature-image", methods=["GET"])
+    def api_medical_default_signature_image_get():
+        sa = _sa()
+        user_id = sa._supabase_user_id_from_request()
+        if not user_id:
+            return jsonify({"error": "Authorization required"}), 401
+        loaded = load_default_signature_image(user_id)
+        if not loaded:
+            return jsonify({"error": "No signature image"}), 404
+        body, content_type = loaded
+        from flask import Response
+        return Response(body, mimetype=content_type)
+
+    @app.route("/api/medical/default-signature-image", methods=["POST"])
+    def api_medical_default_signature_image_set():
+        sa = _sa()
+        user_id = sa._supabase_user_id_from_request()
+        if not user_id:
+            return jsonify({"error": "Authorization required"}), 401
+        account = _medical_account_get(user_id)
+        if not account:
+            return jsonify({"error": "Medical account required"}), 404
+        upload = request.files.get("image") or request.files.get("file")
+        if upload is None:
+            return jsonify({"error": "JPG or PNG file required"}), 400
+        data = upload.read(_SIGNATURE_IMAGE_MAX_BYTES + 1)
+        content_type = sniff_signature_image(data)
+        if not content_type:
+            return jsonify({"error": "Use a JPG or PNG smaller than 200 KB"}), 400
+        try:
+            save_default_signature_image(user_id, data, content_type)
+        except Exception as exc:
+            logging.exception("api_medical_default_signature_image_set failed")
+            return jsonify({"error": str(exc)}), 500
+        return jsonify({"ok": True, "hasSignatureImage": True}), 200
+
+    @app.route("/api/medical/default-signature-image", methods=["DELETE"])
+    def api_medical_default_signature_image_delete():
+        sa = _sa()
+        user_id = sa._supabase_user_id_from_request()
+        if not user_id:
+            return jsonify({"error": "Authorization required"}), 401
+        try:
+            delete_default_signature_image(user_id)
+        except Exception as exc:
+            logging.exception("api_medical_default_signature_image_delete failed")
+            return jsonify({"error": str(exc)}), 500
+        return jsonify({"ok": True, "hasSignatureImage": False}), 200
 
     @app.route("/api/medical/professional-specialty", methods=["POST", "PUT"])
     def api_medical_professional_specialty_set():

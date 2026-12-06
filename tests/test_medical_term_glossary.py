@@ -25,6 +25,26 @@ class MedicalTermGlossaryTests(unittest.TestCase):
         text = "קיפוזיס תורקלי קל."
         self.assertEqual(siteapp._apply_medical_term_glossary(text), text)
 
+    def test_fixes_right_side_nun_mem_swap(self):
+        text = "כאב בינמית של היד."
+        out = siteapp._apply_medical_term_glossary(text)
+        self.assertIn("בימנית", out)
+        self.assertNotIn("ינמית", out)
+        self.assertEqual(
+            siteapp._apply_medical_term_glossary("הצד הינמית"),
+            "הצד הימנית",
+        )
+
+    def test_fixes_dignosis_typo(self):
+        text = "DIGNOSIS: PENETRATING FOREIGN BODY IN LEFT HAND"
+        out = siteapp._apply_medical_term_glossary(text)
+        self.assertTrue(out.startswith("DIAGNOSIS:"))
+        self.assertNotIn("DIGNOSIS", out)
+        self.assertEqual(
+            siteapp._apply_medical_term_glossary("the dignosis was clear"),
+            "the diagnosis was clear",
+        )
+
     def test_fixes_orthopedics_spelling(self):
         text = "הופנה לאורטופדיה ולפיזיוטרפיה."
         out = siteapp._apply_medical_term_glossary(text)

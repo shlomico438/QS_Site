@@ -5710,6 +5710,41 @@ body.has-transcript-actions:not(.medical-mode) #transcript-window {
     white-space: pre-wrap;
 }
 
+.medical-default-signature-preview,
+.qs-medical-signature-image {
+    display: block;
+    max-width: 160px;
+    max-height: 64px;
+    margin-top: 6px;
+    object-fit: contain;
+}
+
+.medical-default-signature-preview[hidden] {
+    display: none;
+}
+
+.medical-default-signature-file {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 6px;
+    cursor: pointer;
+}
+
+.medical-default-signature-file-input {
+    max-width: 180px;
+    font: inherit;
+}
+
+.medical-default-signature-image-remove {
+    border: 0;
+    background: transparent;
+    color: #9aa0a6;
+    font: inherit;
+    cursor: pointer;
+    padding: 0;
+}
+
 .medical-default-signature-text {
     white-space: pre-wrap;
 }

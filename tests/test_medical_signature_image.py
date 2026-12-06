@@ -1,0 +1,50 @@
+import io
+import struct
+import unittest
+import zipfile
+
+from medical_saas import signature_image_pixel_size, sniff_signature_image
+
+
+def _png_header(width, height):
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        b"\x00\x00\x00\rIHDR"
+        + struct.pack(">II", width, height)
+        + b"\x08\x02\x00\x00\x00"
+    )
+
+
+class SignatureImageTests(unittest.TestCase):
+    def test_accepts_small_png_and_jpeg(self):
+        self.assertEqual(sniff_signature_image(_png_header(40, 20)), "image/png")
+        self.assertEqual(sniff_signature_image(b"\xff\xd8\xff\xe0hello"), "image/jpeg")
+
+    def test_rejects_other_files_and_large_images(self):
+        self.assertIsNone(sniff_signature_image(b"not an image"))
+        self.assertIsNone(sniff_signature_image(_png_header(1, 1) + (b"x" * (200 * 1024))))
+
+    def test_reads_png_pixel_size(self):
+        self.assertEqual(signature_image_pixel_size(_png_header(400, 100), "image/png"), (400, 100))
+
+    def test_word_file_includes_signature_picture(self):
+        import siteapp
+
+        raw = siteapp._build_rtl_docx(
+            ["שלום"],
+            signature_image=(_png_header(400, 100), "image/png"),
+        )
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            names = archive.namelist()
+            self.assertIn("word/media/signature.png", names)
+            document = archive.read("word/document.xml")
+            self.assertIn(b'r:embed="rId3"', document)
+            types = archive.read("[Content_Types].xml")
+            self.assertIn(b'Extension="png"', types)
+
+    def test_word_file_without_picture_stays_plain(self):
+        import siteapp
+
+        raw = siteapp._build_rtl_docx(["שלום"])
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            self.assertNotIn("word/media/signature.png", archive.namelist())

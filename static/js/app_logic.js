@@ -7047,7 +7047,21 @@ function qsSyncMedicalTranscriptSignatureNode(show, signatureText) {
         node.className = 'qs-medical-transcript-signature';
         node.setAttribute('data-medical-transcript-signature', '1');
     }
-    node.textContent = String(signatureText || '').trim();
+    node.replaceChildren();
+    const text = String(signatureText || '').trim();
+    if (text) {
+        const span = document.createElement('div');
+        span.textContent = text;
+        node.appendChild(span);
+    }
+    const imageUrl = String(window._qsMedicalDefaultSignatureImageUrl || '');
+    if (imageUrl) {
+        const img = document.createElement('img');
+        img.className = 'qs-medical-signature-image';
+        img.alt = '';
+        img.src = imageUrl;
+        node.appendChild(img);
+    }
     // The signature belongs inside the final bordered transcript box.
     lastBox.appendChild(node);
 }
@@ -7096,6 +7110,7 @@ function qsSyncMedicalDefaultSignatureUi() {
     const shell = document.querySelector('.medical-transcript-shell');
     const medical = typeof isMedicalModeEnabled === 'function' && isMedicalModeEnabled();
     const signature = String(window._qsMedicalDefaultSignature || '').trim();
+    const hasImage = !!window._qsMedicalDefaultSignatureImageUrl;
     const live = qsMedicalLiveCaptureActive();
     const paused = qsMedicalUserPaused();
     const finished = qsMedicalHasFinishedTranscript();
@@ -7118,9 +7133,10 @@ function qsSyncMedicalDefaultSignatureUi() {
                 ? ('חתימה קבועה: "' + signature + '"')
                 : 'חתימה קבועה';
         }
+        qsApplyMedicalSignatureImagePreviews();
     }
     qsSyncMedicalTranscriptSignatureNode(
-        medical && transcriptTab && !!signature && (live || showSave),
+        medical && transcriptTab && (!!signature || hasImage) && (live || showSave),
         signature
     );
     if (row) {
@@ -7196,6 +7212,11 @@ async function qsLoadMedicalDefaultSignature() {
             const data = await res.json();
             window._qsMedicalDefaultSignature = String(data.defaultSignature || data.default_signature || '').trim();
             window._qsMedicalDefaultSignatureLoaded = true;
+            if (data.hasSignatureImage) {
+                void qsLoadMedicalSignatureImage();
+            } else {
+                qsClearMedicalSignatureImagePreview();
+            }
         } catch (_) {
             window._qsMedicalDefaultSignatureRetryAt = Date.now() + 15000;
         }
@@ -7207,6 +7228,88 @@ async function qsLoadMedicalDefaultSignature() {
     } finally {
         window._qsMedicalDefaultSignatureLoad = null;
     }
+}
+
+function qsClearMedicalSignatureImagePreview() {
+    const previous = window._qsMedicalDefaultSignatureImageUrl;
+    if (previous && String(previous).indexOf('blob:') === 0) {
+        try { URL.revokeObjectURL(previous); } catch (_) {}
+    }
+    window._qsMedicalDefaultSignatureImageUrl = '';
+    qsApplyMedicalSignatureImagePreviews();
+}
+
+function qsApplyMedicalSignatureImagePreviews() {
+    const url = String(window._qsMedicalDefaultSignatureImageUrl || '');
+    document.querySelectorAll('.medical-default-signature-preview').forEach((img) => {
+        if (url) {
+            img.src = url;
+            img.hidden = false;
+        } else {
+            img.removeAttribute('src');
+            img.hidden = true;
+        }
+    });
+    document.querySelectorAll('.medical-default-signature-image-remove').forEach((btn) => {
+        btn.hidden = !url;
+    });
+}
+
+async function qsLoadMedicalSignatureImage() {
+    const headers = await qsMedicalJsonHeaders();
+    const res = await fetch('/api/medical/default-signature-image', {
+        method: 'GET',
+        headers,
+        credentials: 'same-origin',
+    });
+    if (!res.ok) {
+        qsClearMedicalSignatureImagePreview();
+        return '';
+    }
+    const blob = await res.blob();
+    qsClearMedicalSignatureImagePreview();
+    window._qsMedicalDefaultSignatureImageUrl = URL.createObjectURL(blob);
+    qsApplyMedicalSignatureImagePreviews();
+    qsSyncMedicalDefaultSignatureUi();
+    return window._qsMedicalDefaultSignatureImageUrl;
+}
+
+async function qsUploadMedicalSignatureImage(file) {
+    if (!file) return;
+    if (file.size > 200 * 1024) {
+        throw new Error('large');
+    }
+    const headers = await qsMedicalJsonHeaders();
+    delete headers['Content-Type'];
+    const body = new FormData();
+    body.append('image', file, file.name || 'signature.png');
+    const res = await fetch('/api/medical/default-signature-image', {
+        method: 'POST',
+        headers,
+        credentials: 'same-origin',
+        body,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'image save failed');
+    qsClearMedicalSignatureImagePreview();
+    window._qsMedicalDefaultSignatureImageUrl = URL.createObjectURL(file);
+    qsApplyMedicalSignatureImagePreviews();
+    qsSyncMedicalDefaultSignatureUi();
+}
+
+async function qsDeleteMedicalSignatureImage() {
+    const headers = await qsMedicalJsonHeaders();
+    const res = await fetch('/api/medical/default-signature-image', {
+        method: 'DELETE',
+        headers,
+        credentials: 'same-origin',
+    });
+    if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || 'image delete failed');
+    }
+    qsClearMedicalSignatureImagePreview();
+    qsSyncMedicalDefaultSignatureUi();
 }
 
 async function qsSaveMedicalDefaultSignature(text) {
@@ -7277,6 +7380,27 @@ function qsBindMedicalDefaultSignatureUi() {
             }
         });
     }
+    const fileInput = root.querySelector('.medical-default-signature-file-input');
+    if (fileInput) {
+        fileInput.addEventListener('change', () => {
+            const file = fileInput.files && fileInput.files[0];
+            fileInput.value = '';
+            if (!file) return;
+            void qsUploadMedicalSignatureImage(file).catch((err) => {
+                const large = err && err.message === 'large';
+                if (typeof showStatus === 'function') {
+                    showStatus(large ? 'התמונה גדולה מדי. עד 200KB, JPG או PNG.' : 'לא ניתן לשמור את תמונת החתימה', true);
+                }
+            });
+        });
+    }
+    root.querySelectorAll('.medical-default-signature-image-remove').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            void qsDeleteMedicalSignatureImage().catch(() => {
+                if (typeof showStatus === 'function') showStatus('לא ניתן למחוק את תמונת החתימה', true);
+            });
+        });
+    });
     const saveRow = document.getElementById('medical-save-signature-row');
     const saveBox = document.getElementById('medical-save-signature-check');
     const saveEdit = saveRow ? saveRow.querySelector('.medical-save-signature-edit') : null;
@@ -17305,9 +17429,15 @@ window.downloadFile = async function(type, bypassUser = null, options = {}) {
                 if (visitDate) formattedForServer.visit_date = visitDate;
             }
             const t0 = performance.now();
+            const exportHeaders = { 'Content-Type': 'application/json' };
+            if (typeof isMedicalModeEnabled === 'function' && isMedicalModeEnabled()) {
+                try {
+                    Object.assign(exportHeaders, await qsMedicalJsonHeaders());
+                } catch (_) {}
+            }
             const res = await fetch('/api/export_docx', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: exportHeaders,
                 body: JSON.stringify({
                     kind,
                     text: textForServer,

@@ -423,6 +423,8 @@ _MEDICAL_TERM_GLOSSARY_SEED = (
     ("פיזיוטרפיה", "פיזיותרפיה"),
     ("פיזיוטרפיסט", "פיזיותרפיסט"),
     ("פיזיוטרפיסטית", "פיזיותרפיסטית"),
+    ("dignosis", "diagnosis"),
+    ("ינמית", "ימנית"),
 )
 
 _HEBREW_LETTER_CLASS = r'[\u0590-\u05FF]'
@@ -471,6 +473,25 @@ def _apply_medical_term_glossary(text):
         return raw
     out = raw
     for bad, good in pairs:
+        # Latin terms match any capitalization (dignosis, Dignosis, DIGNOSIS).
+        if bad.isascii() and bad.isalpha():
+            if bad.lower() not in out.lower():
+                continue
+            pattern = re.compile(
+                rf'(?<![A-Za-z]){re.escape(bad)}(?![A-Za-z])',
+                re.IGNORECASE,
+            )
+
+            def _latin_repl(m, g=good):
+                src = m.group(0)
+                if src.isupper():
+                    return g.upper()
+                if src[:1].isupper():
+                    return g[:1].upper() + g[1:]
+                return g
+
+            out = pattern.sub(_latin_repl, out)
+            continue
         if bad not in out:
             continue
         # Keep optional Hebrew proclitics (לאורטופדיה → לאורתופדיה).
@@ -4883,7 +4904,72 @@ def _medical_patient_header_label_value_runs(line_s):
     ]
 
 
-def _build_rtl_docx(lines, bold_first=False, bold_mask=None):
+def _docx_signature_extent_emu(width_px, height_px):
+    """Keep a signature stamp small: at most about 4.8 cm wide and 1.9 cm tall."""
+    try:
+        width = int(width_px or 0)
+        height = int(height_px or 0)
+    except (TypeError, ValueError):
+        width, height = 0, 0
+    if width <= 0 or height <= 0:
+        width, height = 160, 48
+    scale = min(180 / width, 72 / height, 1.0)
+    px_w = max(1, int(width * scale))
+    px_h = max(1, int(height * scale))
+    return px_w * 9525, px_h * 9525
+
+
+def _docx_signature_image_paragraph(image_bytes, content_type):
+    """One RTL paragraph containing a small inline signature picture."""
+    from medical_saas import signature_image_pixel_size
+    pixels = signature_image_pixel_size(image_bytes, content_type) or (160, 48)
+    cx, cy = _docx_signature_extent_emu(pixels[0], pixels[1])
+    ext = "png" if content_type == "image/png" else "jpeg"
+    drawing = (
+        '<w:drawing>'
+        '<wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"'
+        ' distT="0" distB="0" distL="0" distR="0">'
+        f'<wp:extent cx="{cx}" cy="{cy}"/>'
+        '<wp:effectExtent l="0" t="0" r="0" b="0"/>'
+        '<wp:docPr id="1" name="Signature"/>'
+        '<wp:cNvGraphicFramePr>'
+        '<a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/>'
+        '</wp:cNvGraphicFramePr>'
+        '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+        '<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+        '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+        '<pic:nvPicPr><pic:cNvPr id="0" name="signature"/><pic:cNvPicPr/></pic:nvPicPr>'
+        '<pic:blipFill>'
+        '<a:blip r:embed="rId3"/>'
+        '<a:stretch><a:fillRect/></a:stretch>'
+        '</pic:blipFill>'
+        '<pic:spPr>'
+        '<a:xfrm>'
+        '<a:off x="0" y="0"/>'
+        f'<a:ext cx="{cx}" cy="{cy}"/>'
+        '</a:xfrm>'
+        '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>'
+        '</pic:spPr>'
+        '</pic:pic>'
+        '</a:graphicData>'
+        '</a:graphic>'
+        '</wp:inline>'
+        '</w:drawing>'
+    )
+    ppr = '<w:pPr><w:bidi w:val="1"/><w:jc w:val="left"/></w:pPr>'
+    rpr = (
+        '<w:rPr>'
+        '<w:rFonts w:ascii="David" w:hAnsi="David" w:cs="David"/>'
+        '<w:sz w:val="28"/><w:szCs w:val="28"/>'
+        '<w:rtl w:val="1"/>'
+        '<w:lang w:val="he-IL" w:bidi="he-IL"/>'
+        '</w:rPr>'
+    )
+    paragraph = f'<w:p w:rsidP="{DOCX_RSID_P}">{ppr}<w:r>{rpr}{drawing}</w:r></w:p>'
+    return paragraph, ext
+
+
+def _build_rtl_docx(lines, bold_first=False, bold_mask=None, signature_image=None):
     """
     Build a guaranteed-RTL DOCX completely from scratch as a ZIP with
     hand-crafted XML.  No python-docx template is loaded so every byte is
@@ -4931,6 +5017,15 @@ def _build_rtl_docx(lines, bold_first=False, bold_mask=None):
                     f'{p_open}{ppr}{_docx_rtl_run_xml(line_s, bold)}</w:p>'
                 )
 
+    image_bytes = None
+    image_ext = ''
+    if isinstance(signature_image, (tuple, list)) and len(signature_image) >= 2:
+        raw_image, image_type = signature_image[0], str(signature_image[1] or '')
+        if raw_image and image_type in ('image/png', 'image/jpeg'):
+            image_bytes = bytes(raw_image)
+            image_paragraph, image_ext = _docx_signature_image_paragraph(image_bytes, image_type)
+            para_xmls.append(image_paragraph)
+
     body = '\n'.join(para_xmls)
 
     # ---- [Content_Types].xml ----
@@ -4940,6 +5035,15 @@ def _build_rtl_docx(lines, bold_first=False, bold_mask=None):
         '<Default Extension="rels"'
         ' ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
         '<Default Extension="xml" ContentType="application/xml"/>'
+        + (
+            '<Default Extension="png" ContentType="image/png"/>'
+            if image_ext == 'png'
+            else (
+                '<Default Extension="jpeg" ContentType="image/jpeg"/>'
+                if image_ext == 'jpeg'
+                else ''
+            )
+        ) +
         '<Override PartName="/word/document.xml"'
         ' ContentType="application/vnd.openxmlformats-officedocument'
         '.wordprocessingml.document.main+xml"/>'
@@ -4972,6 +5076,12 @@ def _build_rtl_docx(lines, bold_first=False, bold_mask=None):
         '<Relationship Id="rId2"'
         ' Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings"'
         ' Target="settings.xml"/>'
+        + (
+            '<Relationship Id="rId3"'
+            ' Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"'
+            f' Target="media/signature.{image_ext}"/>'
+            if image_bytes else ''
+        ) +
         '</Relationships>'
     )
 
@@ -5040,6 +5150,8 @@ def _build_rtl_docx(lines, bold_first=False, bold_mask=None):
         zf.writestr('word/document.xml', document)
         zf.writestr('word/styles.xml', styles)
         zf.writestr('word/settings.xml', settings)
+        if image_bytes and image_ext:
+            zf.writestr(f'word/media/signature.{image_ext}', image_bytes)
 
     return out.getvalue()
 
@@ -17264,7 +17376,18 @@ def api_export_docx():
                 lines = _docx_body_lines_from_clean_transcript(clean)
             dl_name = filename + '.docx'
 
-        docx_bytes = _build_rtl_docx(lines, bold_mask=bold_mask)
+        signature_image = None
+        if _request_json_is_medical(data):
+            signature_user = _supabase_user_id_from_request()
+            if signature_user:
+                try:
+                    from medical_saas import load_default_signature_image
+                    signature_image = load_default_signature_image(signature_user)
+                except Exception:
+                    logging.warning('export_docx signature image skipped', exc_info=True)
+                    signature_image = None
+
+        docx_bytes = _build_rtl_docx(lines, bold_mask=bold_mask, signature_image=signature_image)
 
         from flask import send_file
         out = BytesIO(docx_bytes)

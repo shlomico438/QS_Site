@@ -594,10 +594,17 @@ try {
                 <div id="medical-default-signature" class="medical-default-signature" hidden>
                     <span class="medical-default-signature-view">
                         <span class="medical-default-signature-text"></span>
+                        <img class="medical-default-signature-preview" alt="" hidden>
                         <button type="button" class="medical-default-signature-edit" aria-label="עריכת חתימה">✎ עריכת חתימה</button>
                     </span>
                     <form class="medical-default-signature-form" hidden>
                         <textarea class="medical-default-signature-input" maxlength="500" rows="2" autocomplete="off" aria-label="חתימה קבועה"></textarea>
+                        <label class="medical-default-signature-file">
+                            <input type="file" class="medical-default-signature-file-input" accept="image/jpeg,image/png,.jpg,.jpeg,.png">
+                            תמונת חתימה
+                        </label>
+                        <img class="medical-default-signature-preview" alt="" hidden>
+                        <button type="button" class="medical-default-signature-image-remove" hidden>הסר תמונה</button>
                         <button type="submit" class="medical-default-signature-save">שמור</button>
                     </form>
                 </div>
