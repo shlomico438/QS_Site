@@ -1519,8 +1519,58 @@ def _burn_ecs_configured():
     return bool(_burn_ecs_task_definition() and _burn_ecs_subnets())
 
 
+# Half a gibibyte. Larger movies are encoded on RunPod so ffmpeg cannot fill this machine.
+_KOYEB_BURN_MAX_BYTES = 512 * 1024 * 1024
+
+
+def _burn_on_koyeb():
+    """Run subtitle burn with ffmpeg on this service instead of RunPod CPU."""
+    raw = os.environ.get('BURN_ON_KOYEB')
+    if raw is None or str(raw).strip() == '':
+        return False
+    return str(raw).strip().lower() in ('1', 'true', 'yes', 'on', 'local', 'koyeb')
+
+
+def _burn_size_exceeds_koyeb(size_bytes):
+    """True when the source movie is larger than 0.5 GiB."""
+    try:
+        size = int(size_bytes)
+    except (TypeError, ValueError):
+        return False
+    return size > _KOYEB_BURN_MAX_BYTES
+
+
+def _burn_input_size_bytes(s3_key):
+    """Object size in bytes, or None when the storage lookup fails."""
+    key = str(s3_key or '').strip()
+    bucket = (os.environ.get('S3_BUCKET') or '').strip()
+    if not key or not bucket:
+        return None
+    try:
+        ho = _s3_boto_client(bucket=bucket).head_object(Bucket=bucket, Key=key)
+        return int(ho.get('ContentLength') or 0)
+    except Exception:
+        logging.warning('burn size check failed key=%s', key, exc_info=True)
+        return None
+
+
+def _burn_engine_for_movie(engine, size_bytes):
+    """Keep Koyeb for movies up to 0.5 GiB. Larger ones go to RunPod."""
+    if not _burn_size_exceeds_koyeb(size_bytes) or engine != 'local':
+        return engine
+    if _burn_use_runpod(force_local=False):
+        return 'runpod'
+    if _burn_lambda_function_name():
+        return 'lambda'
+    if _burn_ecs_configured():
+        return 'ecs'
+    return 'none'
+
+
 def _burn_allow_local_fallback():
     """Local ffmpeg burn on Koyeb is dev-only unless explicitly enabled."""
+    if _burn_on_koyeb():
+        return True
     raw = os.environ.get('RUNPOD_BURN_ALLOW_LOCAL_FALLBACK')
     if raw is not None and str(raw).strip() != '':
         return str(raw).strip().lower() in ('1', 'true', 'yes', 'on')
@@ -1550,6 +1600,8 @@ def _burn_engine(force_local=False):
         return 'local' if _burn_allow_local_fallback() else 'none'
     if _burn_ecs_configured():
         return 'ecs'
+    if _burn_on_koyeb():
+        return 'local'
     if _burn_use_runpod(force_local=False):
         return 'runpod'
     if _burn_lambda_function_name():
@@ -22709,6 +22761,30 @@ def _queue_burn_task_on_runpod(task_id, input_s3_key, segments, user_id, callbac
         task_id, endpoint_id, runpod_run_id, callback_url,
     )
     threading.Thread(target=_watch_runpod_burn, args=(task_id,), daemon=True).start()
+
+
+def _queue_burn_task_on_koyeb(task_id, input_s3_key, segments, user_id, callback_url, subtitle_style=None, is_portrait=False, notify_email=None, job_id=None, subtitle_color=None):
+    """Burn on this service. ffmpeg runs on a real OS thread so live dictation stays responsive."""
+    del callback_url  # completion is written by the local task, not a remote callback
+    ffmpeg_path = _resolve_ffmpeg()
+    if not (os.path.isfile(ffmpeg_path) or shutil.which(ffmpeg_path)):
+        raise RuntimeError('ffmpeg not found on the Koyeb service')
+    _save_burn_task(task_id, {'status': 'processing', 'mode': 'koyeb'})
+    _spawn_background_os_task(
+        _run_burn_task,
+        task_id,
+        input_s3_key,
+        segments,
+        user_id,
+        subtitle_style=subtitle_style,
+        is_portrait=is_portrait,
+        notify_email=notify_email,
+        job_id=job_id,
+        subtitle_color=subtitle_color,
+    )
+    logging.info('Koyeb burn started task_id=%s', task_id)
+
+
 def _run_burn_task(task_id, input_s3_key, segments, user_id, subtitle_style=None, is_portrait=False, notify_email=None, job_id=None, subtitle_color=None):
     """Background task: download from S3, check duration limit, burn subtitles, upload to S3, optional email."""
     bucket = os.environ.get('S3_BUCKET')
@@ -22753,14 +22829,23 @@ def _run_burn_task(task_id, input_s3_key, segments, user_id, subtitle_style=None
             filter_name = 'ass' if use_ass else 'subtitles'
             vf = f"{filter_name}='{subs_escaped}'"
             cmd = [
-                ffmpeg_path, '-y', '-i', video_path,
+                ffmpeg_path, '-y', '-hide_banner', '-loglevel', 'error', '-nostdin',
+                '-threads', '1',
+                '-i', video_path,
                 '-vf', vf,
                 '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23',
+                '-threads', '1',
                 '-c:a', 'aac', '-b:a', '128k',
                 '-pix_fmt', 'yuv420p', '-movflags', '+faststart',
                 out_path
             ]
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=600,
+                **_subprocess_low_priority_kwargs(),
+            )
             if result.returncode != 0:
                 _save_burn_task(task_id, {'status': 'failed', 'error': (result.stderr or 'ffmpeg failed')[-500:]})
                 return
@@ -22827,14 +22912,28 @@ def burn_subtitles_server():
             'started_at': time.time(),
         })
 
-        engine = _burn_engine(force_local=force_local_burn)
+        input_size = _burn_input_size_bytes(input_s3_key)
+        oversized = _burn_size_exceeds_koyeb(input_size)
+        engine = _burn_engine_for_movie(
+            _burn_engine(force_local=force_local_burn),
+            input_size,
+        )
+        if oversized:
+            logging.info(
+                'burn movie %s bytes exceeds Koyeb limit %s; engine=%s',
+                input_size,
+                _KOYEB_BURN_MAX_BYTES,
+                engine,
+            )
         # Prefer chosen engine, then fall through on dispatch failure (e.g. missing ecs:RunTask).
         engine_order = []
         if engine and engine != 'none':
             engine_order.append(engine)
-        for candidate in ('ecs', 'runpod', 'lambda'):
+        for candidate in ('ecs', 'local', 'runpod', 'lambda'):
             if candidate not in engine_order:
                 if candidate == 'ecs' and _burn_ecs_configured():
+                    engine_order.append(candidate)
+                elif candidate == 'local' and not oversized and (_burn_on_koyeb() or _burn_allow_local_fallback()):
                     engine_order.append(candidate)
                 elif candidate == 'runpod' and _burn_use_runpod(force_local=False):
                     engine_order.append(candidate)
@@ -22848,6 +22947,8 @@ def burn_subtitles_server():
             for try_engine in engine_order:
                 if try_engine == 'ecs':
                     queue_fn = _queue_burn_task_on_ecs
+                elif try_engine == 'local':
+                    queue_fn = _queue_burn_task_on_koyeb
                 elif try_engine == 'lambda':
                     queue_fn = _queue_burn_task_on_lambda
                 else:
@@ -22872,6 +22973,8 @@ def burn_subtitles_server():
                     }
                     if try_engine == 'ecs':
                         payload["ecs_task_definition"] = _burn_ecs_task_definition()
+                    elif try_engine == 'local':
+                        payload["mode"] = "koyeb"
                     elif try_engine == 'lambda':
                         payload["lambda_function"] = _burn_lambda_function_name()
                     else:
@@ -22892,11 +22995,15 @@ def burn_subtitles_server():
                     last_dispatch_err = e
                     logging.warning("%s burn dispatch failed: %s", try_engine, e)
                     continue
-            if not _burn_allow_local_fallback():
+            if oversized or not _burn_allow_local_fallback():
+                fail_error = f'{engine} dispatch failed: {last_dispatch_err}'
+                if oversized:
+                    fail_error = f'Movie is larger than 0.5 GB ({input_size} bytes). {fail_error}'
                 _save_burn_task(task_id, {
                     'status': 'failed',
                     'mode': engine,
-                    'error': f'{engine} dispatch failed: {last_dispatch_err}',
+                    'error': fail_error,
+                    'input_bytes': input_size,
                 })
                 return jsonify({
                     "task_id": task_id,
@@ -22906,29 +23013,41 @@ def burn_subtitles_server():
                     "detail": str(last_dispatch_err)[:500] if last_dispatch_err else None,
                 }), 503
 
-        if not _burn_allow_local_fallback():
+        if oversized or not _burn_allow_local_fallback():
+            fail_error = 'Burn ECS task definition or RunPod CPU endpoint is required'
+            if oversized:
+                fail_error = 'Movie is larger than 0.5 GB and RunPod burn is not available'
             _save_burn_task(task_id, {
                 'status': 'failed',
                 'mode': engine or 'none',
-                'error': 'Burn ECS task definition or RunPod CPU endpoint is required',
+                'error': fail_error,
+                'input_bytes': input_size,
             })
             return jsonify({
-                "error": "Subtitle burn runs on ECS Fargate (preferred) or RunPod CPU, not on the Site host.",
+                "error": fail_error,
                 "detail": "Set BURN_ECS_TASK_DEFINITION + BURN_ECS_SUBNETS, or RUNPOD_CPU_ENDPOINT_ID + RUNPOD_API_KEY.",
                 "ecs_hint": _burn_ecs_task_definition() or None,
                 "endpoint_hint": _runpod_burn_endpoint_id() or None,
             }), 503
 
-        # Local fallback (simulation / explicit dev only)
-        t = threading.Thread(
-            target=_run_burn_task,
-            args=(task_id, input_s3_key, segments, user_id),
-            kwargs={'subtitle_style': subtitle_style, 'is_portrait': is_portrait, 'notify_email': notify_email, 'job_id': job_id, 'subtitle_color': subtitle_color}
-        )
-        t.daemon = True
-        t.start()
-        _save_burn_task(task_id, {'mode': 'local', 'status': 'processing'})
-        return jsonify({"task_id": task_id, "status": "processing", "mode": "local"}), 202
+        # Local fallback (simulation / explicit dev only). Reached only when local was not already tried.
+        try:
+            _queue_burn_task_on_koyeb(
+                task_id=task_id,
+                input_s3_key=input_s3_key,
+                segments=segments,
+                user_id=user_id,
+                callback_url='',
+                subtitle_style=subtitle_style,
+                is_portrait=is_portrait,
+                notify_email=notify_email,
+                job_id=job_id,
+                subtitle_color=subtitle_color,
+            )
+        except Exception as e:
+            _save_burn_task(task_id, {'status': 'failed', 'mode': 'koyeb', 'error': str(e)})
+            return jsonify({"error": str(e), "mode": "koyeb"}), 503
+        return jsonify({"task_id": task_id, "status": "processing", "mode": "koyeb"}), 202
     except Exception as e:
         logging.exception("burn_subtitles_server")
         return jsonify({"error": str(e)}), 500

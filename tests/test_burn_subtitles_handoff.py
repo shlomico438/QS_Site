@@ -156,6 +156,38 @@ class BurnEngineTests(unittest.TestCase):
         ):
             self.assertEqual(siteapp._burn_engine(), "runpod")
 
+    def test_prefers_koyeb_over_runpod_when_enabled(self):
+        import siteapp
+
+        with patch.object(siteapp, "SIMULATION_MODE", False), patch.object(
+            siteapp, "RUNPOD_API_KEY", "k"
+        ), patch.object(siteapp, "RUNPOD_CPU_ENDPOINT_ID", "cpu-ep"), patch.dict(
+            "os.environ",
+            {
+                "BURN_ON_KOYEB": "true",
+                "BURN_ECS_TASK_DEFINITION": "",
+                "BURN_ECS_SUBNETS": "",
+                "BURN_LAMBDA_FUNCTION_NAME": "",
+                "BURN_LAMBDA_FUNCTION_ARN": "",
+            },
+            clear=False,
+        ):
+            self.assertEqual(siteapp._burn_engine(), "local")
+
+    def test_ecs_still_preferred_when_koyeb_enabled(self):
+        import siteapp
+
+        with patch.object(siteapp, "SIMULATION_MODE", False), patch.dict(
+            "os.environ",
+            {
+                "BURN_ON_KOYEB": "true",
+                "BURN_ECS_TASK_DEFINITION": "quickscribe-burn-subtitles",
+                "BURN_ECS_SUBNETS": "subnet-aaa",
+            },
+            clear=False,
+        ):
+            self.assertEqual(siteapp._burn_engine(), "ecs")
+
     def test_falls_back_to_lambda_without_ecs_or_runpod(self):
         import siteapp
 
@@ -173,6 +205,33 @@ class BurnEngineTests(unittest.TestCase):
             clear=False,
         ):
             self.assertEqual(siteapp._burn_engine(), "lambda")
+
+
+class BurnMovieSizeTests(unittest.TestCase):
+    def test_half_gibibyte_stays_on_koyeb(self):
+        import siteapp
+
+        self.assertFalse(siteapp._burn_size_exceeds_koyeb(512 * 1024 * 1024))
+        self.assertTrue(siteapp._burn_size_exceeds_koyeb(512 * 1024 * 1024 + 1))
+
+    def test_oversized_movie_moves_from_koyeb_to_runpod(self):
+        import siteapp
+
+        with patch.object(siteapp, "RUNPOD_API_KEY", "k"), patch.object(
+            siteapp, "RUNPOD_CPU_ENDPOINT_ID", "cpu-ep"
+        ):
+            self.assertEqual(
+                siteapp._burn_engine_for_movie("local", 512 * 1024 * 1024 + 1),
+                "runpod",
+            )
+
+    def test_small_movie_stays_on_koyeb(self):
+        import siteapp
+
+        self.assertEqual(
+            siteapp._burn_engine_for_movie("local", 512 * 1024 * 1024),
+            "local",
+        )
 
 
 class QueueBurnTaskOnEcsTests(unittest.TestCase):
