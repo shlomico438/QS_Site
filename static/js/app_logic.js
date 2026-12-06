@@ -2925,7 +2925,91 @@ function qsWireMedicalPricingUi() {
 }
 window.qsWireMedicalPricingUi = qsWireMedicalPricingUi;
 
+function qsCloseMedicalHelperGate() {
+    const modal = document.getElementById('medical-helper-gate-modal');
+    if (!modal) return;
+    if (typeof window.qsA11yCloseDialog === 'function') {
+        window.qsA11yCloseDialog(modal);
+    } else {
+        modal.hidden = true;
+        modal.setAttribute('aria-hidden', 'true');
+        modal.style.display = 'none';
+    }
+}
+
+function qsOpenMedicalHelperGate(mode) {
+    const modal = document.getElementById('medical-helper-gate-modal');
+    const registerPanel = document.getElementById('medical-helper-register-panel');
+    const warningPanel = document.getElementById('medical-helper-warning-panel');
+    if (!modal || !registerPanel || !warningPanel) return;
+    const showRegister = mode !== 'warning';
+    registerPanel.hidden = !showRegister;
+    warningPanel.hidden = showRegister;
+    const dialog = modal.querySelector('[role="dialog"]');
+    if (dialog) {
+        dialog.setAttribute(
+            'aria-labelledby',
+            showRegister ? 'medical-helper-register-title' : 'medical-helper-warning-title'
+        );
+    }
+    const focusSelector = showRegister ? '#medical-helper-register' : '#medical-helper-download';
+    if (typeof window.qsA11yOpenDialog === 'function') {
+        window.qsA11yOpenDialog(modal, {
+            focusSelector,
+            onEscape: qsCloseMedicalHelperGate,
+            display: 'flex',
+        });
+    } else {
+        modal.hidden = false;
+        modal.setAttribute('aria-hidden', 'false');
+        modal.style.display = 'flex';
+        try { modal.querySelector(focusSelector)?.focus(); } catch (_) {}
+    }
+}
+
+function qsOpenMedicalHelperAuth(signUp) {
+    qsCloseMedicalHelperGate();
+    window.__QS_AUTH_MODAL_USER_OPENED = true;
+    document.documentElement.classList.add('qs-auth-explicit-open');
+    isSignUpMode = !!signUp;
+    if (typeof applyAuthModalMode === 'function') applyAuthModalMode();
+    if (typeof window.toggleModal === 'function') window.toggleModal(true);
+}
+
+function qsWireMedicalHelperDownload() {
+    const modal = document.getElementById('medical-helper-gate-modal');
+    if (modal && modal.dataset.qsHelperWired !== '1') {
+        modal.dataset.qsHelperWired = '1';
+        modal.addEventListener('click', (event) => {
+            if (event.target === modal) qsCloseMedicalHelperGate();
+        });
+        document.getElementById('medical-helper-register-cancel')?.addEventListener('click', qsCloseMedicalHelperGate);
+        document.getElementById('medical-helper-warning-cancel')?.addEventListener('click', qsCloseMedicalHelperGate);
+        document.getElementById('medical-helper-register')?.addEventListener('click', () => qsOpenMedicalHelperAuth(true));
+        document.getElementById('medical-helper-signin')?.addEventListener('click', () => qsOpenMedicalHelperAuth(false));
+        document.getElementById('medical-helper-download')?.addEventListener('click', () => {
+            qsCloseMedicalHelperGate();
+            window.location.assign('/download/medical-helper');
+        });
+    }
+    document.querySelectorAll('.medical-helper-promo-btn').forEach((btn) => {
+        if (btn.dataset.qsHelperWired === '1') return;
+        btn.dataset.qsHelperWired = '1';
+        btn.addEventListener('click', async (event) => {
+            event.preventDefault();
+            let registered = false;
+            try {
+                const { data } = await supabase.auth.getUser();
+                const user = data && data.user;
+                registered = !!(user && user.id && user.is_anonymous !== true);
+            } catch (_) {}
+            qsOpenMedicalHelperGate(registered ? 'warning' : 'register');
+        });
+    });
+}
+
 function qsWireMedicalSaasOnboarding() {
+    qsWireMedicalHelperDownload();
     qsWireMedicalPricingUi();
 
     const openAuthBtn = document.getElementById('medical-open-auth-btn');
@@ -10588,6 +10672,9 @@ async function initPersonalPage() {
                             jobId: transcribeJobId,
                             task: 'transcribe',
                             isMedical: isMedicalModeEnabled(),
+                            diarization: (typeof qsReadDiarizationToggle === 'function')
+                                ? qsReadDiarizationToggle()
+                                : !!(document.getElementById('diarization-toggle')?.checked),
                             ...(typeof qsSpeakerCountPayload === 'function' ? qsSpeakerCountPayload() : { numSpeakers: 2 }),
                             ...(typeof qsBuildAsrLanguageFields === 'function'
                                 ? qsBuildAsrLanguageFields()
@@ -27135,6 +27222,9 @@ document.addEventListener('DOMContentLoaded', () => {
                             jobId: transcribeJobId,
                             task: 'transcribe',
                             isMedical: isMedicalModeEnabled(),
+                            diarization: (typeof qsReadDiarizationToggle === 'function')
+                                ? qsReadDiarizationToggle()
+                                : !!(document.getElementById('diarization-toggle')?.checked),
                             ...(typeof qsSpeakerCountPayload === 'function' ? qsSpeakerCountPayload() : { numSpeakers: 2 }),
                             ...(typeof qsBuildAsrLanguageFields === 'function'
                                 ? qsBuildAsrLanguageFields()

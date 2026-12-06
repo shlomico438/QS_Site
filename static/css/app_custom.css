@@ -2205,11 +2205,14 @@ html[dir="rtl"] .seo-credit-bundle-item {
 .medical-helper-promo-btn {
     flex: 0 0 auto;
     padding: 12px 18px;
+    border: 0;
     border-radius: 10px;
     background: #fff;
     color: #0f766e;
+    font: inherit;
     font-weight: 800;
     text-decoration: none;
+    cursor: pointer;
 }
 .medical-helper-promo-btn:hover { background: #ecfdf5; }
 .medical-helper-promo--session {
@@ -3967,6 +3970,156 @@ body.qs-app-busy #regular-start-modal .regular-asr-lang-wrap {
 
 .medical-confirm-modal-backdrop.regular-guest-choice .medical-confirm-btn.primary {
   background: #1e3a8a;
+}
+
+.medical-confirm-modal.medical-helper-gate {
+  width: min(94vw, 560px);
+  max-height: min(88vh, 760px);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  direction: inherit;
+  text-align: start;
+}
+#medical-helper-warning-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+#medical-helper-warning-panel[hidden] { display: none; }
+#medical-helper-warning-panel .medical-helper-steps {
+  overflow: auto;
+  min-height: 0;
+  padding-inline-end: 4px;
+}
+
+.medical-helper-steps {
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+
+.medical-helper-steps > li > strong {
+  display: block;
+  margin-bottom: 8px;
+  color: #134e4a;
+}
+
+.medical-helper-step-note {
+  margin: 4px 0 0;
+  color: #3f5f5c;
+  font-size: 0.8rem;
+  line-height: 1.35;
+}
+
+.mh-mock,
+.mh-win {
+  border: 1px solid #d7e0ea;
+  border-radius: 12px;
+  background: #f8fafc;
+  overflow: hidden;
+}
+
+.mh-mock-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 10px 12px;
+  background: #fff;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.mh-mock-file { min-width: 0; flex: 1 1 auto; }
+.mh-mock-name {
+  display: block;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #0f172a;
+  direction: ltr;
+  text-align: start;
+}
+.mh-mock-warn {
+  display: block;
+  grid-column: 1 / -1;
+  margin-top: 0;
+  color: #b45309;
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+.mh-mock-keep,
+.mh-mock-more {
+  color: #1d4ed8;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+.mh-mock-more {
+  width: 22px;
+  text-align: center;
+  font-size: 1.1rem;
+  line-height: 1;
+}
+.mh-mock-menu {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px;
+}
+.mh-mock-menu span,
+.mh-win-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 108px;
+  padding: 6px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #fff;
+  color: #0f172a;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+.mh-mock-target {
+  border-color: #0f766e;
+  background: #ccfbf1;
+  color: #115e59;
+  box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.28);
+}
+.mh-win {
+  display: flex;
+  gap: 10px;
+  padding: 8px 10px;
+  background: #fff;
+}
+.mh-win-mark {
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: #2563eb;
+  color: #fff;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.mh-win-copy { min-width: 0; }
+.mh-win-copy > strong { color: #0f172a; }
+.mh-win-copy > p { margin: 4px 0 0; font-size: 0.86rem; }
+.mh-win-pub { color: #64748b !important; }
+.mh-win-actions,
+.mh-win-then {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+.mh-win-then span:first-child {
+  color: #334155;
+  font-size: 0.84rem;
 }
 
 .medical-wake-choice-actions {

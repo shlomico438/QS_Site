@@ -228,7 +228,7 @@ try {
                     <h2 data-i18n="medical_helper_title">{% if qs_is_en %}New in beta: dictate straight into your forms.{% else %}חדש בבטא: הכתבה ישירות לטפסים שלך.{% endif %}</h2>
                     <p data-i18n="medical_helper_sub">{% if qs_is_en %}No copy and paste. The text goes directly into the form fields.{% else %}בלי העתקה והדבקה, המלל נכנס ישירות לשדות הטופס.{% endif %}</p>
                 </div>
-                <a class="medical-helper-promo-btn" href="/download/medical-helper" data-i18n="medical_helper_cta">{% if qs_is_en %}Join the beta{% else %}הצטרף לבטא{% endif %}</a>
+                <button type="button" class="medical-helper-promo-btn" data-i18n="medical_helper_cta">{% if qs_is_en %}Join the beta{% else %}הצטרף לבטא{% endif %}</button>
             </aside>
 
             <div class="medical-onboarding-grid">
@@ -265,7 +265,7 @@ try {
                     <h2 data-i18n="medical_helper_title">{% if qs_is_en %}New in beta: dictate straight into your forms.{% else %}חדש בבטא: הכתבה ישירות לטפסים שלך.{% endif %}</h2>
                     <p data-i18n="medical_helper_sub">{% if qs_is_en %}No copy and paste. The text goes directly into the form fields.{% else %}בלי העתקה והדבקה, המלל נכנס ישירות לשדות הטופס.{% endif %}</p>
                 </div>
-                <a class="medical-helper-promo-btn" href="/download/medical-helper" data-i18n="medical_helper_cta">{% if qs_is_en %}Join the beta{% else %}הצטרף לבטא{% endif %}</a>
+                <button type="button" class="medical-helper-promo-btn" data-i18n="medical_helper_cta">{% if qs_is_en %}Join the beta{% else %}הצטרף לבטא{% endif %}</button>
             </aside>
             <div class="medical-session-header-main">
                 <h2 id="medical-session-title" data-i18n="medical_session_secure_recording">Secure medical recording session</h2>
@@ -413,6 +413,66 @@ try {
                     <button type="button" id="medical-wake-choice-record" class="medical-confirm-btn primary" data-i18n="medical_wake_choice_record">הקלט בזמן שהמערכת מתכוננת</button>
                 </div>
                 <button type="button" id="medical-wake-choice-cancel" class="medical-wake-choice-cancel" data-i18n="cancel">ביטול</button>
+            </div>
+        </div>
+                <div id="medical-helper-gate-modal" class="medical-confirm-modal-backdrop" style="display:none;" hidden aria-hidden="true">
+            <div class="medical-confirm-modal medical-helper-gate" role="dialog" aria-modal="true" aria-labelledby="medical-helper-register-title">
+                <div id="medical-helper-register-panel">
+                    <h3 id="medical-helper-register-title" data-i18n="medical_helper_need_account_title">{% if qs_is_en %}Registration required{% else %}ההורדה זמינה למשתמשים רשומים{% endif %}</h3>
+                    <p id="medical-helper-register-message" data-i18n="medical_helper_need_account_body">{% if qs_is_en %}The beta program can be downloaded only by registered users. Signup is short and free.{% else %}כדי להוריד את תוכנית הבטא צריך חשבון. ההרשמה קצרה וללא תשלום.{% endif %}</p>
+                    <div class="medical-confirm-modal-actions medical-wake-choice-actions">
+                        <button type="button" id="medical-helper-register" class="medical-confirm-btn primary" data-i18n="medical_helper_register">{% if qs_is_en %}Register{% else %}הרשמה{% endif %}</button>
+                        <button type="button" id="medical-helper-signin" class="medical-confirm-btn secondary" data-i18n="medical_helper_signin">{% if qs_is_en %}I already have an account — Sign in{% else %}כבר יש לי חשבון — התחברות{% endif %}</button>
+                    </div>
+                    <button type="button" id="medical-helper-register-cancel" class="medical-wake-choice-cancel" data-i18n="cancel">{% if qs_is_en %}Cancel{% else %}ביטול{% endif %}</button>
+                </div>
+                <div id="medical-helper-warning-panel" hidden>
+                    <h3 id="medical-helper-warning-title" data-i18n="medical_helper_unsigned_title">{% if qs_is_en %}This program is not signed yet{% else %}התוכנית עדיין לא חתומה{% endif %}</h3>
+                    <p data-i18n="medical_helper_unsigned_body">{% if qs_is_en %}The file comes from this site, but it does not have a digital signature yet. The browser and Windows will warn you. Continue like this:{% else %}הקובץ מגיע מהאתר הזה, אבל אין לו עדיין חתימה דיגיטלית. הדפדפן ו-Windows יציגו אזהרה. כך ממשיכים:{% endif %}</p>
+                    <ol class="medical-helper-steps">
+                        <li>
+                            <strong data-i18n="medical_helper_step_browser">{% if qs_is_en %}In the browser{% else %}בדפדפן{% endif %}</strong>
+                            <div class="mh-mock">
+                                <div class="mh-mock-bar">
+                                    <div class="mh-mock-file">
+                                        <span class="mh-mock-name">QuickScribeMedicalHelper-Setup.exe</span>
+                                    </div>
+                                    <span class="mh-mock-keep" data-i18n="medical_helper_browser_keep">{% if qs_is_en %}Keep{% else %}שמור{% endif %}</span>
+                                    <span class="mh-mock-more" aria-hidden="true">⋮</span>
+                                    <span class="mh-mock-warn" data-i18n="medical_helper_browser_warn">{% if qs_is_en %}This file isn't commonly downloaded and may be dangerous{% else %}הקובץ הזה לא מורד לעתים קרובות ועשוי להיות מסוכן{% endif %}</span>
+                                </div>
+                                <div class="mh-mock-menu">
+                                    <span data-i18n="medical_helper_browser_discard">{% if qs_is_en %}Discard{% else %}מחק{% endif %}</span>
+                                    <span class="mh-mock-target" data-i18n="medical_helper_browser_keep_anyway">{% if qs_is_en %}Keep anyway{% else %}שמור בכל זאת{% endif %}</span>
+                                </div>
+                            </div>
+                            <p class="medical-helper-step-note" data-i18n="medical_helper_browser_note">{% if qs_is_en %}Press the marked button. In Chrome it may say “Download unverified file”.{% else %}לחצו על הכפתור המסומן. ב-Chrome הוא עשוי להופיע כ־„הורד קובץ לא מאומת”.{% endif %}</p>
+                        </li>
+                        <li>
+                            <strong data-i18n="medical_helper_step_windows">{% if qs_is_en %}In Windows{% else %}ב-Windows{% endif %}</strong>
+                            <div class="mh-win">
+                                <div class="mh-win-mark" aria-hidden="true">!</div>
+                                <div class="mh-win-copy">
+                                    <strong data-i18n="medical_helper_windows_title">{% if qs_is_en %}Windows protected your PC{% else %}Windows הגן על המחשב{% endif %}</strong>
+                                    <p data-i18n="medical_helper_windows_body">{% if qs_is_en %}Microsoft Defender SmartScreen prevented an unrecognized app from starting.{% else %}Microsoft Defender SmartScreen מנע הפעלה של אפליקציה לא מוכרת.{% endif %}</p>
+                                    <p class="mh-win-pub" data-i18n="medical_helper_windows_publisher">{% if qs_is_en %}Publisher: Unknown publisher{% else %}מפרסם: לא ידוע{% endif %}</p>
+                                    <div class="mh-win-actions">
+                                        <span class="mh-win-btn" data-i18n="medical_helper_windows_dont_run">{% if qs_is_en %}Don't run{% else %}אל תפעיל{% endif %}</span>
+                                        <span class="mh-win-btn mh-mock-target" data-i18n="medical_helper_windows_more_info">{% if qs_is_en %}More info{% else %}מידע נוסף{% endif %}</span>
+                                    </div>
+                                    <div class="mh-win-then">
+                                        <span data-i18n="medical_helper_windows_then">{% if qs_is_en %}After More info, press:{% else %}אחרי „מידע נוסף” לחצו על:{% endif %}</span>
+                                        <span class="mh-win-btn mh-mock-target" data-i18n="medical_helper_windows_run_anyway">{% if qs_is_en %}Run anyway{% else %}הפעל בכל זאת{% endif %}</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </li>
+                    </ol>
+                    <div class="medical-confirm-modal-actions medical-wake-choice-actions">
+                        <button type="button" id="medical-helper-download" class="medical-confirm-btn primary" data-i18n="medical_helper_download">{% if qs_is_en %}I understand — download{% else %}הבנתי, הורידו{% endif %}</button>
+                    </div>
+                    <button type="button" id="medical-helper-warning-cancel" class="medical-wake-choice-cancel" data-i18n="cancel">{% if qs_is_en %}Cancel{% else %}ביטול{% endif %}</button>
+                </div>
             </div>
         </div>
                 <div id="medical-guest-try-modal" class="medical-confirm-modal-backdrop" style="display:none;" hidden aria-hidden="true">

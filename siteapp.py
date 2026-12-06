@@ -2496,6 +2496,56 @@ def _client_num_speakers(data=None, default=2, lo=1, hi=10):
     return count
 
 
+def _regular_speaker_count_value(data=None):
+    """Last regular-user speaker choice: 0 off, 1–5 requested count (5+ is 5).
+
+    Medical jobs return None so they do not change the field.
+    """
+    data = data or {}
+    if _request_json_is_medical(data):
+        return None
+    explicit = data.get("diarization")
+    has_count = any(
+        key in data and str(data.get(key) or "").strip() != ""
+        for key in ("num_speakers", "numSpeakers", "speakerCount", "min_speakers", "minSpeakers")
+    )
+    enabled = bool(explicit) if explicit is not None else has_count
+    if not enabled:
+        return 0
+    bounds = _client_speaker_bounds(data)
+    count = int(bounds.get("min") or 2)
+    if not bounds.get("exact"):
+        count = 5
+    if count < 1:
+        count = 1
+    if count > 5:
+        count = 5
+    return count
+
+
+def _remember_regular_speaker_count(user_id, data=None):
+    """Store the latest regular speaker choice. A missing column must not fail the job."""
+    global _USER_CREDITS_SPEAKER_COLUMN
+    value = _regular_speaker_count_value(data)
+    if value is None or _USER_CREDITS_SPEAKER_COLUMN is False:
+        return
+    uid = str(user_id or "").strip()
+    if not uid or uid.lower() == "anonymous" or len(uid) < 32:
+        return
+    try:
+        _user_credits_patch_row(uid, {"speaker_count": value})
+        _USER_CREDITS_SPEAKER_COLUMN = True
+    except Exception as err:
+        text = str(err)
+        if "speaker_count" in text and ("column" in text.lower() or "schema" in text.lower() or "PGRST" in text):
+            _USER_CREDITS_SPEAKER_COLUMN = False
+            logging.info(
+                "user_credits.speaker_count is missing; apply migrations/add_user_speaker_count.sql"
+            )
+            return
+        logging.warning("speaker_count persist failed user=%s: %s", uid[:8], text[:200])
+
+
 def _client_speaker_bounds(data=None):
     """Exact 2/3/4, or a 5+ range of 5–10. A range must not also set num_speakers."""
     data = data or {}
@@ -6145,6 +6195,8 @@ _USER_CREDITS_PLAN_FIELDS = ("billing_plan", "plan_period_end", "pay_use_minutes
 _USER_CREDITS_PLAN_COLUMNS = None
 # Separate from the plan columns so a missing renew flag does not disable billing_plan.
 _USER_CREDITS_RENEW_COLUMN = None
+# False after a write proves migrations/add_user_speaker_count.sql is not applied yet.
+_USER_CREDITS_SPEAKER_COLUMN = None
 
 STRIPE_CREDIT_BUNDLES = {
     "light": {
@@ -20784,6 +20836,10 @@ def trigger_processing():
                         job_id,
                         run_diarization,
                     )
+            _remember_regular_speaker_count(
+                data.get('userId') or data.get('user_id') or _extract_user_id_from_s3_key(s3_key),
+                data,
+            )
             return jsonify({
                 "status": "started",
                 "runpod_id": "sim_id_123",
@@ -20814,6 +20870,7 @@ def trigger_processing():
                 "message": credit_reserve.get('message'),
                 **_credit_fields_for_api(credit_reserve),
             }), int(credit_reserve.get('http_status') or 402)
+        _remember_regular_speaker_count(user_id_credits, data)
         _trigger_credit_fields = _credit_fields_for_api(credit_reserve)
 
         if SIMULATION_MODE and _simulation_uses_sagemaker_async():
