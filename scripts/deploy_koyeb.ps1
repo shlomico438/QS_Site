@@ -8,13 +8,20 @@ $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
 
-$Koyeb = Join-Path $env:LOCALAPPDATA 'koyeb\koyeb.exe'
-if (-not (Test-Path $Koyeb)) {
-    throw "Koyeb CLI not found at $Koyeb. Install it before running this script."
+$Koyeb = $null
+foreach ($candidate in @(
+    (Join-Path ${env:ProgramFiles(x86)} 'Koyeb\koyeb.exe'),
+    (Join-Path $env:LOCALAPPDATA 'koyeb\koyeb.exe'),
+    (Join-Path $env:USERPROFILE 'Downloads\koyeb.exe')
+)) {
+    if ($candidate -and (Test-Path $candidate)) { $Koyeb = $candidate; break }
+}
+if (-not $Koyeb) {
+    throw "Koyeb CLI not found. Install koyeb.exe or set it on PATH."
 }
 
-$App = if ($env:KOYEB_APP) { $env:KOYEB_APP } else { 'quickscribe' }
-$Service = if ($env:KOYEB_SERVICE) { $env:KOYEB_SERVICE } else { 'site' }
+$App = if ($env:KOYEB_APP) { $env:KOYEB_APP } else { 'allied-peggy' }
+$Service = if ($env:KOYEB_SERVICE) { $env:KOYEB_SERVICE } else { 'qs-site' }
 $Instance = if ($env:KOYEB_INSTANCE) { $env:KOYEB_INSTANCE } else { 'medium' }
 $Region = if ($env:KOYEB_REGION) { $env:KOYEB_REGION } else { 'fra' }
 
@@ -25,6 +32,16 @@ if ($KeepEnv) {
     & $Koyeb deploy . "$App/$Service" `
         --archive-builder docker `
         --archive-docker-dockerfile Dockerfile `
+        --archive-ignore-dir .git `
+        --archive-ignore-dir node_modules `
+        --archive-ignore-dir vendor `
+        --archive-ignore-dir windows-helper `
+        --archive-ignore-dir bin `
+        --archive-ignore-dir __pycache__ `
+        --archive-ignore-dir .venv `
+        --archive-ignore-dir venv `
+        --archive-ignore-dir chrome-extension `
+        --archive-ignore-dir tmp_docx `
         --wait `
         --wait-timeout 20m
     if ($LASTEXITCODE -ne 0) { throw "koyeb deploy failed ($LASTEXITCODE)" }
@@ -86,6 +103,16 @@ $deployArgs = @(
     'deploy', '.', "$App/$Service",
     '--archive-builder', 'docker',
     '--archive-docker-dockerfile', 'Dockerfile',
+    '--archive-ignore-dir', '.git',
+    '--archive-ignore-dir', 'node_modules',
+    '--archive-ignore-dir', 'vendor',
+    '--archive-ignore-dir', 'windows-helper',
+    '--archive-ignore-dir', 'bin',
+    '--archive-ignore-dir', '__pycache__',
+    '--archive-ignore-dir', '.venv',
+    '--archive-ignore-dir', 'venv',
+    '--archive-ignore-dir', 'chrome-extension',
+    '--archive-ignore-dir', 'tmp_docx',
     '--type', 'web',
     '--instance-type', $Instance,
     '--regions', $Region,
