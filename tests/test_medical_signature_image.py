@@ -40,8 +40,22 @@ class SignatureImageTests(unittest.TestCase):
             document = archive.read("word/document.xml")
             self.assertIn(b'r:embed="rId3"', document)
             self.assertIn(b'xmlns:wp=', document)
+            self.assertIn(b'<w:bidi w:val="0"/><w:jc w:val="right"/>', document)
             types = archive.read("[Content_Types].xml")
             self.assertIn(b'Extension="png"', types)
+
+    def test_english_summary_paragraph_aligns_left(self):
+        import siteapp
+
+        raw = siteapp._build_rtl_docx(["שלום", "The knee is stable.", "הברך is stable"])
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            document = archive.read("word/document.xml")
+        hebrew, english, mixed = document.split(b'<w:p ')[1:]
+        self.assertIn(b'<w:bidi w:val="1"/><w:jc w:val="left"/>', hebrew)
+        self.assertIn(b'<w:bidi w:val="0"/><w:jc w:val="left"/>', english)
+        self.assertIn(b'w:val="en-US"', english)
+        self.assertNotIn(b'<w:rtl', english)
+        self.assertIn(b'<w:bidi w:val="1"/><w:jc w:val="left"/>', mixed)
 
     def test_summary_export_uses_picture_sent_with_the_request(self):
         import base64

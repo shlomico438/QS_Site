@@ -4867,18 +4867,45 @@ def _wrap_text_to_max_chars(text, max_chars=None):
     return '\n\n'.join(blocks_out).strip()
 
 
-def _docx_rtl_run_xml(text, bold=False):
-    """One Word run with David + RTL; optional bold."""
+def _docx_paragraph_is_english(text):
+    """A paragraph with Latin letters and no Hebrew is written left to right."""
+    sample = str(text or '')
+    if re.search(r'[\u0590-\u05FF]', sample):
+        return False
+    return bool(re.search(r'[A-Za-z]', sample))
+
+
+def _docx_paragraph_text(line):
+    if isinstance(line, list):
+        return ''.join(str((part or {}).get('text') or '') for part in line if isinstance(part, dict))
+    return str(line or '')
+
+
+def _docx_paragraph_props(english):
+    if english:
+        return '<w:pPr><w:bidi w:val="0"/><w:jc w:val="left"/></w:pPr>'
+    return '<w:pPr><w:bidi w:val="1"/><w:jc w:val="left"/></w:pPr>'
+
+
+def _docx_run_xml(text, bold=False, english=False):
+    """One David run. Hebrew stays RTL; an English paragraph is left to right."""
     b_tags = '<w:b/><w:bCs/>' if bold else ''
+    if english:
+        direction = '<w:lang w:val="en-US"/>'
+    else:
+        direction = '<w:rtl w:val="1"/><w:lang w:val="he-IL" w:bidi="he-IL"/>'
     rpr = (
         f'<w:rPr>{b_tags}'
         '<w:rFonts w:ascii="David" w:hAnsi="David" w:cs="David"/>'
-        '<w:sz w:val="28"/><w:szCs w:val="28"/>'
-        '<w:rtl w:val="1"/>'
-        '<w:lang w:val="he-IL" w:bidi="he-IL"/></w:rPr>'
+        f'<w:sz w:val="28"/><w:szCs w:val="28"/>{direction}</w:rPr>'
     )
     t = f'<w:t xml:space="preserve">{_xml_esc(str(text or ""))}</w:t>'
     return f'<w:r>{rpr}{t}</w:r>'
+
+
+def _docx_rtl_run_xml(text, bold=False):
+    """One Word run with David + RTL; optional bold."""
+    return _docx_run_xml(text, bold=bold, english=False)
 
 
 def _medical_patient_header_label_value_runs(line_s):
@@ -4987,13 +5014,11 @@ def _docx_signature_image_paragraph(image_bytes, content_type):
         '</wp:inline>'
         '</w:drawing>'
     )
-    ppr = '<w:pPr><w:bidi w:val="1"/><w:jc w:val="right"/></w:pPr>'
+    ppr = '<w:pPr><w:bidi w:val="0"/><w:jc w:val="right"/></w:pPr>'
     rpr = (
         '<w:rPr>'
         '<w:rFonts w:ascii="David" w:hAnsi="David" w:cs="David"/>'
         '<w:sz w:val="28"/><w:szCs w:val="28"/>'
-        '<w:rtl w:val="1"/>'
-        '<w:lang w:val="he-IL" w:bidi="he-IL"/>'
         '</w:rPr>'
     )
     paragraph = f'<w:p w:rsidP="{DOCX_RSID_P}">{ppr}<w:r>{rpr}{drawing}</w:r></w:p>'
@@ -5014,13 +5039,14 @@ def _build_rtl_docx(lines, bold_first=False, bold_mask=None, signature_image=Non
     # ---- paragraph XML ----
     para_xmls = []
     for i, line in enumerate(lines):
-        # Match empiric Word LTR->RTL diff: rsidP on paragraph + jc="left" within bidi paragraph.
-        ppr = '<w:pPr><w:bidi w:val="1"/><w:jc w:val="left"/></w:pPr>'
+        english = _docx_paragraph_is_english(_docx_paragraph_text(line))
+        # Hebrew: bidi + jc left is the right edge in Word. English: left edge, left to right.
+        ppr = _docx_paragraph_props(english)
         p_open = f'<w:p w:rsidP="{DOCX_RSID_P}">'
         if isinstance(line, list):
             runs = [r for r in line if isinstance(r, dict)]
             run_xml = ''.join(
-                _docx_rtl_run_xml(r.get('text'), bool(r.get('bold')))
+                _docx_run_xml(r.get('text'), bool(r.get('bold')), english=english)
                 for r in runs
                 if str(r.get('text') or '') != ''
             )
@@ -5038,14 +5064,14 @@ def _build_rtl_docx(lines, bold_first=False, bold_mask=None, signature_image=Non
             header_runs = _medical_patient_header_label_value_runs(line_s)
             if header_runs:
                 run_xml = ''.join(
-                    _docx_rtl_run_xml(r.get('text'), bool(r.get('bold')))
+                    _docx_run_xml(r.get('text'), bool(r.get('bold')), english=english)
                     for r in header_runs
                     if str(r.get('text') or '') != ''
                 )
                 para_xmls.append(f'{p_open}{ppr}{run_xml}</w:p>')
             else:
                 para_xmls.append(
-                    f'{p_open}{ppr}{_docx_rtl_run_xml(line_s, bold)}</w:p>'
+                    f'{p_open}{ppr}{_docx_run_xml(line_s, bold, english=english)}</w:p>'
                 )
 
     image_bytes = None
