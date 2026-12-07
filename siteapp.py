@@ -426,6 +426,10 @@ _MEDICAL_TERM_GLOSSARY_SEED = (
     ("פיזיוטרפיסטית", "פיזיותרפיסטית"),
     ("dignosis", "diagnosis"),
     ("ינמית", "ימנית"),
+    # Pharynx: ASR hears ע as ה and ו as א (לוע → לאה).
+    ("לאה", "לוע"),
+    # Blood tests: אדם heard for הדם.
+    ("בדיקות אדם", "בדיקות הדם"),
 )
 
 _HEBREW_LETTER_CLASS = r'[\u0590-\u05FF]'

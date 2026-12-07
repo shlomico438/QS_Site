@@ -35,6 +35,24 @@ class MedicalTermGlossaryTests(unittest.TestCase):
             "הצד הימנית",
         )
 
+    def test_fixes_blood_tests_phrase(self):
+        text = "להפנות לבדיקות אדם."
+        out = siteapp._apply_medical_term_glossary(text)
+        self.assertEqual(out, "להפנות לבדיקות הדם.")
+        self.assertEqual(
+            siteapp._apply_medical_term_glossary("המטופל אדם הגיע לבדיקה"),
+            "המטופל אדם הגיע לבדיקה",
+        )
+
+    def test_fixes_pharynx_heh_for_ayin(self):
+        text = "אדמומיות בלאה."
+        out = siteapp._apply_medical_term_glossary(text)
+        self.assertEqual(out, "אדמומיות בלוע.")
+        self.assertEqual(
+            siteapp._apply_medical_term_glossary("לאה אדום"),
+            "לוע אדום",
+        )
+
     def test_fixes_dignosis_typo(self):
         text = "DIGNOSIS: PENETRATING FOREIGN BODY IN LEFT HAND"
         out = siteapp._apply_medical_term_glossary(text)
