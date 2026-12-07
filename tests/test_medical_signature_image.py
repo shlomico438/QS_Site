@@ -39,8 +39,25 @@ class SignatureImageTests(unittest.TestCase):
             self.assertIn("word/media/signature.png", names)
             document = archive.read("word/document.xml")
             self.assertIn(b'r:embed="rId3"', document)
+            self.assertIn(b'xmlns:wp=', document)
             types = archive.read("[Content_Types].xml")
             self.assertIn(b'Extension="png"', types)
+
+    def test_summary_export_uses_picture_sent_with_the_request(self):
+        import base64
+        import siteapp
+
+        png = _png_header(80, 40)
+        found = siteapp._signature_image_for_export({
+            "isMedical": False,
+            "signatureImage": {
+                "contentType": "image/png",
+                "base64": base64.b64encode(png).decode("ascii"),
+            },
+        })
+        self.assertIsNotNone(found)
+        self.assertEqual(found[1], "image/png")
+        self.assertTrue(found[0].startswith(b"\x89PNG"))
 
     def test_word_file_without_picture_stays_plain(self):
         import siteapp

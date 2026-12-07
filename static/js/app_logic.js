@@ -7274,6 +7274,24 @@ function qsMountMedicalSummarySignature() {
     if (img.getAttribute('src') !== url) img.src = url;
 }
 
+async function qsSignatureImageExportPayload() {
+    const url = String(window._qsMedicalDefaultSignatureImageUrl || '');
+    if (!url) return null;
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    if (!blob || !blob.size || blob.size > 200 * 1024) return null;
+    const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(blob);
+    });
+    const match = dataUrl.match(/^data:(image\/(?:png|jpeg));base64,(.+)$/);
+    if (!match) return null;
+    return { contentType: match[1], base64: match[2] };
+}
+
 async function qsLoadMedicalSignatureImage() {
     const headers = await qsMedicalJsonHeaders();
     const res = await fetch('/api/medical/default-signature-image', {
@@ -17449,9 +17467,13 @@ window.downloadFile = async function(type, bypassUser = null, options = {}) {
             }
             const t0 = performance.now();
             const exportHeaders = { 'Content-Type': 'application/json' };
+            let signatureImage = null;
             if (typeof isMedicalModeEnabled === 'function' && isMedicalModeEnabled()) {
                 try {
                     Object.assign(exportHeaders, await qsMedicalJsonHeaders());
+                } catch (_) {}
+                try {
+                    signatureImage = await qsSignatureImageExportPayload();
                 } catch (_) {}
             }
             const res = await fetch('/api/export_docx', {
@@ -17475,7 +17497,8 @@ window.downloadFile = async function(type, bypassUser = null, options = {}) {
                         : [],
                     speakerBlocks: kind === 'transcript' && Array.isArray(payload.speakerBlocks)
                         ? payload.speakerBlocks
-                        : []
+                        : [],
+                    signatureImage
                 })
             });
             if (!res.ok) {

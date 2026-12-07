@@ -34,6 +34,7 @@ import secrets
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 import zipfile
+import base64
 from io import BytesIO
 import smtplib
 import ssl
@@ -4904,6 +4905,36 @@ def _medical_patient_header_label_value_runs(line_s):
     ]
 
 
+def _signature_image_for_export(data):
+    """Picture shown on the summary, or the stored stamp for this signed-in doctor."""
+    raw = None
+    if isinstance(data, dict):
+        raw = data.get('signatureImage') or data.get('signature_image')
+    if isinstance(raw, dict):
+        encoded = str(raw.get('base64') or '').strip()
+        if encoded.startswith('data:'):
+            encoded = encoded.split(',', 1)[-1]
+        try:
+            blob = base64.b64decode(encoded, validate=False)
+        except Exception:
+            blob = b''
+        from medical_saas import sniff_signature_image
+        kind = sniff_signature_image(blob)
+        if kind:
+            return blob, kind
+    if not _request_json_is_medical(data):
+        return None
+    user_id = _supabase_user_id_from_request()
+    if not user_id:
+        return None
+    try:
+        from medical_saas import load_default_signature_image
+        return load_default_signature_image(user_id)
+    except Exception:
+        logging.warning('export_docx signature image skipped', exc_info=True)
+        return None
+
+
 def _docx_signature_extent_emu(width_px, height_px):
     """Keep a signature stamp small: at most about 4.8 cm wide and 1.9 cm tall."""
     try:
@@ -4956,7 +4987,7 @@ def _docx_signature_image_paragraph(image_bytes, content_type):
         '</wp:inline>'
         '</w:drawing>'
     )
-    ppr = '<w:pPr><w:bidi w:val="1"/><w:jc w:val="left"/></w:pPr>'
+    ppr = '<w:pPr><w:bidi w:val="1"/><w:jc w:val="right"/></w:pPr>'
     rpr = (
         '<w:rPr>'
         '<w:rFonts w:ascii="David" w:hAnsi="David" w:cs="David"/>'
@@ -5130,7 +5161,14 @@ def _build_rtl_docx(lines, bold_first=False, bold_mask=None, signature_image=Non
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<w:document'
         ' xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
-        ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+        + (
+            ' xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"'
+            ' xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'
+            ' xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"'
+            if image_bytes else ''
+        ) +
+        '>'
         '<w:body>'
         f'{body}'
         '<w:sectPr>'
@@ -17376,16 +17414,7 @@ def api_export_docx():
                 lines = _docx_body_lines_from_clean_transcript(clean)
             dl_name = filename + '.docx'
 
-        signature_image = None
-        if _request_json_is_medical(data):
-            signature_user = _supabase_user_id_from_request()
-            if signature_user:
-                try:
-                    from medical_saas import load_default_signature_image
-                    signature_image = load_default_signature_image(signature_user)
-                except Exception:
-                    logging.warning('export_docx signature image skipped', exc_info=True)
-                    signature_image = None
+        signature_image = _signature_image_for_export(data)
 
         docx_bytes = _build_rtl_docx(lines, bold_mask=bold_mask, signature_image=signature_image)
 
