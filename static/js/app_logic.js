@@ -28986,35 +28986,8 @@ function groupSegmentsBySpeaker(segments, enableGlue = true) {
             const recEl = win ? (win.querySelector('[data-medical-section="rec"]') || win.querySelector('#medical-summary-rec')) : null;
             const overviewEl = win ? win.querySelector('#medical-summary-overview') : null;
             const pointsList = win ? win.querySelector('#medical-summary-points') : null;
-            const existing = (window.currentFormattedDoc && typeof window.currentFormattedDoc === 'object')
-                ? window.currentFormattedDoc
-                : {};
-            const strip = (el) => (el ? String(el.innerText || '').trim().replace(/\s+/g, ' ') : '');
-            if (chiefEl || examEl || recEl) {
-                const medical_chief_complaint = strip(chiefEl);
-                const medical_examination_transcript = _stripLeadingMedicalExamLegacyPrefix(strip(examEl));
-                const medical_patient_recommendations = strip(recEl);
-                const kp = [medical_examination_transcript, medical_patient_recommendations].filter(Boolean);
-                window.currentFormattedDoc = {
-                    ...existing,
-                    overview: medical_chief_complaint,
-                    key_points: kp,
-                    medical_chief_complaint,
-                    medical_examination_transcript,
-                    medical_patient_recommendations
-                };
-            } else {
-                const overview = strip(overviewEl);
-                const key_points = pointsList
-                    ? Array.from(pointsList.querySelectorAll('li'))
-                        .map((li) => String(li.innerText || '').trim().replace(/\s+/g, ' '))
-                        .filter(Boolean)
-                    : [];
-                window.currentFormattedDoc = {
-                    ...existing,
-                    overview,
-                    key_points
-                };
+            if (chiefEl || examEl || recEl || overviewEl || pointsList) {
+                try { qsPersistMedicalSummaryFromEditors(); } catch (_) {}
             }
             win.contentEditable = 'false';
             _qsSetMedicalSummaryPaneEditable(win, false);
@@ -31730,7 +31703,10 @@ function _qsVisibleMedicalSummaryExport() {
     nodes.forEach((el) => {
         const isPaneTitle = el.classList.contains('medical-summary-section-title');
         const isHeading = isPaneTitle || el.classList.contains('medical-summary-subhead');
-        const raw = String(el.textContent || '').replace(/\u00a0/g, ' ').replace(/\r\n/g, '\n');
+        const raw = (el.tagName === 'TEXTAREA'
+            ? String(el.value || '')
+            : String(el.textContent || '')
+        ).replace(/\u00a0/g, ' ').replace(/\r\n/g, '\n');
         const parts = raw.split('\n').map((line) => line.replace(/\s+$/u, ''));
         while (parts.length && !parts[0].trim()) parts.shift();
         while (parts.length && !parts[parts.length - 1].trim()) parts.pop();
@@ -32069,7 +32045,9 @@ function _formatMedicalSummaryBodyHtml(text, esc, emptyFallback, opts) {
         if (!buffer.length) return;
         const chunk = buffer.join('\n');
         buffer = [];
-        parts.push(`<div class="medical-summary-body-text">${esc(chunk)}</div>`);
+        parts.push(
+            `<textarea class="medical-summary-body-text qs-medical-summary-field" spellcheck="true" rows="1" dir="auto">${esc(chunk)}</textarea>`
+        );
         sawContent = true;
     };
     lines.forEach((line) => {
@@ -32157,7 +32135,7 @@ async function _copyMedicalSummarySection(sectionKey) {
                 ? String((head.querySelector('.medical-summary-section-title') || {}).textContent || '').trim()
                 : '';
             if (headTitle && (!label || label === sectionKey)) label = headTitle;
-            const body = String(el.innerText || el.textContent || '').trim();
+            const body = qsPlainFromSummarySection(el) || String(el.innerText || el.textContent || '').trim();
             text = headTitle ? `${headTitle}\n${body}`.trim() : body;
         }
     }
@@ -32187,7 +32165,11 @@ async function _copyMedicalSummarySubsection(btn) {
     if (!block) return;
     const titleEl = block.querySelector('.medical-summary-subhead');
     const label = String((titleEl && titleEl.textContent) || '').trim();
-    const text = String(block.innerText || block.textContent || '').trim();
+    const field = block.querySelector('textarea.qs-medical-summary-field');
+    const body = field
+        ? qsMedicalSummaryEditorText(field).trim()
+        : String(block.innerText || block.textContent || '').trim();
+    const text = label ? `${label}\n${body}`.trim() : body;
     await _qsCopyMedicalSummaryText(text, label);
 }
 
@@ -32247,11 +32229,106 @@ function _wireMedicalSummarySectionCopyButtonsOnce() {
     });
 }
 
+function qsMedicalSummaryEditorText(el) {
+    if (!el) return '';
+    if (el.tagName === 'TEXTAREA') return String(el.value || '').replace(/\u00a0/g, ' ');
+    return String(el.textContent || '').replace(/\u00a0/g, ' ');
+}
+
+/** Rebuild one summary section from its headings and the text the doctor typed. */
+function qsPlainFromSummarySection(sectionEl) {
+    if (!sectionEl) return '';
+    const parts = [];
+    sectionEl.querySelectorAll('.medical-summary-subhead, textarea.qs-medical-summary-field').forEach((el) => {
+        if (el.classList.contains('medical-summary-subhead')) {
+            const title = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+            if (!title) return;
+            if (parts.length && parts[parts.length - 1] !== '') parts.push('');
+            parts.push(title);
+            return;
+        }
+        const raw = qsMedicalSummaryEditorText(el).replace(/\r\n/g, '\n').replace(/^\n+/, '').replace(/\n+$/, '');
+        parts.push(raw);
+    });
+    return parts.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function qsPersistMedicalSummaryFromEditors() {
+    const root = document.getElementById('medical-summary-content');
+    if (!root || !root.querySelector('textarea.qs-medical-summary-field')) return;
+    const prev = (window.currentFormattedDoc && typeof window.currentFormattedDoc === 'object')
+        ? window.currentFormattedDoc
+        : {};
+    const chiefEl = root.querySelector('#medical-summary-chief');
+    const examEl = root.querySelector('#medical-summary-exam');
+    const recEl = root.querySelector('#medical-summary-rec');
+    if (chiefEl || examEl || recEl) {
+        const medical_chief_complaint = qsPlainFromSummarySection(chiefEl);
+        const medical_examination_transcript = qsPlainFromSummarySection(examEl);
+        const medical_patient_recommendations = qsPlainFromSummarySection(recEl);
+        const personalSingle = !!(window._medicalPersonalTemplateActive && chiefEl && !examEl && !recEl);
+        window.currentFormattedDoc = {
+            ...prev,
+            overview: medical_chief_complaint,
+            key_points: [medical_examination_transcript, medical_patient_recommendations].filter(Boolean),
+            medical_chief_complaint,
+            medical_examination_transcript: personalSingle ? '' : medical_examination_transcript,
+            medical_patient_recommendations: personalSingle ? '' : medical_patient_recommendations,
+        };
+        return;
+    }
+    const overviewEl = root.querySelector('#medical-summary-overview');
+    const pointsEl = root.querySelector('#medical-summary-points-wrap textarea.qs-medical-summary-field, #medical-summary-points');
+    if (!overviewEl && !pointsEl) return;
+    const overview = qsPlainFromSummarySection(overviewEl);
+    const key_points = pointsEl
+        ? qsMedicalSummaryEditorText(pointsEl).split('\n').map((line) => line.trim()).filter(Boolean)
+        : (Array.isArray(prev.key_points) ? prev.key_points : []);
+    window.currentFormattedDoc = { ...prev, overview, key_points };
+}
+
+function qsMedicalSummaryEditorShouldKeep(container) {
+    const root = container || document.getElementById('transcript-window');
+    if (!root || !root.querySelector('textarea.qs-medical-summary-field')) return false;
+    if (window._qsMedicalSummaryEditorDirty) return true;
+    const active = document.activeElement;
+    return !!(active && active.classList && active.classList.contains('qs-medical-summary-field') && root.contains(active));
+}
+
+function qsBindMedicalSummaryEditorOnce() {
+    const container = document.getElementById('transcript-window');
+    if (!container || container._qsMedicalSummaryEditorWired) return;
+    container._qsMedicalSummaryEditorWired = true;
+    container.addEventListener('input', (e) => {
+        const field = e.target && e.target.closest ? e.target.closest('textarea.qs-medical-summary-field') : null;
+        if (!field || !container.contains(field)) return;
+        window._qsMedicalSummaryEditorDirty = true;
+        try { qsAutosizeMedicalEditTextarea(field); } catch (_) {}
+        try { qsPersistMedicalSummaryFromEditors(); } catch (_) {}
+    });
+}
+
+function qsOpenMedicalSummaryEditors(container) {
+    const root = container || document.getElementById('transcript-window');
+    if (!root) return;
+    qsBindMedicalSummaryEditorOnce();
+    root.classList.add('qs-medical-summary-editable');
+    root.querySelectorAll('textarea.qs-medical-summary-field').forEach((field) => {
+        field.readOnly = false;
+        field.disabled = false;
+        try { qsAutosizeMedicalEditTextarea(field); } catch (_) {}
+    });
+}
+
 /** Enable editing only on medical summary body fields; keep the shell and section titles non-editable. */
 function _qsSetMedicalSummaryPaneEditable(win, editable) {
     if (!win) return;
-    const on = editable ? 'true' : 'false';
     win.contentEditable = 'false';
+    if (win.querySelector('textarea.qs-medical-summary-field')) {
+        qsOpenMedicalSummaryEditors(win);
+        return;
+    }
+    const on = editable ? 'true' : 'false';
     const marked = win.querySelectorAll('[data-medical-section="chief"], [data-medical-section="exam"], [data-medical-section="rec"]');
     if (marked.length) {
         marked.forEach((el) => { el.contentEditable = on; });
@@ -32887,6 +32964,9 @@ function renderTranscriptFromCues(cues) {
     const isRtl = contentLayout.isRtl;
     const textDirection = contentLayout.textDirection;
     const textAlign = contentLayout.textAlign;
+    if (!(isMedical && activeTab === 'summary')) {
+        container.classList.remove('qs-medical-summary-editable');
+    }
     // While summary is not ready yet, keep an empty pane — never leave transcript boxes visible.
     if (isMedical && activeTab === 'summary') {
         if (!_medicalHasFormattedSummaryContent()) {
@@ -32894,6 +32974,10 @@ function renderTranscriptFromCues(cues) {
                 return;
             }
             qsPaintMedicalSummaryEmptyPane();
+            return;
+        }
+        if (qsMedicalSummaryEditorShouldKeep(container)) {
+            try { qsMountMedicalSummarySignature(); } catch (_) {}
             return;
         }
         container.classList.remove('qs-medical-boxes-editable');
@@ -32966,21 +33050,23 @@ function renderTranscriptFromCues(cues) {
             const overview = String(fmtNamed.overview || '').trim();
             const points = Array.isArray(fmtNamed.key_points) ? fmtNamed.key_points.map((p) => String(p || '').trim()).filter(Boolean) : [];
             const pointsHtml = points.length
-                ? `<ul id="medical-summary-points" style="margin:8px 0 0; padding-inline-start:20px;" contenteditable="false">${points.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>`
-                : `<div id="medical-summary-empty" style="color:#6b7280;" contenteditable="false">${esc(emptyMsg)}</div>`;
+                ? `<textarea id="medical-summary-points" class="medical-summary-body-text qs-medical-summary-field" spellcheck="true" rows="1" dir="auto">${esc(points.join('\n'))}</textarea>`
+                : `<div id="medical-summary-empty" style="color:#6b7280;">${esc(emptyMsg)}</div>`;
             const overviewLabel = _medicalText('medical_summary_overview', 'Overview');
             const keyPointsLabel = _medicalText('medical_summary_key_points', 'Key points');
             container.innerHTML = `
             <div id="medical-summary-content" style="direction:${summaryDirection}; text-align:${summaryAlign}; line-height:1.72;" contenteditable="false">
                 ${patientHeadHtml}
                 ${_medicalSummarySectionHeadHtml(overviewLabel, 'overview', esc)}
-                <div id="medical-summary-overview" data-medical-section="overview">${esc(overview || emptyMsg)}</div>
+                <div id="medical-summary-overview" data-medical-section="overview"><textarea class="medical-summary-body-text qs-medical-summary-field" spellcheck="true" rows="1" dir="auto">${esc(overview || emptyMsg)}</textarea></div>
                 ${_medicalSummarySectionHeadHtml(keyPointsLabel, 'points', esc)}
                 <div id="medical-summary-points-wrap" data-medical-section="points">${pointsHtml}</div>
             </div>
         `;
         }
         _wireMedicalSummarySectionCopyButtonsOnce();
+        try { qsOpenMedicalSummaryEditors(container); } catch (_) {}
+        window._qsMedicalSummaryEditorDirty = false;
         try { qsMountMedicalSummarySignature(); } catch (_) {}
         try { if (typeof qsLoadMedicalDefaultSignature === 'function') void qsLoadMedicalDefaultSignature(); } catch (_) {}
         try { qsSyncMedicalStyleTrainingBadge(); } catch (_) {}
