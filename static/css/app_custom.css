@@ -5745,6 +5745,14 @@ body.has-transcript-actions:not(.medical-mode) #transcript-window {
     padding: 0;
 }
 
+.qs-medical-summary-signature {
+    display: block;
+    max-width: 160px;
+    max-height: 72px;
+    margin-top: 18px;
+    object-fit: contain;
+}
+
 .medical-default-signature-text {
     white-space: pre-wrap;
 }

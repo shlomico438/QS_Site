@@ -7253,6 +7253,25 @@ function qsApplyMedicalSignatureImagePreviews() {
     document.querySelectorAll('.medical-default-signature-image-remove').forEach((btn) => {
         btn.hidden = !url;
     });
+    qsMountMedicalSummarySignature();
+}
+
+function qsMountMedicalSummarySignature() {
+    const root = document.getElementById('medical-summary-content');
+    if (!root || root.classList.contains('medical-summary-loading')) return;
+    const url = String(window._qsMedicalDefaultSignatureImageUrl || '');
+    let img = root.querySelector('.qs-medical-summary-signature');
+    if (!url) {
+        if (img) img.remove();
+        return;
+    }
+    if (!img) {
+        img = document.createElement('img');
+        img.className = 'qs-medical-summary-signature';
+        img.alt = '';
+        root.appendChild(img);
+    }
+    if (img.getAttribute('src') !== url) img.src = url;
 }
 
 async function qsLoadMedicalSignatureImage() {
@@ -32939,6 +32958,8 @@ function renderTranscriptFromCues(cues) {
         `;
         }
         _wireMedicalSummarySectionCopyButtonsOnce();
+        try { qsMountMedicalSummarySignature(); } catch (_) {}
+        try { if (typeof qsLoadMedicalDefaultSignature === 'function') void qsLoadMedicalDefaultSignature(); } catch (_) {}
         try { qsSyncMedicalStyleTrainingBadge(); } catch (_) {}
         try { qsBindMedicalStyleTrainingUiOnce(); } catch (_) {}
         try { renderMedicalTrainingOnboardingCta(container); } catch (e) { console.warn('[medical training] onboarding cta failed', e); }
