@@ -35,6 +35,15 @@ class MedicalTermGlossaryTests(unittest.TestCase):
             "הצד הימנית",
         )
 
+    def test_fixes_ointment_spelling(self):
+        text = "למרוח משכה פעמיים ביום."
+        out = siteapp._apply_medical_term_glossary(text)
+        self.assertEqual(out, "למרוח משחה פעמיים ביום.")
+        self.assertEqual(
+            siteapp._apply_medical_term_glossary("משך הטיפול שבועיים"),
+            "משך הטיפול שבועיים",
+        )
+
     def test_fixes_blood_tests_phrase(self):
         text = "להפנות לבדיקות אדם."
         out = siteapp._apply_medical_term_glossary(text)

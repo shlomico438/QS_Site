@@ -430,6 +430,8 @@ _MEDICAL_TERM_GLOSSARY_SEED = (
     ("לאה", "לוע"),
     # Blood tests: אדם heard for הדם.
     ("בדיקות אדם", "בדיקות הדם"),
+    # Ointment: ה heard for כ (משחה → משכה).
+    ("משכה", "משחה"),
 )
 
 _HEBREW_LETTER_CLASS = r'[\u0590-\u05FF]'
