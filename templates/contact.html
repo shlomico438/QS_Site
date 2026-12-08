@@ -1,7 +1,13 @@
 {% extends "base.html" %}
 
+{% block page_title %}{% if medical_entry %}{% if qs_is_en %}Contact QuickScribe Medical{% else %}צור קשר | QuickScribe Medical{% endif %}{% elif qs_is_en %}Contact QuickScribe{% else %}צור קשר | QuickScribe{% endif %}{% endblock %}
+{% block page_description %}{% if medical_entry %}{% if qs_is_en %}Contact QuickScribe Medical about clinical visit transcription and summaries.{% else %}יצירת קשר עם QuickScribe Medical לגבי תמלול וסיכום ביקורים.{% endif %}{% elif qs_is_en %}Contact QuickScribe about transcription, subtitles, and summaries.{% else %}יצירת קשר עם QuickScribe לגבי תמלול, כתוביות וסיכומים.{% endif %}{% endblock %}
 {% block content %}
 <div class="content-page">
+    {% if medical_entry %}
+    {% set medical_crumb_name = 'Contact' if qs_is_en else 'צור קשר' %}
+    {% include 'snippets/medical_breadcrumb_json_ld.html' %}
+    {% endif %}
     <h1 data-i18n="contact_title">Contact QuickScribe</h1>
     <p data-i18n="contact_intro">We are building the world's most accurate specialized transcriber.</p>
     <p><strong data-i18n="contact_email">Email:</strong> info@getquickscribe.com</p>

@@ -11378,10 +11378,28 @@ def robots_txt():
 
 @app.route('/sitemap.xml')
 def sitemap_xml():
-    """Serve a static XML sitemap (GSC rejects HTML error/redirect pages)."""
+    """Sitemap index. GSC rejects HTML error/redirect pages."""
     return send_from_directory(
         app.static_folder,
         'sitemap.xml',
+        mimetype='application/xml',
+    )
+
+
+@app.route('/sitemap-pages.xml')
+def sitemap_pages_xml():
+    return send_from_directory(
+        app.static_folder,
+        'sitemap-pages.xml',
+        mimetype='application/xml',
+    )
+
+
+@app.route('/sitemap-medical.xml')
+def sitemap_medical_xml():
+    return send_from_directory(
+        app.static_folder,
+        'sitemap-medical.xml',
         mimetype='application/xml',
     )
 

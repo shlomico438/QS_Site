@@ -6,12 +6,15 @@
   before publishing.
 #}
 
-{% block page_title %}{% if qs_is_en %}Accessibility statement | QuickScribe{% else %}הצהרת נגישות | QuickScribe{% endif %}{% endblock %}
+{% block page_title %}{% if medical_entry %}{% if qs_is_en %}Accessibility statement | QuickScribe Medical{% else %}הצהרת נגישות | QuickScribe Medical{% endif %}{% elif qs_is_en %}Accessibility statement | QuickScribe{% else %}הצהרת נגישות | QuickScribe{% endif %}{% endblock %}
 
-{% block page_description %}{% if qs_is_en %}QuickScribe accessibility statement — commitment to Israeli Standard IS 5568 / WCAG 2.1 Level AA.{% else %}הצהרת הנגישות של QuickScribe — התחייבות לתקן ישראלי ת״י 5568 / WCAG 2.1 ברמת AA.{% endif %}{% endblock %}
-
+{% block page_description %}{% if medical_entry %}{% if qs_is_en %}QuickScribe Medical accessibility statement — Israeli Standard IS 5568 / WCAG 2.1 Level AA.{% else %}הצהרת הנגישות של QuickScribe Medical — תקן ישראלי ת״י 5568 / WCAG 2.1 ברמת AA.{% endif %}{% elif qs_is_en %}QuickScribe accessibility statement — commitment to Israeli Standard IS 5568 / WCAG 2.1 Level AA.{% else %}הצהרת הנגישות של QuickScribe — התחייבות לתקן ישראלי ת״י 5568 / WCAG 2.1 ברמת AA.{% endif %}{% endblock %}
 {% block content %}
 <div class="content-page a11y-statement" dir="{{ 'ltr' if qs_is_en else 'rtl' }}">
+    {% if medical_entry %}
+    {% set medical_crumb_name = 'Accessibility' if qs_is_en else 'נגישות' %}
+    {% include 'snippets/medical_breadcrumb_json_ld.html' %}
+    {% endif %}
     {% if qs_is_en %}
     <h1>Accessibility statement</h1>
     <p class="a11y-statement-updated"><time datetime="2026-11-01">Last updated: 1 November 2026</time></p>

@@ -8757,10 +8757,23 @@ function qsEnsureMarketingTags() {
 }
 
 /** Queue a gtag event; retries until gtag stub exists (tags may load async). */
+function qsGa4Product() {
+    try {
+        const path = String((window.location && window.location.pathname) || '');
+        const medicalPath = path === '/medical' || path.startsWith('/medical/')
+            || path === '/en/medical' || path.startsWith('/en/medical/');
+        const medicalApp = window.isMedicalMode === true
+            || (document.documentElement && document.documentElement.classList.contains('qs-medical-entry'));
+        if (medicalPath || medicalApp) return 'medical';
+    } catch (_) {}
+    return 'general';
+}
+
 function qsTrackGa4Event(eventName, params, options) {
     const name = String(eventName || '').trim();
     if (!name) return Promise.resolve(false);
     const payload = (params && typeof params === 'object') ? { ...params } : {};
+    if (!payload.product) payload.product = qsGa4Product();
     const opts = options || {};
     const maxAttempts = Math.max(1, Number(opts.maxAttempts) || 40);
     const send = () => {
@@ -8894,6 +8907,22 @@ async function qsTrackGa4Purchase(details) {
         });
     } catch (_) {}
     return false;
+}
+
+/** First completed medical summary. GA4 event name: summary_complete. Once per browser. */
+function qsTrackGa4FirstMedicalSummary() {
+    const key = 'qs_ga4_first_medical_summary';
+    try {
+        if (localStorage.getItem(key) === '1') return false;
+    } catch (_) {}
+    try {
+        if (typeof isMedicalModeEnabled === 'function' && !isMedicalModeEnabled()) return false;
+    } catch (_) {}
+    void qsTrackGa4Event('summary_complete', { product: 'medical' }).then((ok) => {
+        if (!ok) return;
+        try { localStorage.setItem(key, '1'); } catch (_) {}
+    });
+    return true;
 }
 
 function qsUserIsRecentRegistration(user, maxAgeMs) {
@@ -16231,6 +16260,7 @@ async function ensureFormattedViaApiForExport(options) {
                 { duration: 5000 }
             );
         }
+        if (medFmt) qsTrackGa4FirstMedicalSummary();
         return true;
     } catch (e) {
         console.warn('[export] ensureFormattedViaApiForExport:', e);

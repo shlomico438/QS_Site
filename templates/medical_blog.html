@@ -2,9 +2,10 @@
 
 {% block page_title %}{% if qs_is_en %}Medical Blog | Real-time multilingual transcription | QuickScribe{% else %}בלוג רפואי | תמלול רב-לשוני בזמן אמת | QuickScribe{% endif %}{% endblock %}
 {% block page_description %}{% if qs_is_en %}Why real-time, multilingual transcription is no longer optional in medicine — clinical decisions, code-switching, and documentation that keeps up with the visit.{% else %}למה תמלול רב-לשוני בזמן אמת כבר לא אופציונלי ברפואה — החלטות קליניות, מעבר בין שפות ותיעוד שעוקב אחרי הביקור.{% endif %}{% endblock %}
-
 {% block content %}
 <div class="content-page blog-page medical-blog-page">
+    {% set medical_crumb_name = 'Blog' if qs_is_en else 'בלוג' %}
+    {% include 'snippets/medical_breadcrumb_json_ld.html' %}
     <h1>{% if qs_is_en %}Medical Insights{% else %}תובנות רפואיות{% endif %}</h1>
     <p class="subtitle">{% if qs_is_en %}Clinical documentation, language, and real-time transcription.{% else %}תיעוד קליני, שפה ותמלול בזמן אמת.{% endif %}</p>
     <hr>

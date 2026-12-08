@@ -1,10 +1,12 @@
 {% extends "base.html" %}
 
 {% block page_title %}{% if medical_entry %}{% if qs_is_en %}About QuickScribe Medical{% else %}אודות QuickScribe Medical{% endif %}{% elif qs_is_en %}About QuickScribe{% else %}אודות QuickScribe{% endif %}{% endblock %}
-
+{% block page_description %}{% if medical_entry %}{% if qs_is_en %}QuickScribe Medical turns what is said in the consultation into a clinical summary in the doctor's template and style.{% else %}QuickScribe Medical הופכת את הנאמר בביקור לסיכום קליני בתבנית ובסגנון של הרופא.{% endif %}{% elif qs_is_en %}QuickScribe is an AI transcription platform founded in Tel Aviv, for languages and domains that generic models miss.{% else %}QuickScribe היא מערכת תמלול שנוסדה בתל אביב, לשפות ולתחומים שמודלים כלליים מפספסים.{% endif %}{% endblock %}
 {% block content %}
 <div class="content-page">
     {% if medical_entry %}
+    {% set medical_crumb_name = 'About' if qs_is_en else 'אודות' %}
+    {% include 'snippets/medical_breadcrumb_json_ld.html' %}
     <h1 data-i18n="about_medical_title">About QuickScribe Medical</h1>
     <p data-i18n="about_medical_intro1">QuickScribe Medical is an AI-powered medical transcription and documentation platform, founded in 2026 in Tel Aviv, Israel. We turn what is said in the consultation room into accurate, usable text in Hebrew, English, and a mix of both.</p>
     <p data-i18n="about_medical_intro2">By combining advanced speech recognition, medical-terminology optimization and secure AWS cloud infrastructure, we give healthcare professionals their documentation time back.</p>

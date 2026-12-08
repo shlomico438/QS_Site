@@ -1,7 +1,7 @@
 {% extends "base.html" %}
-{% block structured_data %}{% include "snippets/product_json_ld.html" %}{% if not medical_entry %}{% include "snippets/faq_json_ld.html" %}{% endif %}{% include "snippets/organization_json_ld.html" %}{% endblock %}
-{% block page_title %}{% if medical_entry %}{% if qs_is_en %}QuickScribe Medical | Clinical documentation that understands mixed languages{% else %}QuickScribe Medical | תיעוד רפואי חכם{% endif %}{% elif qs_is_en %}Transcription in any language — even if you switch mid-recording | QuickScribe{% else %}תמלול בעברית ובכל שפה, גם כשמחליפים שפה | QuickScribe{% endif %}{% endblock %}
-{% block page_description %}{% if medical_entry %}{% if qs_is_en %}Medical transcription that detects language switching in real time — including English prescriptions. Accurate, HIPAA-aligned, results in seconds.{% else %}מערכת תמלול רפואי המזהה שילוב שפות בזמן אמת - כולל מרשמים באנגלית. מדויקת, מאובטחת (HIPAA), ותוצאות תוך שניות.{% endif %}{% elif qs_is_en %}Transcription in English and 98 other languages, including switching mid-recording. Subtitles, summary, and DOCX export. 30 free minutes every month, no credit card.{% else %}תמלול בעברית ובעוד 98 שפות, כולל מעבר שפה באמצע ההקלטה. כתוביות, סיכום וייצוא ל-DOCX. 30 דקות חינם בחודש, בלי כרטיס אשראי.{% endif %}{% endblock %}
+{% block structured_data %}{% if medical_entry %}{% include "snippets/medical_software_json_ld.html" %}{% else %}{% include "snippets/product_json_ld.html" %}{% include "snippets/faq_json_ld.html" %}{% endif %}{% include "snippets/organization_json_ld.html" %}{% endblock %}
+{% block page_title %}{% if medical_entry %}{% if qs_is_en %}Visit transcription and clinical summaries for doctors in Hebrew | QuickScribe Medical{% else %}תמלול וסיכום ביקורים לרופאים בעברית | QuickScribe Medical{% endif %}{% elif qs_is_en %}Transcription in any language — even if you switch mid-recording | QuickScribe{% else %}תמלול בעברית ובכל שפה, גם כשמחליפים שפה | QuickScribe{% endif %}{% endblock %}
+{% block page_description %}{% if medical_entry %}{% if qs_is_en %}Record the visit and get a clinical summary in your template and style, including English medical terms. 7-day pilot, no credit card.{% else %}מקליטים את הביקור ומקבלים סיכום קליני בתבנית ובסגנון שלכם, כולל מונחים רפואיים באנגלית. פיילוט ל-7 ימים ללא כרטיס אשראי.{% endif %}{% elif qs_is_en %}Transcription in English and 98 other languages, including switching mid-recording. Subtitles, summary, and DOCX export. 30 free minutes every month, no credit card.{% else %}תמלול בעברית ובעוד 98 שפות, כולל מעבר שפה באמצע ההקלטה. כתוביות, סיכום וייצוא ל-DOCX. 30 דקות חינם בחודש, בלי כרטיס אשראי.{% endif %}{% endblock %}
 {% block content %}
 {% if medical_entry %}
 <script>
@@ -21,8 +21,9 @@ try {
 
 <div class="app-mode">
     <div class="main-app-container{% if medical_entry %} medical-mode{% endif %}" id="main-app-container">
-        {# Visible on first paint for guests (mobile LCP). Hidden for medical entry or active job via CSS / tiny boot script. #}
-        <section id="seo-home-content" class="seo-home-content" aria-label="QuickScribe homepage content"{% if medical_entry %} hidden inert style="display:none;" aria-hidden="true"{% endif %}>
+        {% if not medical_entry %}
+        {# Visible on first paint for guests (mobile LCP). Hidden when resuming an active job. #}
+        <section id="seo-home-content" class="seo-home-content" aria-label="QuickScribe homepage content">
             <div class="seo-landing-hero seo-landing-band seo-landing-bg-white">
                 <div class="seo-landing-inner">
                     <div class="seo-hero-grid">
@@ -161,44 +162,13 @@ try {
             </section>
 
         </section>
-
-        <div id="invoice-billing-modal" class="seo-sales-modal-backdrop" style="display:none;" aria-hidden="true">
-            <div class="seo-sales-modal" role="dialog" aria-modal="true" aria-labelledby="invoice-billing-title">
-                <button type="button" class="seo-sales-modal-close" id="invoice-billing-close" data-i18n-aria-label="a11y_dialog_close" aria-label="{% if qs_is_en %}Close dialog{% else %}סגור חלון{% endif %}"><span aria-hidden="true">✕</span></button>
-                <h3 id="invoice-billing-title">פרטים לחשבונית</h3>
-                <p class="seo-sales-modal-sub">נדרש לצורך הפקת חשבונית מס קבלה (נשמר במכשיר זה לרכישות הבאות).</p>
-                <label class="seo-sales-label" for="invoice-tax-id-input">ת.ז. / ח.פ.</label>
-                <input type="text" id="invoice-tax-id-input" class="seo-sales-input" inputmode="numeric" autocomplete="off" maxlength="9" required aria-required="true">
-                <label class="seo-sales-label" for="invoice-city-input">ישוב (עיר)</label>
-                <input type="text" id="invoice-city-input" class="seo-sales-input" autocomplete="address-level2" required aria-required="true">
-                <div class="seo-sales-modal-actions">
-                    <button type="button" id="invoice-billing-continue-btn" class="seo-btn seo-btn-medical">המשך לתשלום</button>
-                    <button type="button" id="invoice-billing-cancel-btn" class="seo-btn seo-btn-secondary">ביטול</button>
-                </div>
-            </div>
-        </div>
-
-        <div id="sales-contact-modal" class="seo-sales-modal-backdrop" style="display:none;" aria-hidden="true">
-            <div class="seo-sales-modal" role="dialog" aria-modal="true" aria-labelledby="sales-contact-title">
-                <button type="button" class="seo-sales-modal-close" id="sales-contact-close" data-i18n-aria-label="a11y_dialog_close" aria-label="{% if qs_is_en %}Close dialog{% else %}סגור חלון{% endif %}"><span aria-hidden="true">✕</span></button>
-                <h3 id="sales-contact-title" data-i18n="sales_contact_title">{% if qs_is_en %}Contact Sales{% else %}צור קשר למכירות{% endif %}</h3>
-                <p class="seo-sales-modal-sub" data-i18n="sales_contact_sub">{% if qs_is_en %}Tell us what you need and we will get back to you.{% else %}כתבו לנו ונחזור אליכם בהקדם.{% endif %}</p>
-                <label class="seo-sales-label" for="sales-contact-email-input" data-i18n="sales_contact_email">{% if qs_is_en %}Email (optional){% else %}אימייל (אופציונלי){% endif %}</label>
-                <input type="email" id="sales-contact-email-input" class="seo-sales-input" autocomplete="email" lang="en" dir="ltr">
-                <label class="seo-sales-label" for="sales-contact-message-input" data-i18n="sales_contact_message">{% if qs_is_en %}Message{% else %}הודעה{% endif %}</label>
-                <textarea id="sales-contact-message-input" class="seo-sales-textarea" rows="5" required></textarea>
-                <div class="seo-sales-modal-actions">
-                    <button type="button" id="sales-contact-send-btn" class="seo-btn seo-btn-medical" data-i18n="sales_contact_send">{% if qs_is_en %}Send{% else %}שליחה{% endif %}</button>
-                    <button type="button" id="sales-contact-cancel-btn" class="seo-btn seo-btn-secondary" data-i18n="sales_contact_cancel">{% if qs_is_en %}Cancel{% else %}ביטול{% endif %}</button>
-                </div>
-            </div>
-        </div>
+        {% endif %}
 
         {% if medical_entry %}
         <section id="medical-onboarding-screen" class="medical-onboarding-screen" data-qs-locale-dir>
             <div class="medical-onboarding-hero">
                 <span class="medical-onboarding-kicker">QuickScribe Medical</span>
-                <h1 data-i18n="medical_onboarding_hero_title">{% if qs_is_en %}AI Summaries written in your style, not someone else's template{% else %}סיכום קליני בסגנון שלך, ובתבנית&nbsp;שלך{% endif %}</h1>
+                <h1 data-i18n="medical_onboarding_hero_title">{% if qs_is_en %}A clinical summary in your style, and in your template{% else %}סיכום קליני בסגנון שלך, ובתבנית&nbsp;שלך{% endif %}</h1>
                 <p data-i18n="medical_onboarding_hero_sub">
                     {% if qs_is_en %}QuickScribe learns each doctor's templates and summary style, and produces visit summaries that read the way you would have written them.{% else %}QuickScribe לומדת את התבניות ואת סגנון הסיכום של כל רופא, ומפיקה סיכומי ביקור שנקראים כפי שהייתם כותבים אותם.{% endif %}
                 </p>
@@ -256,6 +226,14 @@ try {
                 </div>
             </div>
 
+            <p class="medical-pricing-teaser">
+                {% if qs_is_en %}
+                Medical plans: Starter NIS 149 per month (30 hours). Professional NIS 199 per month billed yearly, or NIS 249 monthly. Clinic NIS 179 per month per doctor billed yearly, or NIS 215 monthly.
+                {% else %}
+                מסלולים רפואיים: Starter ₪149 לחודש (30 שעות). Professional ₪199 לחודש בתשלום שנתי, או ₪249 לחודש. Clinic ₪179 לחודש לרופא בתשלום שנתי, או ₪215 לחודש.
+                {% endif %}
+                <a href="{% if qs_is_en %}/en/medical/pricing{% else %}/medical/pricing{% endif %}">{% if qs_is_en %}Full plan details{% else %}פירוט המסלולים{% endif %}</a>
+            </p>
             <p class="medical-aws-footnote" dir="auto" data-i18n="medical_aws_footnote">Built on AWS infrastructure</p>
         </section>
 
@@ -364,6 +342,38 @@ try {
             </div>
         </div>
         {% endif %}
+
+        <div id="invoice-billing-modal" class="seo-sales-modal-backdrop" style="display:none;" aria-hidden="true">
+            <div class="seo-sales-modal" role="dialog" aria-modal="true" aria-labelledby="invoice-billing-title">
+                <button type="button" class="seo-sales-modal-close" id="invoice-billing-close" data-i18n-aria-label="a11y_dialog_close" aria-label="{% if qs_is_en %}Close dialog{% else %}סגור חלון{% endif %}"><span aria-hidden="true">✕</span></button>
+                <h3 id="invoice-billing-title">פרטים לחשבונית</h3>
+                <p class="seo-sales-modal-sub">נדרש לצורך הפקת חשבונית מס קבלה (נשמר במכשיר זה לרכישות הבאות).</p>
+                <label class="seo-sales-label" for="invoice-tax-id-input">ת.ז. / ח.פ.</label>
+                <input type="text" id="invoice-tax-id-input" class="seo-sales-input" inputmode="numeric" autocomplete="off" maxlength="9" required aria-required="true">
+                <label class="seo-sales-label" for="invoice-city-input">ישוב (עיר)</label>
+                <input type="text" id="invoice-city-input" class="seo-sales-input" autocomplete="address-level2" required aria-required="true">
+                <div class="seo-sales-modal-actions">
+                    <button type="button" id="invoice-billing-continue-btn" class="seo-btn seo-btn-medical">המשך לתשלום</button>
+                    <button type="button" id="invoice-billing-cancel-btn" class="seo-btn seo-btn-secondary">ביטול</button>
+                </div>
+            </div>
+        </div>
+
+        <div id="sales-contact-modal" class="seo-sales-modal-backdrop" style="display:none;" aria-hidden="true">
+            <div class="seo-sales-modal" role="dialog" aria-modal="true" aria-labelledby="sales-contact-title">
+                <button type="button" class="seo-sales-modal-close" id="sales-contact-close" data-i18n-aria-label="a11y_dialog_close" aria-label="{% if qs_is_en %}Close dialog{% else %}סגור חלון{% endif %}"><span aria-hidden="true">✕</span></button>
+                <h3 id="sales-contact-title" data-i18n="sales_contact_title">{% if qs_is_en %}Contact Sales{% else %}צור קשר למכירות{% endif %}</h3>
+                <p class="seo-sales-modal-sub" data-i18n="sales_contact_sub">{% if qs_is_en %}Tell us what you need and we will get back to you.{% else %}כתבו לנו ונחזור אליכם בהקדם.{% endif %}</p>
+                <label class="seo-sales-label" for="sales-contact-email-input" data-i18n="sales_contact_email">{% if qs_is_en %}Email (optional){% else %}אימייל (אופציונלי){% endif %}</label>
+                <input type="email" id="sales-contact-email-input" class="seo-sales-input" autocomplete="email" lang="en" dir="ltr">
+                <label class="seo-sales-label" for="sales-contact-message-input" data-i18n="sales_contact_message">{% if qs_is_en %}Message{% else %}הודעה{% endif %}</label>
+                <textarea id="sales-contact-message-input" class="seo-sales-textarea" rows="5" required></textarea>
+                <div class="seo-sales-modal-actions">
+                    <button type="button" id="sales-contact-send-btn" class="seo-btn seo-btn-medical" data-i18n="sales_contact_send">{% if qs_is_en %}Send{% else %}שליחה{% endif %}</button>
+                    <button type="button" id="sales-contact-cancel-btn" class="seo-btn seo-btn-secondary" data-i18n="sales_contact_cancel">{% if qs_is_en %}Cancel{% else %}ביטול{% endif %}</button>
+                </div>
+            </div>
+        </div>
 
         <div id="post-export-feedback-modal" style="display:none; position:fixed; z-index:10000; left:0; top:0; width:100%; height:100%; background: rgba(0,0,0,0.55); align-items:center; justify-content: center; backdrop-filter: blur(3px);" aria-hidden="true" hidden>
             <div class="post-export-feedback-card" role="dialog" aria-modal="true" aria-labelledby="post-export-feedback-title" tabindex="-1" style="position:relative; background: white; padding: 24px; border-radius: 16px; width: 100%; max-width: 400px; max-height: 88vh; overflow-y: auto; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.12);">
@@ -633,7 +643,7 @@ try {
                         <div class="qs-feature-showcase-card">
                             <div class="qs-feature-showcase-media">
                                 <span class="qs-feature-showcase-slide-badge">Aa</span>
-                                <img class="qs-feature-showcase-image" src="{{ url_for('static', filename='images/showcase/subtitle-styling.png') }}?v={{ static_asset_version }}" alt="" loading="lazy" decoding="async">
+                                <img class="qs-feature-showcase-image" src="{{ url_for('static', filename='images/showcase/subtitle-styling.png') }}?v={{ static_asset_version }}" alt="{% if qs_is_en %}Example of styled subtitles on a video frame{% else %}דוגמה לכתוביות מעוצבות על פריים וידאו{% endif %}" loading="lazy" decoding="async">
                             </div>
                             <div class="qs-feature-showcase-copy">
                                 <h3 class="qs-feature-showcase-slide-title"></h3>

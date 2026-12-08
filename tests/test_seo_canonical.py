@@ -93,6 +93,62 @@ class ProductsLocaleRoutesTests(unittest.TestCase):
         self.assertTrue(str(response.headers.get("Location") or "").endswith("/en/products"))
 
 
+class MedicalSeoHtmlTests(unittest.TestCase):
+    def setUp(self):
+        import siteapp
+
+        siteapp.app.config["TESTING"] = True
+        self.client = siteapp.app.test_client()
+
+    def test_medical_home_omits_general_marketing(self):
+        html = self.client.get("/medical").get_data(as_text=True)
+        self.assertIn("תמלול וסיכום ביקורים לרופאים בעברית | QuickScribe Medical", html)
+        self.assertIn("מקליטים את הביקור ומקבלים סיכום קליני", html)
+        self.assertNotIn("HIPAA", html.split("</head>", 1)[0])
+        self.assertNotIn("אקדמיה ותובנות מחקר", html)
+        self.assertNotIn("כל פורמט, בכל מכשיר", html)
+        self.assertNotIn("סופרת", html)
+        self.assertNotIn("₪35", html)
+        self.assertIn("HealthApplication", html)
+        self.assertIn("Starter", html)
+        main = html.split("<main", 1)[1].split("</main>", 1)[0]
+        self.assertLess(main.find("<h1"), main.find("<h2"))
+        self.assertLess(main.find("<h1"), main.find("<h3"))
+        self.assertEqual(main.count("<h1"), 1)
+        desc = html.split('name="description" content="', 1)[1].split('"', 1)[0]
+        self.assertLessEqual(len(desc), 155)
+
+    def test_english_medical_home_translation(self):
+        html = self.client.get("/en/medical").get_data(as_text=True)
+        self.assertIn("Visit transcription and clinical summaries for doctors in Hebrew | QuickScribe Medical", html)
+        self.assertIn("A clinical summary in your style, and in your template", html)
+        self.assertNotIn("אקדמיה ותובנות מחקר", html)
+
+    def test_general_home_keeps_marketing(self):
+        html = self.client.get("/").get_data(as_text=True)
+        self.assertIn("אקדמיה ותובנות מחקר", html)
+        self.assertIn("כל פורמט, בכל מכשיר", html)
+
+    def test_medical_hreflang_pair(self):
+        html = self.client.get("/medical").get_data(as_text=True)
+        self.assertIn('hreflang="he" href="https://www.getquickscribe.com/medical"', html)
+        self.assertIn('hreflang="en" href="https://www.getquickscribe.com/en/medical"', html)
+        self.assertIn('rel="canonical" href="https://www.getquickscribe.com/medical"', html)
+
+    def test_sitemap_medical_listed(self):
+        import siteapp
+
+        with siteapp.app.test_client() as client:
+            index = client.get("/sitemap.xml").get_data(as_text=True)
+            medical = client.get("/sitemap-medical.xml").get_data(as_text=True)
+            robots = client.get("/robots.txt").get_data(as_text=True)
+        self.assertIn("sitemap-medical.xml", index)
+        self.assertIn("https://www.getquickscribe.com/medical/blog", medical)
+        self.assertIn("<lastmod>2026-08-24</lastmod>", medical)
+        self.assertNotIn("?", medical.split("<loc>", 1)[1])
+        self.assertIn("sitemap-medical.xml", robots)
+
+
 class EnglishHomeSlashTests(unittest.TestCase):
     def test_en_trailing_slash_redirects_to_en(self):
         import siteapp

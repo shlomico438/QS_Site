@@ -100,19 +100,8 @@
       html.qs-medical-entry body.medical-onboarding-pending .medical-header-tools { display: none !important; }
     </style>
     {% endif %}
-    <title>{% block page_title %}{% if is_medical_head %}{% if qs_is_en %}QuickScribe Medical | Clinical documentation that understands mixed languages{% else %}QuickScribe Medical | תיעוד רפואי חכם{% endif %}{% else %}{% if qs_is_en %}AI transcription that understands you — in any language you speak, even if you switch mid-recording | QuickScribe{% else %}תמלול AI שמבין אתכם - בכל שפה שתדברו גם אם החלפתם שפה באמצע ההקלטה | QuickScribe{% endif %}{% endif %}{% endblock %}</title>
-    {% if is_medical_head %}
-    <meta name="description" content="{% if qs_is_en %}Medical transcription that detects language switching in real time — including English prescriptions. Accurate, HIPAA-aligned, results in seconds.{% else %}מערכת תמלול רפואי המזהה שילוב שפות בזמן אמת - כולל מרשמים באנגלית. מדויקת, מאובטחת (HIPAA), ותוצאות תוך שניות.{% endif %}">
-    <meta property="og:type" content="website">
-    <meta property="og:url" content="{{ qs_canonical_url }}">
-    <meta property="og:title" content="{% if qs_is_en %}QuickScribe Medical | Clinical documentation that understands mixed languages{% else %}QuickScribe Medical | תיעוד רפואי חכם{% endif %}">
-    <meta property="og:description" content="{% if qs_is_en %}Medical transcription that detects language switching in real time — including English prescriptions. Accurate, HIPAA-aligned, results in seconds.{% else %}מערכת תמלול רפואי המזהה שילוב שפות בזמן אמת - כולל מרשמים באנגלית. מדויקת, מאובטחת (HIPAA), ותוצאות תוך שניות.{% endif %}">
-    <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:url" content="{{ qs_canonical_url }}">
-    <meta name="twitter:title" content="{% if qs_is_en %}QuickScribe Medical | Clinical documentation that understands mixed languages{% else %}QuickScribe Medical | תיעוד רפואי חכם{% endif %}">
-    <meta name="twitter:description" content="{% if qs_is_en %}Medical transcription that detects language switching in real time — including English prescriptions. Accurate, HIPAA-aligned, results in seconds.{% else %}מערכת תמלול רפואי המזהה שילוב שפות בזמן אמת - כולל מרשמים באנגלית. מדויקת, מאובטחת (HIPAA), ותוצאות תוך שניות.{% endif %}">
-    {% else %}
-    <meta name="description" content="{% block page_description %}זיהוי אוטומטי של 99 שפות, כולל מעבר בין שפות באותה הקלטה. עם סיכום ומשימות מוכנים תוך דקות. המערכת בנויה להתמודד עם רעשי רקע, ריבוי דוברים והקלטות מהשטח.{% endblock %}">
+    <title>{% block page_title %}{% if is_medical_head %}{% if qs_is_en %}Visit transcription and clinical summaries for doctors in Hebrew | QuickScribe Medical{% else %}תמלול וסיכום ביקורים לרופאים בעברית | QuickScribe Medical{% endif %}{% else %}{% if qs_is_en %}AI transcription that understands you — in any language you speak, even if you switch mid-recording | QuickScribe{% else %}תמלול AI שמבין אתכם - בכל שפה שתדברו גם אם החלפתם שפה באמצע ההקלטה | QuickScribe{% endif %}{% endif %}{% endblock %}</title>
+    <meta name="description" content="{% block page_description %}{% if is_medical_head %}{% if qs_is_en %}Record the visit and get a clinical summary in your template and style, including English medical terms. 7-day pilot, no credit card.{% else %}מקליטים את הביקור ומקבלים סיכום קליני בתבנית ובסגנון שלכם, כולל מונחים רפואיים באנגלית. פיילוט ל-7 ימים ללא כרטיס אשראי.{% endif %}{% else %}זיהוי אוטומטי של 99 שפות, כולל מעבר בין שפות באותה הקלטה. עם סיכום ומשימות מוכנים תוך דקות. המערכת בנויה להתמודד עם רעשי רקע, ריבוי דוברים והקלטות מהשטח.{% endif %}{% endblock %}">
     <meta property="og:type" content="website">
     <meta property="og:url" content="{{ qs_canonical_url }}">
     <meta property="og:title" content="{{ self.page_title()|striptags|trim }}">
@@ -121,7 +110,6 @@
     <meta name="twitter:url" content="{{ qs_canonical_url }}">
     <meta name="twitter:title" content="{{ self.page_title()|striptags|trim }}">
     <meta name="twitter:description" content="{{ self.page_description()|striptags|trim }}">
-    {% endif %}
     <link rel="canonical" href="{{ qs_canonical_url }}">
     {% block hreflang_tags %}
     <link rel="alternate" hreflang="he" href="{{ qs_hreflang_he }}">
@@ -354,6 +342,11 @@
                 </a>
 
                 <nav class="nav-menu nav-menu-desktop" id="nav-menu-desktop" aria-label="{% if qs_is_en %}Primary navigation{% else %}ניווט ראשי{% endif %}" data-i18n-aria-label="nav_primary_aria">
+                    {% if not (medical_entry | default(false) or _nav_on_medical_path) %}
+                    <a href="{% if qs_is_en %}/en/medical{% else %}/medical{% endif %}" class="nav-item">{% if qs_is_en %}Medical{% else %}תמלול רפואי{% endif %}</a>
+                    {% else %}
+                    <a href="{% if qs_is_en %}/en{% else %}/{% endif %}" class="nav-item">{% if qs_is_en %}General site{% else %}האתר הכללי{% endif %}</a>
+                    {% endif %}
                     <a href="{{ nav_pricing_href }}" class="nav-item nav-pricing-link" data-i18n="nav_pricing">{% if qs_is_en %}Pricing{% else %}מחירים{% endif %}</a>
                     {% if not (medical_entry | default(false) or _nav_on_medical_path) %}
                     <a href="/resources" class="nav-item nav-resources-link" data-i18n="nav_resources">{% if qs_is_en %}Resources{% else %}משאבים{% endif %}</a>
@@ -377,6 +370,11 @@
 
             <!-- Mobile navigation drawer -->
             <nav class="nav-menu nav-menu-mobile" id="nav-menu" aria-label="{% if qs_is_en %}Mobile navigation{% else %}ניווט לנייד{% endif %}" data-i18n-aria-label="nav_mobile_aria" hidden>
+                {% if not (medical_entry | default(false) or _nav_on_medical_path) %}
+                <a href="{% if qs_is_en %}/en/medical{% else %}/medical{% endif %}" class="nav-item">{% if qs_is_en %}Medical{% else %}תמלול רפואי{% endif %}</a>
+                {% else %}
+                <a href="{% if qs_is_en %}/en{% else %}/{% endif %}" class="nav-item">{% if qs_is_en %}General site{% else %}האתר הכללי{% endif %}</a>
+                {% endif %}
                 <a href="{{ nav_pricing_href }}" class="nav-item nav-pricing-link" data-i18n="nav_pricing">{% if qs_is_en %}Pricing{% else %}מחירים{% endif %}</a>
                 {% if not (medical_entry | default(false) or _nav_on_medical_path) %}
                 <a href="/resources" class="nav-item nav-resources-link" data-i18n="nav_resources">{% if qs_is_en %}Resources{% else %}משאבים{% endif %}</a>
@@ -398,15 +396,15 @@
 
     {# user-menu-panel injected by qs_account_chrome.js after signed-in session is confirmed #}
 
+    <main id="main" class="main-content" tabindex="-1" style="flex:1; min-height:0;">
+        {% block content %}{% endblock %}
+    </main>
+
     {% include 'snippets/auth_modal.html' %}
 
     {% if medical_entry | default(false) %}
     {% include 'snippets/medical_pricing_modal.html' %}
     {% endif %}
-
-    <main id="main" class="main-content" tabindex="-1" style="flex:1; min-height:0;">
-        {% block content %}{% endblock %}
-    </main>
     {# After SEO markup exists: hide landing if resuming an active job (before app_logic). #}
     <script>
       (function () {
@@ -425,6 +423,11 @@
     <footer class="site-footer" dir="{{ 'ltr' if qs_is_en else 'rtl' }}">
         <div class="site-footer-inner">
             <nav class="site-footer-nav" aria-label="{% if qs_is_en %}Footer{% else %}ניווט תחתון{% endif %}">
+                {% if medical_entry | default(false) or request.path.startswith('/medical') or request.path.startswith('/en/medical') %}
+                <a href="{% if qs_is_en %}/en{% else %}/{% endif %}">{% if qs_is_en %}General site{% else %}האתר הכללי{% endif %}</a>
+                {% else %}
+                <a href="{% if qs_is_en %}/en/medical{% else %}/medical{% endif %}">{% if qs_is_en %}Medical{% else %}תמלול רפואי{% endif %}</a>
+                {% endif %}
                 {% if not (medical_entry | default(false) or request.path.startswith('/medical') or request.path.startswith('/en/medical')) %}
                 <a href="/resources" data-i18n="nav_resources">{% if qs_is_en %}Resources{% else %}משאבים{% endif %}</a>
                 <a href="/free" data-i18n="nav_free">{% if qs_is_en %}Try free{% else %}נסו בחינם{% endif %}</a>

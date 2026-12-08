@@ -9,8 +9,21 @@
   "description": "תמלול בעברית ובעוד 98 שפות, עם כתוביות וסיכום",
   "sameAs": [
     "https://www.linkedin.com/company/getquickscribe",
-    "https://www.youtube.com/@QuickScribe-g1t",
-    "https://www.capterra.com/p/10056430/Quickscribe/"
+    "https://www.youtube.com/@QuickScribe-g1t"{% if not (medical_entry | default(false)) %},
+    "https://www.capterra.com/p/10056430/Quickscribe/"{% endif %}
   ]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "WebSite",
+  "name": "QuickScribe",
+  "url": "https://www.getquickscribe.com/",
+  "publisher": {
+    "@type": "Organization",
+    "name": "QuickScribe",
+    "url": "https://www.getquickscribe.com/"
+  }
 }
 </script>

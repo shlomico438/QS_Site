@@ -1077,7 +1077,7 @@ window.translations = {
         invoice_billing_city_required: "Enter a city.",
         medical_pricing_page_lead: "Yearly billing is shown first. Monthly billing is available too.",
         medical_pricing_start_cta: "Start 7-day pilot",
-        medical_onboarding_hero_title: "AI Summaries written in your style, not someone else's template",
+        medical_onboarding_hero_title: "A clinical summary in your style, and in your template",
         medical_onboarding_hero_sub: "QuickScribe learns each doctor's templates and summary style, and produces visit summaries that read the way you would have written them.",
         medical_helper_title: "New in beta: dictate straight into your forms.",
         medical_helper_sub: "No copy and paste. The text goes directly into the form fields.",

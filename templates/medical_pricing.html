@@ -1,10 +1,11 @@
 {% extends "base.html" %}
 
-{% block page_title %}{% if qs_is_en %}Medical pricing | QuickScribe{% else %}תמחור רפואי | QuickScribe{% endif %}{% endblock %}
-{% block page_description %}{% if qs_is_en %}Clinical transcription plans. Yearly billing is shown first.{% else %}מסלולי תמלול קליני. המחיר הראשון הוא לתשלום שנתי.{% endif %}{% endblock %}
-
+{% block page_title %}{% if qs_is_en %}QuickScribe Medical plans | QuickScribe{% else %}מסלולי QuickScribe Medical | QuickScribe{% endif %}{% endblock %}
+{% block page_description %}{% if qs_is_en %}Starter NIS 149 per month, Professional from NIS 199 per month billed yearly, Clinic from NIS 179 per doctor. 7-day pilot, no credit card.{% else %}Starter ₪149 לחודש, Professional מ-₪199 לחודש בתשלום שנתי, Clinic מ-₪179 לרופא. פיילוט ל-7 ימים ללא כרטיס אשראי.{% endif %}{% endblock %}
 {% block content %}
 <div class="pricing-page-wrap medical-pricing-page-wrap">
+    {% set medical_crumb_name = 'Pricing' if qs_is_en else 'מסלולים' %}
+    {% include 'snippets/medical_breadcrumb_json_ld.html' %}
     <p class="pricing-page-lead" data-i18n="medical_pricing_page_lead">{% if qs_is_en %}Yearly billing is shown first. Monthly billing is available too.{% else %}המחיר הראשון הוא לתשלום שנתי. אפשר גם לשלם מדי חודש.{% endif %}</p>
     {% include 'snippets/medical_pricing_section.html' %}
     <p class="medical-aws-footnote pricing-page-footnote" dir="auto" data-i18n="medical_aws_footnote">Built on AWS infrastructure</p>

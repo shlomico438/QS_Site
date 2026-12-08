@@ -1,0 +1,42 @@
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "QuickScribe Medical",
+  "applicationCategory": "HealthApplication",
+  "operatingSystem": "Web",
+  "inLanguage": "{{ 'en' if qs_is_en else 'he' }}",
+  "url": "{{ qs_canonical_url }}",
+  "description": {{ ('Record the visit and get a clinical summary in your template and style, including English medical terms. 7-day pilot, no credit card.' if qs_is_en else 'מקליטים את הביקור ומקבלים סיכום קליני בתבנית ובסגנון שלכם, כולל מונחים רפואיים באנגלית. פיילוט ל-7 ימים ללא כרטיס אשראי.') | tojson }},
+  "offers": [
+    {
+      "@type": "Offer",
+      "name": "Pilot",
+      "price": "0",
+      "priceCurrency": "ILS",
+      "description": {{ ('7-day pilot, no credit card' if qs_is_en else 'פיילוט ל-7 ימים ללא כרטיס אשראי') | tojson }}
+    },
+    {
+      "@type": "Offer",
+      "name": "Starter",
+      "price": "149",
+      "priceCurrency": "ILS",
+      "description": {{ ('30 transcription hours per month' if qs_is_en else '30 שעות תמלול בחודש') | tojson }}
+    },
+    {
+      "@type": "Offer",
+      "name": "Professional",
+      "price": "199",
+      "priceCurrency": "ILS",
+      "description": {{ ('Unlimited hours. NIS 199 per month billed yearly, or NIS 249 monthly' if qs_is_en else 'ללא הגבלת שעות. ₪199 לחודש בתשלום שנתי, או ₪249 לחודש') | tojson }}
+    },
+    {
+      "@type": "Offer",
+      "name": "Clinic",
+      "price": "179",
+      "priceCurrency": "ILS",
+      "description": {{ ('Per doctor, from 3 doctors. NIS 179 per month billed yearly, or NIS 215 monthly' if qs_is_en else 'לרופא, החל מ-3 רופאים. ₪179 לחודש בתשלום שנתי, או ₪215 לחודש') | tojson }}
+    }
+  ]
+}
+</script>

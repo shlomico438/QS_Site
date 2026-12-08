@@ -205,7 +205,7 @@
                         <div class="qs-feature-showcase-card">
                             <div class="qs-feature-showcase-media">
                                 <span class="qs-feature-showcase-slide-badge">Aa</span>
-                                <img class="qs-feature-showcase-image" src="{{ url_for('static', filename='images/showcase/subtitle-styling.png') }}?v={{ static_asset_version }}" alt="" loading="lazy" decoding="async">
+                                <img class="qs-feature-showcase-image" src="{{ url_for('static', filename='images/showcase/subtitle-styling.png') }}?v={{ static_asset_version }}" alt="{% if qs_is_en %}Example of styled subtitles on a video frame{% else %}דוגמה לכתוביות מעוצבות על פריים וידאו{% endif %}" loading="lazy" decoding="async">
                             </div>
                             <div class="qs-feature-showcase-copy">
                                 <h3 class="qs-feature-showcase-slide-title"></h3>

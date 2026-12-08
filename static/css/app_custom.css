@@ -212,6 +212,24 @@ body.medical-mode .upload-zone-app-footer .medical-aws-footnote::before,
     margin-top: 28px;
     padding-bottom: 8px;
 }
+.medical-pricing-teaser {
+    margin: 22px auto 0;
+    max-width: 42rem;
+    text-align: center;
+    line-height: 1.55;
+}
+.medical-pricing-teaser a {
+    display: inline-block;
+    margin-top: 8px;
+    font-weight: 700;
+}
+.medical-breadcrumb {
+    display: flex;
+    gap: 0.4rem;
+    align-items: center;
+    margin: 0 0 12px;
+    font-size: 0.9rem;
+}
 
 /* Tier 1: utility bar */
 .navbar-utility {

@@ -1,0 +1,25 @@
+<nav class="medical-breadcrumb" aria-label="{% if qs_is_en %}Breadcrumb{% else %}ניווט{% endif %}">
+    <a href="{% if qs_is_en %}/en/medical{% else %}/medical{% endif %}">QuickScribe Medical</a>
+    <span aria-hidden="true">/</span>
+    <span>{{ medical_crumb_name }}</span>
+</nav>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "QuickScribe Medical",
+      "item": "{{ qs_canonical_origin }}{{ '/en/medical' if qs_is_en else '/medical' }}"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": {{ medical_crumb_name | tojson }},
+      "item": "{{ qs_canonical_url }}"
+    }
+  ]
+}
+</script>
