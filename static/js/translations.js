@@ -1529,14 +1529,19 @@ window.setLocale = async function(code) {
                 '/en/medical/accessibility': { he: '/medical/accessibility', en: '/en/medical/accessibility' },
                 '/accessibility': { he: '/accessibility', en: '/en/accessibility' },
                 '/en/accessibility': { he: '/accessibility', en: '/en/accessibility' },
-                '/medical/accuracy': { he: '/medical/accuracy', en: '/en/medical/accuracy' },
-                '/en/medical/accuracy': { he: '/medical/accuracy', en: '/en/medical/accuracy' },
+                '/medical/accuracy': { he: '/medical/accuracy', en: '/medical/accuracy' },
+                '/en/medical/accuracy': { he: '/medical/accuracy', en: '/medical/accuracy' },
                 '/accuracy': { he: '/accuracy', en: '/accuracy' },
-                '/medical/resources': { he: '/medical/resources', en: '/en/medical/resources' },
-                '/en/medical/resources': { he: '/medical/resources', en: '/en/medical/resources' },
+                '/medical/resources': { he: '/medical/resources', en: '/medical/resources' },
+                '/en/medical/resources': { he: '/medical/resources', en: '/medical/resources' },
                 '/resources': { he: '/resources', en: '/resources' },
             };
             const mapped = localizedPathMap[path];
+            if (mapped && mapped.he === mapped.en) {
+                window.currentLocale = 'he';
+                localStorage.setItem('locale', 'he');
+                return;
+            }
             if (mapped || isHomePath) {
                 u.pathname = (mapped && mapped[code]) || (code === 'en' ? '/en' : '/');
                 // Never use ?lang= URLs; locale homes use / (Hebrew) and /en.

@@ -15,4 +15,3 @@ User-agent: Google-Extended
 Allow: /
 
 Sitemap: https://www.getquickscribe.com/sitemap.xml
-Sitemap: https://www.getquickscribe.com/sitemap-medical.xml

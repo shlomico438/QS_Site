@@ -11376,32 +11376,32 @@ def robots_txt():
     return send_from_directory(app.static_folder, 'robots.txt', mimetype='text/plain')
 
 
+def _xml_sitemap_response(filename):
+    """Serve a sitemap file. no-cache so a CDN cannot keep a previous index body."""
+    resp = send_from_directory(
+        app.static_folder,
+        filename,
+        mimetype='application/xml',
+    )
+    resp.headers['Cache-Control'] = 'no-cache'
+    resp.headers['Expires'] = '0'
+    return resp
+
+
 @app.route('/sitemap.xml')
 def sitemap_xml():
     """Sitemap index. GSC rejects HTML error/redirect pages."""
-    return send_from_directory(
-        app.static_folder,
-        'sitemap.xml',
-        mimetype='application/xml',
-    )
+    return _xml_sitemap_response('sitemap.xml')
 
 
 @app.route('/sitemap-pages.xml')
 def sitemap_pages_xml():
-    return send_from_directory(
-        app.static_folder,
-        'sitemap-pages.xml',
-        mimetype='application/xml',
-    )
+    return _xml_sitemap_response('sitemap-pages.xml')
 
 
 @app.route('/sitemap-medical.xml')
 def sitemap_medical_xml():
-    return send_from_directory(
-        app.static_folder,
-        'sitemap-medical.xml',
-        mimetype='application/xml',
-    )
+    return _xml_sitemap_response('sitemap-medical.xml')
 
 
 @app.route('/pricing')
@@ -11618,14 +11618,11 @@ def medical_accuracy():
 
 
 @app.route('/en/medical/accuracy')
-def medical_accuracy_en():
-    return render_template('accuracy.html', medical_entry=True)
-
-
 @app.route('/en/medical/accuracy/')
-def medical_accuracy_en_slash():
+def medical_accuracy_en():
+    """Hebrew-only page. Do not serve it at an English URL."""
     qs = request.query_string.decode('utf-8', errors='ignore')
-    target = '/en/medical/accuracy' + (('?' + qs) if qs else '')
+    target = '/medical/accuracy' + (('?' + qs) if qs else '')
     return redirect(target, code=301)
 
 
@@ -11643,19 +11640,11 @@ def medical_resources_pillar():
 
 
 @app.route('/en/medical/resources')
-def medical_resources_pillar_en():
-    from resources_content import get_resource_page
-
-    page = get_resource_page('')
-    if not page:
-        return ('Not Found', 404)
-    return render_template('resources_page.html', resource_page=page, medical_entry=True)
-
-
 @app.route('/en/medical/resources/')
-def medical_resources_pillar_en_slash():
+def medical_resources_pillar_en():
+    """Hebrew-only page. Do not serve it at an English URL."""
     qs = request.query_string.decode('utf-8', errors='ignore')
-    target = '/en/medical/resources' + (('?' + qs) if qs else '')
+    target = '/medical/resources' + (('?' + qs) if qs else '')
     return redirect(target, code=301)
 
 

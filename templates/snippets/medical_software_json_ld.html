@@ -28,14 +28,14 @@
       "name": "Professional",
       "price": "199",
       "priceCurrency": "ILS",
-      "description": {{ ('Unlimited hours. NIS 199 per month billed yearly, or NIS 249 monthly' if qs_is_en else 'ללא הגבלת שעות. ₪199 לחודש בתשלום שנתי, או ₪249 לחודש') | tojson }}
+      "description": {{ ('NIS 199 per month, billed yearly. Monthly billing is NIS 249. Unlimited hours.' if qs_is_en else '₪199 לחודש, בתשלום שנתי. בתשלום חודשי: ₪249. ללא הגבלת שעות.') | tojson }}
     },
     {
       "@type": "Offer",
       "name": "Clinic",
       "price": "179",
       "priceCurrency": "ILS",
-      "description": {{ ('Per doctor, from 3 doctors. NIS 179 per month billed yearly, or NIS 215 monthly' if qs_is_en else 'לרופא, החל מ-3 רופאים. ₪179 לחודש בתשלום שנתי, או ₪215 לחודש') | tojson }}
+      "description": {{ ('NIS 179 per month per doctor, billed yearly, from 3 doctors. Monthly billing is NIS 215 per doctor.' if qs_is_en else '₪179 לחודש לרופא, בתשלום שנתי, החל מ-3 רופאים. בתשלום חודשי: ₪215 לרופא.') | tojson }}
     }
   ]
 }

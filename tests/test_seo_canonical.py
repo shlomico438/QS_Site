@@ -142,11 +142,58 @@ class MedicalSeoHtmlTests(unittest.TestCase):
             index = client.get("/sitemap.xml").get_data(as_text=True)
             medical = client.get("/sitemap-medical.xml").get_data(as_text=True)
             robots = client.get("/robots.txt").get_data(as_text=True)
-        self.assertIn("sitemap-medical.xml", index)
+        pages = client.get("/sitemap-pages.xml").get_data(as_text=True)
+        self.assertIn("<sitemapindex", index)
+        self.assertEqual(index.count("<sitemap>"), 2)
+        self.assertIn("<urlset", pages)
+        self.assertNotIn("<sitemapindex", pages)
+        self.assertIn("<urlset", medical)
+        self.assertNotIn("/medical", pages)
         self.assertIn("https://www.getquickscribe.com/medical/blog", medical)
         self.assertIn("<lastmod>2026-08-24</lastmod>", medical)
         self.assertNotIn("?", medical.split("<loc>", 1)[1])
-        self.assertIn("sitemap-medical.xml", robots)
+        self.assertEqual(robots.count("Sitemap:"), 1)
+        self.assertIn("Sitemap: https://www.getquickscribe.com/sitemap.xml", robots)
+        self.assertNotIn("sitemap-medical.xml", robots)
+
+    def test_hebrew_only_medical_pages_are_not_english_urls(self):
+        for path, hebrew in (
+            ("/en/medical/accuracy", "/medical/accuracy"),
+            ("/en/medical/accuracy/", "/medical/accuracy"),
+            ("/en/medical/resources", "/medical/resources"),
+            ("/en/medical/resources/", "/medical/resources"),
+        ):
+            response = self.client.get(path)
+            self.assertEqual(response.status_code, 301, path)
+            location = str(response.headers.get("Location") or "")
+            self.assertTrue(location.endswith(hebrew), location)
+        accuracy = self.client.get("/medical/accuracy").get_data(as_text=True)
+        self.assertIn('rel="canonical" href="https://www.getquickscribe.com/medical/accuracy"', accuracy)
+        self.assertIn('hreflang="he" href="https://www.getquickscribe.com/medical/accuracy"', accuracy)
+        self.assertNotIn("/en/medical/accuracy", accuracy)
+        resources = self.client.get("/medical/resources").get_data(as_text=True)
+        self.assertIn('rel="canonical" href="https://www.getquickscribe.com/medical/resources"', resources)
+        self.assertNotIn('hreflang="en"', resources)
+        self.assertNotIn("/en/medical/resources", resources)
+
+    def test_medical_offer_prices_say_billed_yearly(self):
+        import json
+        import re
+
+        html = self.client.get("/medical").get_data(as_text=True)
+        blocks = re.findall(r'<script type="application/ld\+json">(.*?)</script>', html, re.S)
+        offers = []
+        for block in blocks:
+            data = json.loads(block)
+            if data.get("@type") == "SoftwareApplication":
+                offers = data["offers"]
+        by_name = {offer["name"]: offer for offer in offers}
+        self.assertIn("בתשלום שנתי", by_name["Professional"]["description"])
+        self.assertIn("₪249", by_name["Professional"]["description"])
+        self.assertEqual(by_name["Professional"]["price"], "199")
+        self.assertIn("בתשלום שנתי", by_name["Clinic"]["description"])
+        self.assertIn("₪215", by_name["Clinic"]["description"])
+        self.assertEqual(by_name["Clinic"]["price"], "179")
 
 
 class EnglishHomeSlashTests(unittest.TestCase):
