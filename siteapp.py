@@ -429,6 +429,9 @@ _MEDICAL_TERM_GLOSSARY_SEED = (
     ("ינמית", "ימנית"),
     # Pharynx: ASR hears ע as ה and ו as א (לוע → לאה).
     ("לאה", "לוע"),
+    # "מלאה" heard as pharynx wording. Only these phrases; מלוע alone stays.
+    ("קטיעה כמעט מלוע", "מלאה"),
+    ("קטיעה מלוע", "מלאה"),
     # Blood tests: אדם heard for הדם.
     ("בדיקות אדם", "בדיקות הדם"),
     # Ointment: ה heard for כ (משחה → משכה).
@@ -438,6 +441,13 @@ _MEDICAL_TERM_GLOSSARY_SEED = (
 _HEBREW_LETTER_CLASS = r'[\u0590-\u05FF]'
 # Common single-letter Hebrew proclitics (ב/כ/ל/מ/ו/ש/ה) so לאורטופדיה still matches.
 _HEBREW_PROCLITIC_CLASS = r'[ובכלמשה]'
+# ASR hears אם (if) as עם (with) at the start of a sentence. Mid-sentence עם stays.
+_SENTENCE_START_IM_RE = re.compile(
+    rf'(^|[\n.!?…׃])'
+    rf'([ \t"\'«»„“”\(\[]*)'
+    rf'עם'
+    rf'(?!{_HEBREW_LETTER_CLASS})'
+)
 
 
 def _medical_term_glossary_pairs():
@@ -471,6 +481,11 @@ def _medical_term_glossary_pairs():
     return ordered
 
 
+def _fix_im_at_sentence_start(text):
+    """עם at the start of a sentence → אם. Leave עם elsewhere unchanged."""
+    return _SENTENCE_START_IM_RE.sub(lambda m: m.group(1) + m.group(2) + 'אם', text)
+
+
 def _apply_medical_term_glossary(text):
     """Replace known medical ASR/GPT misspellings with canonical Hebrew forms."""
     raw = str(text or '')
@@ -479,7 +494,7 @@ def _apply_medical_term_glossary(text):
     pairs = _medical_term_glossary_pairs()
     out = raw
     if not pairs:
-        return _hebrew_number_words_to_digits(out)
+        return _hebrew_number_words_to_digits(_fix_im_at_sentence_start(out))
     for bad, good in pairs:
         # Latin terms match any capitalization (dignosis, Dignosis, DIGNOSIS).
         if bad.isascii() and bad.isalpha():
@@ -511,10 +526,17 @@ def _apply_medical_term_glossary(text):
             rf'{re.escape(bad)}'
             rf'(?!{_HEBREW_LETTER_CLASS})'
         )
-        out = pattern.sub(lambda m, g=good: m.group(1) + g, out)
+        def _hebrew_repl(m, g=good, b=bad):
+            prefix = m.group(1)
+            # מלאה means "full". מ is a proclitic, so לאה→לוע would make מלוע.
+            if b == "לאה" and prefix.endswith("מ"):
+                return m.group(0)
+            return prefix + g
+
+        out = pattern.sub(_hebrew_repl, out)
     # Number-words are composed here (עשרים וחמש → 25), not stored as pairs,
     # so the dictionary stays small and this runs without התאמה רפואית.
-    return _hebrew_number_words_to_digits(out)
+    return _hebrew_number_words_to_digits(_fix_im_at_sentence_start(out))
 
 
 def _apply_medical_term_glossary_format_dict(out):

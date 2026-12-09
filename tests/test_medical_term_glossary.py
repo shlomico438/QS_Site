@@ -140,6 +140,26 @@ class MedicalTermGlossaryTests(unittest.TestCase):
         self.assertEqual(restore("354", "שלוש מאות הן 354"), "שלוש מאות הן 354")
         self.assertEqual(restore("120 80", "לחץ 120 80"), "לחץ 120 80")
 
+    def test_amputation_pharynx_phrase_becomes_full(self):
+        convert = siteapp._apply_medical_term_glossary
+        self.assertEqual(convert("קטיעה מלוע"), "מלאה")
+        self.assertEqual(convert("קטיעה כמעט מלוע"), "מלאה")
+        self.assertEqual(
+            convert("נראית קטיעה מלוע של האצבע."),
+            "נראית מלאה של האצבע.",
+        )
+        self.assertEqual(convert("אדמומיות במלוע."), "אדמומיות במלוע.")
+        self.assertEqual(convert("קטיעה מלאה."), "קטיעה מלאה.")
+        self.assertEqual(convert("אדמומיות בלאה."), "אדמומיות בלוע.")
+
+    def test_im_only_at_sentence_start(self):
+        convert = siteapp._apply_medical_term_glossary
+        self.assertEqual(convert("עם יש כאב."), "אם יש כאב.")
+        self.assertEqual(convert("יש כאב. עם אין שיפור."), "יש כאב. אם אין שיפור.")
+        self.assertEqual(convert("שורה\nעם הכאב נמשך"), "שורה\nאם הכאב נמשך")
+        self.assertEqual(convert("בא עם המטופל."), "בא עם המטופל.")
+        self.assertEqual(convert("הכאב עמוק."), "הכאב עמוק.")
+
     def test_glossary_and_numbers_apply_together(self):
         out = siteapp._apply_medical_term_glossary("מינון עשרים וחמש, למרוח משכה.")
         self.assertEqual(out, "מינון 25, למרוח משחה.")
