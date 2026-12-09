@@ -391,7 +391,8 @@ _GPT_MEDICAL_TYPO_FIX_SYSTEM_PROMPT = (
     "(Hebrew letter confusions ט/ת, ש/ס, ע/א, כ/ק; English spelling).\n"
     "2) Rewrite clear drug names and Latin/English medical terms that were written in Hebrew letters "
     "into English spelling (e.g. אמוקסיצילין → amoxicillin). Leave native Hebrew clinical phrases in Hebrew.\n"
-    "3) Convert Hebrew number-words to digits; do not change numeric values.\n"
+    "3) Digit sequences are already final. Copy every digit exactly. "
+    "Do not add, drop, or regroup digits, and do not insert thousands commas.\n"
     "Do not convert English sentences, questions, or answers into Hebrew.\n"
     "Do not insert blank lines between sentences. Keep each section as continuous text.\n"
     "If the input contains the exact token <<<QS_BOX>>>, copy that token unchanged. "
@@ -14291,9 +14292,15 @@ def _format_summary_focused_openai(
     }
 
 
+_HEBREW_NIKUD_RE = re.compile(r'[\u0591-\u05BD\u05BF-\u05C7]')
+
+
 def _hebrew_number_words_to_digits(text):
-    """חמש מיליגרם → 5 מיליגרם. The typo-fix model often leaves number-words unchanged."""
-    raw = str(text or '')
+    """חמש מיליגרם → 5 מיליגרם. Compose 1–10, teens, tens, hundreds, and thousands.
+
+    שלושת אלפים וחמישים וארבע → 3054. אלפיים וחמישים וארבע → 2054.
+    """
+    raw = _HEBREW_NIKUD_RE.sub('', str(text or ''))
     if not raw:
         return raw
     words = {
@@ -14318,7 +14325,7 @@ def _hebrew_number_words_to_digits(text):
     }
     # Used only before אלפים (שלושת אלפים → 3000). Alone, these stay words.
     thousand_construct = {
-        'שלושת': 3, 'ארבעת': 4, 'חמשת': 5, 'ששת': 6,
+        'שלושת': 3, 'שלשת': 3, 'ארבעת': 4, 'חמשת': 5, 'ששת': 6,
         'שבעת': 7, 'שמונת': 8, 'תשעת': 9,
     }
 
@@ -14336,7 +14343,8 @@ def _hebrew_number_words_to_digits(text):
 
     def gap_ok(left, right):
         middle = raw[left.end():right.start()]
-        return all(ch.isspace() or ch in '-\u05BE' for ch in middle)
+        # One comma is allowed so "אלפים, חמישים" stays a single number.
+        return all(ch.isspace() or ch in '-\u05BE,' for ch in middle) and middle.count(',') <= 1
 
     def at(i):
         if i >= len(spans):
@@ -14399,6 +14407,10 @@ def _hebrew_number_words_to_digits(text):
         token = spans[i].group(0)
         if token in thousand_construct:
             thousands = take(i + 1, 'km')
+            if not thousands:
+                as_thousand = take(i + 1, 'k')
+                if as_thousand and as_thousand[0] == 1000:
+                    thousands = (1000, as_thousand[1])
             if not thousands:
                 i += 1
                 continue
@@ -14465,6 +14477,73 @@ def _hebrew_number_words_to_digits(text):
         i = nxt
     out.append(raw[cursor:])
     return ''.join(out)
+
+
+def _restore_rewritten_numbers(anchor, text):
+    """Put back a number the model shortened (3054 → 354) or padded (4735 → 4,70035).
+
+    Only replaces a digit span that is not itself one of the anchor numbers.
+    """
+    anchor = str(anchor or '')
+    text = str(text or '')
+    if not anchor or not text:
+        return text
+    wanted = re.findall(r'\d+', anchor)
+    if not wanted:
+        return text
+
+    def key_of(digits):
+        return digits.replace('0', '') or '0'
+
+    def is_subsequence(short, long):
+        index = 0
+        for ch in long:
+            if index < len(short) and short[index] == ch:
+                index += 1
+        return index == len(short)
+
+    wanted_set = set(wanted)
+    span_re = re.compile(r'\d+(?:[,\s]+\d+){0,3}')
+
+    def present_numbers(value):
+        return set(re.findall(r'\d+', value))
+
+    for src in wanted:
+        if src in present_numbers(text):
+            continue
+        src_key = key_of(src)
+        best = None
+        for match in span_re.finditer(text):
+            raw_span = match.group(0)
+            parts = re.findall(r'\d+', raw_span)
+            if len(parts) == 1 and parts[0] in wanted_set:
+                continue
+            digits = ''.join(parts)
+            if key_of(digits) != src_key or digits == src:
+                continue
+            if not (is_subsequence(digits, src) or is_subsequence(src, digits)):
+                continue
+            if len(parts) > 1 and len(digits) <= len(src):
+                continue
+            if best is None or (match.end() - match.start()) < (best.end() - best.start()):
+                best = match
+        if best is not None:
+            text = text[:best.start()] + src + text[best.end():]
+    return text
+
+
+def _restore_numbers_in_format_payload(anchor, payload):
+    if not isinstance(payload, dict):
+        return payload
+    for key, value in list(payload.items()):
+        if isinstance(value, str):
+            payload[key] = _restore_rewritten_numbers(anchor, value)
+        elif isinstance(value, list):
+            payload[key] = [
+                _restore_rewritten_numbers(anchor, item) if isinstance(item, str) else item
+                for item in value
+            ]
+    return payload
 
 
 def _finalize_medical_typo_fix_text(text):
@@ -14555,9 +14634,10 @@ def _format_transcript_cleanup_openai(
     typo_fix=True + is_medical: ASR typos + phonetic English/Latin medical-term
     ungarbling (button: התאמה רפואית). Never translate; still forbids rewrite/summary.
     """
-    transcript_text = str(transcript_text or "").strip()
+    transcript_text = _hebrew_number_words_to_digits(str(transcript_text or "").strip())
     if not transcript_text:
         raise RuntimeError("empty transcript")
+    number_anchor = transcript_text
     if timeout_sec is None:
         timeout_sec = int(os.environ.get('GPT_FORMAT_CLEANUP_TIMEOUT_SEC', '180') or 180)
     if read_retries is None:
@@ -14687,6 +14767,7 @@ def _format_transcript_cleanup_openai(
         clean = _wrap_text_to_max_chars(clean)
         if is_medical:
             clean = _apply_medical_term_glossary(clean)
+    clean = _restore_rewritten_numbers(number_anchor, clean)
     return {"clean_transcript": clean}
 
 
@@ -14745,9 +14826,10 @@ def _format_unified_transcript_openai(
     prior_formatted=None,
 ):
     """One OpenAI call: Task 1 (clean transcript) + Task 2 (summary) in the same prompt."""
-    transcript_text = str(transcript_text or "").strip()
+    transcript_text = _hebrew_number_words_to_digits(str(transcript_text or "").strip())
     if not transcript_text:
         raise RuntimeError("empty transcript")
+    number_anchor = transcript_text
     transcript_chars = len(str(transcript_text or ""))
     short_medical = bool(is_medical and transcript_chars <= max(
         400, int(os.environ.get('MEDICAL_GPT_SHORT_TRANSCRIPT_CHARS', '1200') or 1200)
@@ -15008,6 +15090,7 @@ def _format_unified_transcript_openai(
             user_id=user_id,
         )
         out = _apply_medical_term_glossary_format_dict(out)
+        out = _restore_numbers_in_format_payload(number_anchor, out)
         if isinstance(out, dict) and task2_source:
             out["medical_task2_prompt_source"] = task2_source
             out["medical_task2_prompt_chars"] = len(task2 or "")
@@ -15021,12 +15104,12 @@ def _format_unified_transcript_openai(
     key_points = [str(p).strip() for p in key_points if str(p).strip()]
     action_items = _normalize_action_items_list((parsed or {}).get("action_items"))
     overview, key_points = _maybe_translate_summary_to_hebrew(overview, key_points, want_hebrew)
-    return {
+    return _restore_numbers_in_format_payload(number_anchor, {
         "clean_transcript": clean_transcript,
         "overview": overview,
         "key_points": key_points,
         "action_items": action_items,
-    }
+    })
 
 
 def _format_summary_only_openai(transcript_excerpt, target_lang, timeout_sec, read_retries=0, is_medical=False, is_music=False, user_id=None, medical_task2_prompt_override=None, gpt_model=None, prior_formatted=None):

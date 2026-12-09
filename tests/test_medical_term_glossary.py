@@ -125,6 +125,20 @@ class MedicalTermGlossaryTests(unittest.TestCase):
         self.assertEqual(convert("שמונה-עשרה"), "18")
         self.assertEqual(convert("מינון 25 מ\"ג"), "מינון 25 מ\"ג")
         self.assertEqual(convert("שלושת הילדים"), "שלושת הילדים")
+        self.assertEqual(convert("שלושת אלפים, חמישים וארבע"), "3054")
+        self.assertEqual(convert("שלושת אלף חמישים וארבע"), "3054")
+        self.assertEqual(convert("שְׁלוֹשֶׁת אֲלָפִים וַחֲמִישִּׁים וְאַרְבַּע"), "3054")
+        self.assertEqual(convert("שלוש מאות חמישים וארבע"), "354")
+        self.assertEqual(convert("ארבע מאות ארבעים וארבע"), "444")
+
+    def test_restores_numbers_the_model_rewrote(self):
+        restore = siteapp._restore_rewritten_numbers
+        self.assertEqual(restore("3054", "התוצאה 354."), "התוצאה 3054.")
+        self.assertEqual(restore("4044", "יצא 444"), "יצא 4044")
+        self.assertEqual(restore("4735", "ערך 4,70035."), "ערך 4735.")
+        self.assertEqual(restore("2054", "2054 תקין"), "2054 תקין")
+        self.assertEqual(restore("354", "שלוש מאות הן 354"), "שלוש מאות הן 354")
+        self.assertEqual(restore("120 80", "לחץ 120 80"), "לחץ 120 80")
 
     def test_glossary_and_numbers_apply_together(self):
         out = siteapp._apply_medical_term_glossary("מינון עשרים וחמש, למרוח משכה.")
