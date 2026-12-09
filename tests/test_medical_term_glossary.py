@@ -108,6 +108,28 @@ class MedicalTermGlossaryTests(unittest.TestCase):
         self.assertEqual(out["key_points"], ["כיפוף ברך"])
         self.assertEqual(out["medical_chief_complaint"], "כיפוף אצבעות")
 
+    def test_composes_hebrew_numbers_without_pair_list(self):
+        convert = siteapp._apply_medical_term_glossary
+        self.assertEqual(convert("עשרים וחמש"), "25")
+        self.assertEqual(convert("שמונה עשרה"), "18")
+        self.assertEqual(convert("אחת עשרה"), "11")
+        self.assertEqual(convert("עשרה"), "10")
+        self.assertEqual(convert("חמש מיליגרם"), "5 מיליגרם")
+        self.assertEqual(convert("מאה עשרים וחמש"), "125")
+        self.assertEqual(convert("שלוש מאות עשרים וחמש"), "325")
+        self.assertEqual(convert("אלף"), "1000")
+        self.assertEqual(convert("אלף עשרים וחמש"), "1025")
+        self.assertEqual(convert("שלוש אלפים"), "3000")
+        self.assertEqual(convert("חמשת אלפים"), "5000")
+        self.assertEqual(convert("אלפיים וחמש"), "2005")
+        self.assertEqual(convert("שמונה-עשרה"), "18")
+        self.assertEqual(convert("מינון 25 מ\"ג"), "מינון 25 מ\"ג")
+        self.assertEqual(convert("שלושת הילדים"), "שלושת הילדים")
+
+    def test_glossary_and_numbers_apply_together(self):
+        out = siteapp._apply_medical_term_glossary("מינון עשרים וחמש, למרוח משכה.")
+        self.assertEqual(out, "מינון 25, למרוח משחה.")
+
     def test_env_glossary_extends_pairs(self):
         prev = os.environ.get("MEDICAL_TERM_GLOSSARY")
         try:

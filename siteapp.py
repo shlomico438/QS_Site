@@ -476,9 +476,9 @@ def _apply_medical_term_glossary(text):
     if not raw:
         return raw
     pairs = _medical_term_glossary_pairs()
-    if not pairs:
-        return raw
     out = raw
+    if not pairs:
+        return _hebrew_number_words_to_digits(out)
     for bad, good in pairs:
         # Latin terms match any capitalization (dignosis, Dignosis, DIGNOSIS).
         if bad.isascii() and bad.isalpha():
@@ -511,7 +511,9 @@ def _apply_medical_term_glossary(text):
             rf'(?!{_HEBREW_LETTER_CLASS})'
         )
         out = pattern.sub(lambda m, g=good: m.group(1) + g, out)
-    return out
+    # Number-words are composed here (עשרים וחמש → 25), not stored as pairs,
+    # so the dictionary stays small and this runs without התאמה רפואית.
+    return _hebrew_number_words_to_digits(out)
 
 
 def _apply_medical_term_glossary_format_dict(out):
@@ -14311,7 +14313,13 @@ def _hebrew_number_words_to_digits(text):
         'מאה': ('h', 100), 'מאתיים': ('h', 200), 'מאתים': ('h', 200),
         'מאות': ('m', 100),
         'אלף': ('k', 1000), 'אלפיים': ('k', 2000),
+        'אלפים': ('km', 1000),
         'חצי': ('f', 0), 'רבע': ('q', 0),
+    }
+    # Used only before אלפים (שלושת אלפים → 3000). Alone, these stay words.
+    thousand_construct = {
+        'שלושת': 3, 'ארבעת': 4, 'חמשת': 5, 'ששת': 6,
+        'שבעת': 7, 'שמונת': 8, 'תשעת': 9,
     }
 
     def lookup(token):
@@ -14328,7 +14336,7 @@ def _hebrew_number_words_to_digits(text):
 
     def gap_ok(left, right):
         middle = raw[left.end():right.start()]
-        return all(ch.isspace() or ch == '\u05BE' for ch in middle)
+        return all(ch.isspace() or ch in '-\u05BE' for ch in middle)
 
     def at(i):
         if i >= len(spans):
@@ -14372,12 +14380,39 @@ def _hebrew_number_words_to_digits(text):
             return value + found[1], i + 1
         return value, i
 
+    def add_after_thousand(i, value):
+        hundreds_word = take(i, 'h')
+        if hundreds_word:
+            value += hundreds_word[0]
+            return add_after_hundred(hundreds_word[1], value)
+        found = at(i)
+        if found and found[0] == 'u' and 1 <= found[1] <= 9 and take(i + 1, 'm'):
+            hundreds = take(i + 1, 'm')
+            value += found[1] * 100
+            return add_after_hundred(hundreds[1], value)
+        return add_after_hundred(i, value)
+
     out = []
     cursor = 0
     i = 0
     while i < len(spans):
-        found = lookup(spans[i].group(0))
-        if not found or found[0] in ('m', 'q'):
+        token = spans[i].group(0)
+        if token in thousand_construct:
+            thousands = take(i + 1, 'km')
+            if not thousands:
+                i += 1
+                continue
+            value = thousand_construct[token] * 1000
+            nxt = thousands[1]
+            value, nxt = add_after_thousand(nxt, value)
+            start = spans[i].start()
+            out.append(raw[cursor:start])
+            out.append(str(value))
+            cursor = spans[nxt - 1].end()
+            i = nxt
+            continue
+        found = lookup(token)
+        if not found or found[0] in ('m', 'km', 'q'):
             i += 1
             continue
         kind, value = found
@@ -14386,19 +14421,32 @@ def _hebrew_number_words_to_digits(text):
             rendered = '0.5'
         else:
             if kind == 'u' and 1 <= value <= 9:
-                hundreds = take(nxt, 'm')
-                if hundreds:
-                    value *= 100
-                    nxt = hundreds[1]
+                thousands = take(nxt, 'km')
+                if not thousands:
+                    as_thousand = take(nxt, 'k')
+                    if as_thousand and as_thousand[0] == 1000:
+                        thousands = as_thousand
+                if thousands:
+                    value *= 1000
+                    nxt = thousands[1]
+                    value, nxt = add_after_thousand(nxt, value)
                 else:
-                    jumped = teen(nxt)
-                    if jumped:
-                        value += 10
-                        nxt = jumped
+                    hundreds = take(nxt, 'm')
+                    if hundreds:
+                        value *= 100
+                        nxt = hundreds[1]
+                        value, nxt = add_after_hundred(nxt, value)
+                    else:
+                        jumped = teen(nxt)
+                        if jumped:
+                            value += 10
+                            nxt = jumped
             elif kind == 't':
                 value, nxt = add_units(nxt, value)
             elif kind == 'h':
                 value, nxt = add_after_hundred(nxt, value)
+            elif kind == 'k':
+                value, nxt = add_after_thousand(nxt, value)
             frac = take(nxt, 'f')
             if frac:
                 rendered = f'{value}.5'
