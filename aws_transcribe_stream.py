@@ -2039,17 +2039,18 @@ def register_transcribe_socketio_handlers(socketio) -> None:
             _emit_to_sid(sid, {'type': 'error', 'error': 'extension_origin_not_allowed'})
             cleanup_transcribe_socketio_bridge(sid)
             return
-        if not _live_transcribe_start_allowed():
-            logger.warning('transcribe socketio rejected sid=%s reason=rate_limited', sid)
-            _emit_to_sid(sid, {'type': 'error', 'error': 'rate_limited'})
-            cleanup_transcribe_socketio_bridge(sid)
-            return
         token = str(cfg.get('access_token') or cfg.get('accessToken') or '').strip()
         guest_try = bool(cfg.get('guest_try') or cfg.get('guestTry'))
         _user_id = None
         try:
             if not token and guest_try:
                 # Live try-only stream: no persistence/save (upload APIs still require auth).
+                # Only anonymous try-only sessions are capped; signed-in doctors are not.
+                if not _live_transcribe_start_allowed():
+                    logger.warning('transcribe socketio rejected sid=%s reason=rate_limited', sid)
+                    _emit_to_sid(sid, {'type': 'error', 'error': 'rate_limited'})
+                    cleanup_transcribe_socketio_bridge(sid)
+                    return
                 allowed, reason = True, 'guest_try'
                 logger.info('transcribe socketio guest_try allowed sid=%s', sid)
             else:

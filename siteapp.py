@@ -6343,8 +6343,20 @@ def save_job_result():
     """Save transcript JSON to S3; return the result_s3_key. Store only the key in DB, not the full JSON."""
     try:
         data = request.json or {}
-        user_id = data.get('userId') or data.get('user_id')
         input_s3_key = data.get('input_s3_key') or data.get('s3Key')
+        if input_s3_key and not data.get('s3Key'):
+            data['s3Key'] = input_s3_key  # lets the medical check see a medical-looking key
+        _med, authed_medical_user, medical_error = _enforce_medical_request_entitlement(data)
+        if medical_error:
+            return medical_error
+        user_id, user_error = _upload_request_user(data, authed_medical_user)
+        if user_error:
+            return user_error
+        key_for_owner = str(input_s3_key or '').strip().replace('\\', '/')
+        if key_for_owner and (
+            '..' in key_for_owner.split('/') or _s3_key_owner_id(key_for_owner) != user_id
+        ):
+            return jsonify({"error": "Access denied"}), 403
         segments = data.get('segments')
         words = data.get('words')
         captions = data.get('captions')
@@ -9096,13 +9108,22 @@ def api_charge_job_credits():
     """Idempotent credit charge fallback (primary charge is on GPU finalize)."""
     try:
         data = request.json or {}
-        user_id = str(data.get('userId') or data.get('user_id') or '').strip()
+        # The wallet charged is always the signed-in user's; a body userId is ignored.
+        user_id, auth_error = _bearer_user_or_error()
+        if auth_error:
+            return auth_error
         job_id = str(data.get('jobId') or data.get('job_id') or '').strip()
         input_s3_key = str(data.get('input_s3_key') or data.get('s3Key') or '').strip()
         segments = data.get('segments') or []
         is_medical = bool(data.get('isMedical'))
-        if not user_id or not job_id:
-            return jsonify({"error": "userId and jobId required"}), 400
+        if not job_id:
+            return jsonify({"error": "jobId required"}), 400
+        if input_s3_key and _s3_key_owner_id(input_s3_key) != user_id:
+            return jsonify({"error": "Access denied"}), 403
+        for _known in (pending_credit_charge_context.get(job_id), pending_job_info.get(job_id)):
+            _known_owner = str((_known or {}).get('user_id') or '').strip() if isinstance(_known, dict) else ''
+            if _known_owner and _known_owner != user_id:
+                return jsonify({"error": "Access denied"}), 403
         if is_medical or _job_is_medical_for_credits(input_s3_key):
             wallet = _user_credits_get(user_id)
             return jsonify({
@@ -10632,7 +10653,6 @@ _QS_RATE_RULES = (
     ('/api/wrap_transcript_text', 20, 60),
     ('/api/medical/complete_stream_transcription', 20, 60),
     ('/api/medical/transcribe_gaps', 20, 60),
-    ('/api/medical_transcribe_audio', 120, 60),
     ('/api/runpod_scale', 10, 60),
 )
 
@@ -18692,10 +18712,31 @@ def gpu_callback():
 
 
 # --- 3. Update Join Logic to CHECK the Cache ---
+_SOCKET_JOB_ROOM_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{3,127}$')
+
+
+def _socket_room_joinable(room):
+    """Clients may join only the public scale-events room or a job-id room.
+
+    Server-owned rooms (for example ``qs_medical_live:<user id>``) contain a colon
+    and are joined only by server handlers that authenticate the caller.
+    """
+    if not isinstance(room, str):
+        return False
+    if room == MEDICAL_ENDPOINT_EVENTS_ROOM:
+        return True
+    if room.lower().startswith('qs_'):
+        return False
+    return bool(_SOCKET_JOB_ROOM_RE.match(room))
+
+
 @socketio.on('join')
 def on_join(data):
     data = data or {}
     room = data.get('room')
+    if room and not _socket_room_joinable(room):
+        logging.warning("socket join refused: invalid room name (len=%s)", len(str(room)))
+        return
     if room:
         if room != MEDICAL_ENDPOINT_EVENTS_ROOM:
             token = str(data.get('accessToken') or data.get('access_token') or '').strip()
@@ -19092,6 +19133,28 @@ def _enforce_medical_request_entitlement(data, s3_key=None):
     return True, user_id, None
 
 
+def _upload_request_user(data, authenticated_medical_user=None):
+    """User id for upload/storage routes: (user_id, error_response).
+
+    Medical requests already carry the verified user. For regular requests a guest
+    (no id or 'anonymous') stays anonymous; a real account id in the body is only
+    honored when the bearer token belongs to that same account.
+    """
+    if authenticated_medical_user:
+        return authenticated_medical_user, None
+    payload = data if isinstance(data, dict) else {}
+    claimed = str(payload.get('userId') or payload.get('user_id') or '').strip()
+    if not claimed or claimed == 'anonymous':
+        return 'anonymous', None
+    bearer_uid = _supabase_user_id_from_request()
+    if not bearer_uid:
+        return None, (jsonify({"status": "error", "error": "Authorization required",
+                               "message": "Please sign in again and retry."}), 401)
+    if bearer_uid != claimed:
+        return None, (jsonify({"status": "error", "error": "forbidden"}), 403)
+    return bearer_uid, None
+
+
 @app.route('/api/sign-s3', methods=['POST'])
 def sign_s3():
     import boto3
@@ -19111,11 +19174,9 @@ def sign_s3():
             (time.time() - t_sign0) * 1000,
         )
         return medical_error
-    user_id = (
-        authenticated_medical_user
-        or (data.get('userId') or data.get('user_id') or '').strip()
-        or 'anonymous'
-    )
+    user_id, user_error = _upload_request_user(data, authenticated_medical_user)
+    if user_error:
+        return user_error
     if is_medical:
         transcription_options = _apply_medical_audio_transcription_options(transcription_options)
     try:
@@ -19334,11 +19395,9 @@ def sign_s3_multipart_init():
     is_medical, authenticated_medical_user, medical_error = _enforce_medical_request_entitlement(data)
     if medical_error:
         return medical_error
-    user_id = (
-        authenticated_medical_user
-        or (data.get('userId') or data.get('user_id') or '').strip()
-        or 'anonymous'
-    )
+    user_id, user_error = _upload_request_user(data, authenticated_medical_user)
+    if user_error:
+        return user_error
     if is_medical:
         transcription_options = _apply_medical_audio_transcription_options(transcription_options)
     file_size = int(data.get('fileSize') or data.get('file_size') or 0)
@@ -19471,11 +19530,9 @@ def sign_s3_multipart_part_urls():
     is_medical, authenticated_medical_user, medical_error = _enforce_medical_request_entitlement(data)
     if medical_error:
         return medical_error
-    user_id = (
-        authenticated_medical_user
-        or (data.get('userId') or data.get('user_id') or '').strip()
-        or 'anonymous'
-    )
+    user_id, user_error = _upload_request_user(data, authenticated_medical_user)
+    if user_error:
+        return user_error
     bucket_in = (data.get('bucket') or '').strip()
     s3_key = (data.get('s3Key') or data.get('s3_key') or '').strip()
     upload_id = (data.get('uploadId') or data.get('upload_id') or '').strip()
@@ -19556,11 +19613,9 @@ def sign_s3_multipart_complete():
     is_medical, authenticated_medical_user, medical_error = _enforce_medical_request_entitlement(data)
     if medical_error:
         return medical_error
-    user_id = (
-        authenticated_medical_user
-        or (data.get('userId') or data.get('user_id') or '').strip()
-        or 'anonymous'
-    )
+    user_id, user_error = _upload_request_user(data, authenticated_medical_user)
+    if user_error:
+        return user_error
     bucket_in = (data.get('bucket') or '').strip()
     s3_key = (data.get('s3Key') or data.get('s3_key') or '').strip()
     upload_id = (data.get('uploadId') or data.get('upload_id') or '').strip()
@@ -19624,11 +19679,9 @@ def sign_s3_multipart_abort():
     is_medical, authenticated_medical_user, medical_error = _enforce_medical_request_entitlement(data)
     if medical_error:
         return medical_error
-    user_id = (
-        authenticated_medical_user
-        or (data.get('userId') or data.get('user_id') or '').strip()
-        or 'anonymous'
-    )
+    user_id, user_error = _upload_request_user(data, authenticated_medical_user)
+    if user_error:
+        return user_error
     bucket_in = (data.get('bucket') or '').strip()
     s3_key = (data.get('s3Key') or data.get('s3_key') or '').strip()
     upload_id = (data.get('uploadId') or data.get('upload_id') or '').strip()
@@ -19662,8 +19715,12 @@ def sign_s3_multipart_abort():
 def delete_uploaded_input():
     """Delete an uploaded input object after a failed credit gate (upload-first flow)."""
     data = request.json or {}
-    user_id = (data.get('userId') or data.get('user_id') or '').strip() or 'anonymous'
-    is_medical = bool(data.get('isMedical'))
+    is_medical, authenticated_medical_user, medical_error = _enforce_medical_request_entitlement(data)
+    if medical_error:
+        return medical_error
+    user_id, user_error = _upload_request_user(data, authenticated_medical_user)
+    if user_error:
+        return user_error
     bucket_in = (data.get('bucket') or '').strip()
     s3_key = (data.get('s3Key') or data.get('s3_key') or '').strip()
     if not s3_key:
@@ -24556,6 +24613,9 @@ except ImportError as _medical_saas_import_err:
 def handle_connect():
     job_id = request.args.get('jobId')
     if job_id:
+        if not _socket_room_joinable(job_id):
+            logging.warning("socket connect join refused: invalid room name")
+            return
         token = request.args.get('accessToken') or request.args.get('access_token') or ''
         if _job_owner_denied(job_id, bearer_token=token):
             return

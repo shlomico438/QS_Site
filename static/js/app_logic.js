@@ -6986,6 +6986,10 @@ async function qsSupabaseAccessToken() {
         || url.indexOf('/api/delete_job') >= 0
         || url.indexOf('/api/recordings/delete') >= 0
         || url.indexOf('/recording/') >= 0
+        || url.indexOf('/api/sign-s3') >= 0
+        || url.indexOf('/api/delete-uploaded-input') >= 0
+        || url.indexOf('/api/save_job_result') >= 0
+        || url.indexOf('/api/charge_job_credits') >= 0
     );
     window.fetch = async function (input, init) {
         try {

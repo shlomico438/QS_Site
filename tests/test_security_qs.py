@@ -81,6 +81,81 @@ class SecurityQsTests(unittest.TestCase):
         self.assertTrue(siteapp._sliding_rate_allow(bucket, 'ip', 2, 60))
         self.assertFalse(siteapp._sliding_rate_allow(bucket, 'ip', 2, 60))
 
+    def test_upload_and_storage_routes_do_not_trust_body_user_id(self):
+        victim = '11111111-1111-1111-1111-111111111111'
+        attacker = '22222222-2222-2222-2222-222222222222'
+        victim_key = f'users/{victim}/input/a.mp4'
+        routes = [
+            ('/api/sign-s3', {'filename': 'a.mp4'}),
+            ('/api/sign-s3-multipart-init', {'filename': 'a.mp4', 'fileSize': 10}),
+            ('/api/sign-s3-multipart-part-urls', {'s3Key': victim_key, 'uploadId': 'u', 'partNumbers': [1]}),
+            ('/api/sign-s3-multipart-complete', {'s3Key': victim_key, 'uploadId': 'u', 'parts': [{'partNumber': 1, 'eTag': 'x'}]}),
+            ('/api/sign-s3-multipart-abort', {'s3Key': victim_key, 'uploadId': 'u'}),
+            ('/api/delete-uploaded-input', {'s3Key': victim_key}),
+        ]
+        for path, body in routes:
+            payload = {**body, 'userId': victim}
+            self.assertEqual(self.client.post(path, json=payload).status_code, 401, path)
+            with patch.object(siteapp, '_supabase_user_id_from_request', return_value=attacker):
+                self.assertEqual(self.client.post(path, json=payload).status_code, 403, path)
+        # A medical delete without a session is refused by the entitlement check.
+        med = self.client.post(
+            '/api/delete-uploaded-input',
+            json={'s3Key': f'raw-audio/users/{victim}/x.webm', 'userId': victim, 'isMedical': True},
+        )
+        self.assertIn(med.status_code, (401, 403))
+
+    def test_save_job_result_requires_the_key_owner(self):
+        victim = '11111111-1111-1111-1111-111111111111'
+        attacker = '22222222-2222-2222-2222-222222222222'
+        victim_key = f'users/{victim}/input/a.mp4'
+        body = {'userId': victim, 'input_s3_key': victim_key, 'segments': [{'text': 'forged'}]}
+        with patch.object(siteapp, '_put_transcript_json_to_s3', return_value='out.json') as put:
+            self.assertEqual(self.client.post('/api/save_job_result', json=body).status_code, 401)
+            with patch.object(siteapp, '_supabase_user_id_from_request', return_value=attacker):
+                self.assertEqual(self.client.post('/api/save_job_result', json=body).status_code, 403)
+                forged_guest = {**body, 'userId': 'anonymous'}
+                self.assertEqual(self.client.post('/api/save_job_result', json=forged_guest).status_code, 403)
+            put.assert_not_called()
+            with patch.object(siteapp, '_supabase_user_id_from_request', return_value=victim):
+                ok = self.client.post('/api/save_job_result', json=body)
+            self.assertEqual(ok.status_code, 200)
+            guest = self.client.post('/api/save_job_result', json={
+                'userId': 'anonymous',
+                'input_s3_key': 'users/anonymous/input/g.mp4',
+                'segments': [{'text': 'guest'}],
+            })
+            self.assertEqual(guest.status_code, 200)
+            medical_forged = self.client.post('/api/save_job_result', json={
+                'userId': victim,
+                'input_s3_key': f'raw-audio/users/{victim}/x.webm',
+                'isMedical': True,
+                'segments': [{'text': 'forged'}],
+            })
+            self.assertIn(medical_forged.status_code, (401, 403))
+
+    def test_charge_job_credits_uses_the_signed_in_user_only(self):
+        victim = '11111111-1111-1111-1111-111111111111'
+        attacker = '22222222-2222-2222-2222-222222222222'
+        body = {'userId': victim, 'jobId': 'job-x', 'input_s3_key': f'users/{victim}/input/a.mp4'}
+        self.assertEqual(self.client.post('/api/charge_job_credits', json=body).status_code, 401)
+        with patch.object(siteapp, '_supabase_user_id_from_request', return_value=attacker):
+            self.assertEqual(self.client.post('/api/charge_job_credits', json=body).status_code, 403)
+
+    def test_socket_join_refuses_server_owned_rooms(self):
+        joinable = siteapp._socket_room_joinable
+        self.assertFalse(joinable('qs_medical_live:11111111-2222-3333-4444-555555555555'))
+        self.assertFalse(joinable('QS_medical_live:abc'))
+        self.assertFalse(joinable('anything:else'))
+        self.assertFalse(joinable(''))
+        self.assertFalse(joinable(None))
+        self.assertFalse(joinable({'room': 'x'}))
+        self.assertFalse(joinable('a' * 200))
+        self.assertTrue(joinable(siteapp.MEDICAL_ENDPOINT_EVENTS_ROOM))
+        self.assertTrue(joinable('9f1c2b3a-1111-4222-8333-abcdefabcdef'))
+        self.assertTrue(joinable('job_1765540000000'))
+        self.assertTrue(joinable('5a2c7d10-aaaa-bbbb-cccc-0123456789ab-u1'))
+
 
 if __name__ == '__main__':
     unittest.main()
