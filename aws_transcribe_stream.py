@@ -2037,7 +2037,8 @@ def register_transcribe_socketio_handlers(socketio) -> None:
             _emit_to_sid(sid, {'type': 'error', 'error': reason})
             cleanup_transcribe_socketio_bridge(sid)
             return
-        logger.info('transcribe socketio start sid=%s', sid)
+        engine = str(cfg.get('engine') or '').strip().lower()
+        logger.info('transcribe socketio start sid=%s engine=%s', sid, engine or 'aws')
         cleanup_transcribe_socketio_bridge(sid)
         user_room = f'qs_medical_live:{_user_id}' if _user_id else ''
 
@@ -2046,11 +2047,19 @@ def register_transcribe_socketio_handlers(socketio) -> None:
                 return
             _emit_to_sid(user_room, payload)
 
-        bridge = TranscribeStreamBridge(
-            lambda payload: _emit_to_sid(sid, payload),
-            on_fatal=lambda: _SOCKETIO_BRIDGES.pop(sid, None),
-            send_watch=_emit_watch if user_room else None,
-        )
+        if engine == 'soniox':
+            # This helper asked for Soniox. Do not open Amazon if that fails.
+            from soniox_stream import SonioxStreamBridge
+            bridge = SonioxStreamBridge(
+                send=lambda payload: _emit_to_sid(sid, payload),
+                log_label=sid[:8],
+            )
+        else:
+            bridge = TranscribeStreamBridge(
+                lambda payload: _emit_to_sid(sid, payload),
+                on_fatal=lambda: _SOCKETIO_BRIDGES.pop(sid, None),
+                send_watch=_emit_watch if user_room else None,
+            )
         _SOCKETIO_BRIDGES[sid] = bridge
         bridge.send_connected()
         bridge.handle_start_config({**cfg, 'action': 'start'})

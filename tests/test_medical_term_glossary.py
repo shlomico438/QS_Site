@@ -152,6 +152,12 @@ class MedicalTermGlossaryTests(unittest.TestCase):
         self.assertEqual(convert("קטיעה מלאה."), "קטיעה מלאה.")
         self.assertEqual(convert("אדמומיות בלאה."), "אדמומיות בלוע.")
 
+    def test_where_is_the_pain_phrase(self):
+        convert = siteapp._apply_medical_term_glossary
+        self.assertEqual(convert("איפה הקב"), "איפה הכאב")
+        self.assertEqual(convert("שואל איפה הקב עכשיו."), "שואל איפה הכאב עכשיו.")
+        self.assertEqual(convert("איפה הקבלה"), "איפה הקבלה")
+
     def test_im_only_at_sentence_start(self):
         convert = siteapp._apply_medical_term_glossary
         self.assertEqual(convert("עם יש כאב."), "אם יש כאב.")

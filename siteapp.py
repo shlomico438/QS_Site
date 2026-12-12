@@ -436,6 +436,8 @@ _MEDICAL_TERM_GLOSSARY_SEED = (
     ("בדיקות אדם", "בדיקות הדם"),
     # Ointment: ה heard for כ (משחה → משכה).
     ("משכה", "משחה"),
+    # Pain: the last letters of הכאב are dropped.
+    ("איפה הקב", "איפה הכאב"),
 )
 
 _HEBREW_LETTER_CLASS = r'[\u0590-\u05FF]'
@@ -1284,8 +1286,27 @@ def _safe_rsid(value, fallback):
 DOCX_RSID_ROOT = _safe_rsid(os.environ.get("DOCX_RSID_ROOT"), "00CA5FDD")
 DOCX_RSID_P = _safe_rsid(os.environ.get("DOCX_RSID_P"), "009F2D46")
 
-app = Flask(__name__) 
-app.config['SECRET_KEY'] = 'secret_scribe_key_123'
+app = Flask(__name__)
+# Playback links are signed with this. The old source placeholder must never be used in production.
+_FLASK_SECRET_PLACEHOLDER = 'secret_scribe_key_123'
+_flask_secret = (os.environ.get('SECRET_KEY') or '').strip()
+if (
+    not _flask_secret
+    or _flask_secret == _FLASK_SECRET_PLACEHOLDER
+    or len(_flask_secret) < 32
+):
+    if SIMULATION_MODE:
+        _flask_secret = secrets.token_urlsafe(32)
+        logging.warning(
+            'SECRET_KEY is missing or still the placeholder; '
+            'using a process-local key because SIMULATION_MODE is on'
+        )
+    else:
+        raise SystemExit(
+            'SECRET_KEY must be set to a new random value '
+            '(python -c "import secrets; print(secrets.token_urlsafe(32))")'
+        )
+app.config['SECRET_KEY'] = _flask_secret
 app.config['MAX_CONTENT_LENGTH'] = 500 * 1024 * 1024
 # Fingerprinted CSS/JS use ?v= — allow long browser/CDN cache for /static.
 app.config['SEND_FILE_MAX_AGE_DEFAULT'] = 31536000
@@ -19887,9 +19908,83 @@ def api_medical_archive_recording():
     return jsonify({'ok': True, 'jobId': job_id, 's3Key': s3_key, 'bytes': len(body)}), 200
 
 
+def _transcribe_gaps_soniox(
+    *,
+    job_id,
+    s3_key,
+    transcript,
+    gaps,
+    pcm_bytes,
+    recording_bytes,
+    timeout_sec,
+    identify_languages=True,
+    language_code='he-IL',
+):
+    """File transcript for a helper that asked for Soniox. No Amazon call."""
+    from soniox_transcribe import SonioxError, fill_gap_transcript, pcm16_to_wav, transcribe_bytes
+
+    if pcm_bytes:
+        audio = pcm16_to_wav(pcm_bytes)
+        filename = 'gap.wav'
+        soniox_timeout = min(float(timeout_sec or 45), 45.0)
+    else:
+        audio = recording_bytes
+        filename = 'visit' + (os.path.splitext(s3_key or '')[1] or '.m4a')
+        soniox_timeout = max(float(timeout_sec or 110), 150.0)
+
+    def _work():
+        code = str(language_code or 'he-IL')
+        hints = ['he', 'en'] if identify_languages else (['en'] if code.lower().startswith('en') else ['he'])
+        result = transcribe_bytes(
+            audio,
+            filename=filename,
+            client_reference_id=job_id,
+            timeout_sec=soniox_timeout,
+            language_hints=hints,
+            identify_language=bool(identify_languages),
+        )
+        return fill_gap_transcript(
+            transcript,
+            gaps,
+            result.get('text') or '',
+            result.get('tokens') or [],
+        )
+
+    try:
+        text = _run_on_real_os_thread(_work, timeout=soniox_timeout + 25)
+    except SonioxError as exc:
+        logging.warning('medical transcribe_gaps soniox %s job_id=%s', exc.code, job_id)
+        return jsonify({
+            'error': exc.code,
+            'message': str(exc)[:240],
+            'engine': 'soniox',
+            'source': 'file',
+        }), 502
+    except Exception as exc:
+        logging.exception('medical transcribe_gaps soniox failed job_id=%s', job_id)
+        return jsonify({
+            'error': 'soniox_transcribe_failed',
+            'message': str(exc)[:240],
+            'engine': 'soniox',
+            'source': 'file',
+        }), 502
+    logging.info('medical transcribe_gaps soniox file job_id=%s chars=%s', job_id, len(text or ''))
+    return jsonify({
+        'ok': True,
+        'transcript': text,
+        'engine': 'soniox',
+        'source': 'file',
+        'gaps': [
+            {'id': g.get('id'), 'status': 'ok'}
+            for g in gaps
+            if isinstance(g, dict)
+        ],
+    }), 200
+
+
 @app.route('/api/medical/transcribe_gaps', methods=['POST'])
 def api_medical_transcribe_gaps():
-    """Fill live-stream gaps from the archived recording via AWS Transcribe batch."""
+    """Fill gaps. engine=soniox uses the Soniox file model; everything else stays on AWS."""
     import base64
     from medical_gap_transcribe import gap_transcribe_engine, transcribe_medical_gaps
 
@@ -19917,7 +20012,8 @@ def api_medical_transcribe_gaps():
         return jsonify({'error': 'jobId and s3Key required'}), 400
     if not isinstance(gaps, list) or not gaps:
         return jsonify({'error': 'gaps required'}), 400
-    if not _medical_use_aws_transcribe_stream():
+    client_engine = str(data.get('engine') or data.get('gap_engine') or '').strip().lower()
+    if client_engine != 'soniox' and not _medical_use_aws_transcribe_stream():
         return jsonify({'error': 'aws_transcribe_stream_disabled'}), 400
     if s3_key:
         try:
@@ -19974,8 +20070,20 @@ def api_medical_transcribe_gaps():
         job_id,
         len(gaps),
         len(pcm_bytes),
-        gap_transcribe_engine(),
+        client_engine or gap_transcribe_engine(),
     )
+    if client_engine == 'soniox':
+        return _transcribe_gaps_soniox(
+            job_id=job_id,
+            s3_key=s3_key,
+            transcript=transcript,
+            gaps=gaps,
+            pcm_bytes=pcm_bytes,
+            recording_bytes=recording_bytes,
+            timeout_sec=timeout_sec,
+            identify_languages=bool(identify_multiple),
+            language_code=language_code,
+        )
 
     suffix = os.path.splitext(s3_key)[1] or '.m4a'
     # Prefer stream (StartStreamTranscription) — same IAM as live medical.
