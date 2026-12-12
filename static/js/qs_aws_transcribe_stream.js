@@ -964,7 +964,7 @@ export class MedicalAwsTranscribeStream {
         // Socket.IO failed: keep the capture graph alive only for the level meter.
         if (this._meterOnly) {
             if (this._meterTicks === 1 || this._meterTicks % 50 === 0) {
-                console.error(
+                console.info(
                     '[transcribe-stream] meter-only rms:',
                     this._lastRms.toFixed(4),
                     'peak:',
@@ -1003,8 +1003,8 @@ export class MedicalAwsTranscribeStream {
             || (this._chunksSent > 0 && this._chunksSent % 50 === 0)
         );
         if (logLevels) {
-            // console.error survives the prod console gate (info/warn are no-oped).
-            console.error(
+            // Use info so production mute (qsConsole) hides these; error is for real failures only.
+            console.info(
                 '[transcribe-stream] audio chunks sent:',
                 this._chunksSent,
                 'rms:',
@@ -1556,7 +1556,7 @@ export class MedicalAwsTranscribeStream {
             this._teardownSocketIo();
             this._clearPollingBatch();
             await this._closeAudioContext();
-            console.error(
+            console.info(
                 '[transcribe-stream] stopped; chunks sent:',
                 chunksSent,
                 'last rms:',
@@ -1604,7 +1604,7 @@ export class MedicalAwsTranscribeStream {
         } catch (_) {}
         this._ws = null;
         await this._closeAudioContext();
-        console.error(
+        console.info(
             '[transcribe-stream] stopped; chunks sent:',
             chunksSent,
             'transcript chars:',
