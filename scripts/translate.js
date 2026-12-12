@@ -45,6 +45,7 @@ async function callOpenAIChat(apiKey, model, messages) {
   try {
     const body = {
       model,
+      store: false,
       temperature: 0,
       response_format: { type: 'json_object' },
       messages

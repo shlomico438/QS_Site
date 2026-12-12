@@ -140,30 +140,10 @@ def _bucket_uses_r2(bucket):
     # a missing R2 setting silently reclassifies this bucket as AWS S3 and boto3
     # incorrectly tries the ECS task-role credential chain.
     b = str(bucket or '').strip()
-    endpoint = _r2_endpoint_url()
     selected = _r2_storage_selected()
-    access_key_present = bool((os.environ.get('R2_ACCESS_KEY_ID') or '').strip())
-    secret_key_present = bool((os.environ.get('R2_SECRET_ACCESS_KEY') or '').strip())
-    configured = bool(endpoint and access_key_present and secret_key_present)
     medical = _medical_s3_bucket_name()
     standard = _standard_s3_bucket_name()
-    result = bool(selected and standard and b == standard and b != medical)
-    # TEMPORARY: diagnose ECS/R2 routing. Never log access keys or secrets.
-    logging.warning(
-        "R2 routing debug: bucket=%r endpoint=%r selected=%s "
-        "access_key_present=%s secret_key_present=%s configured=%s "
-        "standard_bucket=%r medical_bucket=%r result=%s",
-        b,
-        endpoint,
-        selected,
-        access_key_present,
-        secret_key_present,
-        configured,
-        standard,
-        medical,
-        result,
-    )
-    return result
+    return bool(selected and standard and b == standard and b != medical)
 
 
 def _s3_region_for_bucket(bucket):
@@ -182,15 +162,6 @@ def _s3_storage_credentials_configured(bucket):
         endpoint = _r2_endpoint_url()
         access_key = (os.environ.get('R2_ACCESS_KEY_ID') or '').strip()
         secret_key = (os.environ.get('R2_SECRET_ACCESS_KEY') or '').strip()
-        logging.warning(
-            "R2 credential check: endpoint_present=%s access_key_present=%s "
-            "access_key_len=%s secret_key_present=%s secret_key_len=%s",
-            bool(endpoint),
-            bool(access_key),
-            len(access_key),
-            bool(secret_key),
-            len(secret_key),
-        )
         return bool(endpoint and access_key and secret_key)
     return True
 
@@ -4592,6 +4563,84 @@ def _s3_key_allowed_for_user(s3_key, user_id):
     return k.startswith(needle) or (needle in k)
 
 
+def _s3_key_owner_id(s3_key):
+    """User id embedded in users/{id}/, or empty when the key is not user-scoped."""
+    match = re.search(r'(?:^|/)users/([^/]+)/', str(s3_key or '').strip())
+    return match.group(1) if match else ''
+
+
+def _authorize_s3_read(s3_key):
+    """Return (owner_id, error_response). error_response is set when the read must stop.
+
+    Owned keys require the signed-in user. Anonymous guest keys stay readable so a
+    visitor can play a file before signup. Keys with no user prefix are refused,
+    except the public installer under download/.
+    """
+    key = str(s3_key or '').strip().replace('\\', '/')
+    if not key or key.startswith('/') or '..' in key.split('/'):
+        return '', (jsonify({"error": "Invalid key"}), 400)
+    owner = _s3_key_owner_id(key)
+    if not owner:
+        if key.startswith('download/'):
+            return '', None
+        return '', (jsonify({"error": "Access denied"}), 403)
+    if owner == 'anonymous':
+        if _is_medical_s3_key(key):
+            return '', (jsonify({"error": "Access denied"}), 403)
+        return 'anonymous', None
+    auth_uid = _supabase_user_id_from_request()
+    if not auth_uid:
+        return '', (jsonify({"error": "Authorization required"}), 401)
+    if auth_uid != owner or not _s3_key_allowed_for_user(key, auth_uid):
+        return '', (jsonify({"error": "Access denied"}), 403)
+    return auth_uid, None
+
+
+def _secret_matches(supplied, expected):
+    left = str(supplied or '')
+    right = str(expected or '')
+    if not right or len(left) != len(right):
+        return False
+    return secrets.compare_digest(left, right)
+
+
+def _gpu_callback_secret():
+    return (os.environ.get('GPU_CALLBACK_SECRET') or '').strip()
+
+
+def _worker_callback_authorized():
+    """Worker callbacks are open only in local simulation when no secret is set."""
+    secret = _gpu_callback_secret()
+    if not secret:
+        return bool(SIMULATION_MODE)
+    supplied = request.headers.get('X-QS-Callback-Secret') or request.args.get('token') or ''
+    return _secret_matches(supplied, secret)
+
+
+def _with_worker_token(url):
+    secret = _gpu_callback_secret()
+    if not url or not secret:
+        return url
+    from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+    parts = urlsplit(str(url))
+    query = [(key, value) for key, value in parse_qsl(parts.query, keep_blank_values=True) if key != 'token']
+    query.append(('token', secret))
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
+
+
+def _worker_callback_urls(public_base, job_id=None):
+    from urllib.parse import quote
+    base = str(public_base or '').rstrip('/')
+    job = quote(str(job_id or '').strip(), safe='')
+    urls = {
+        'callback_url': f"{base}/api/gpu_callback" if base else None,
+        'start_callback_url': f"{base}/api/gpu_started" if base else None,
+        'upload_status_url': f"{base}/api/upload_status?job_id={job}" if base and job else None,
+        'job_options_url': f"{base}/api/job_transcription_options?job_id={job}" if base and job else None,
+    }
+    return {name: (_with_worker_token(value) if value else value) for name, value in urls.items()}
+
+
 def _presign_bucket_for_key(user_id, s3_key, data=None):
     """S3 bucket for presigned GET/HEAD: key layout wins over client isMedical."""
     key = str(s3_key or '').strip()
@@ -5440,8 +5489,29 @@ except Exception:
 # ping_interval must be short enough that the polling GET cannot sit until
 # ping_timeout (that is the 1-minute "Invalid session" hang). Audio POSTs
 # yield the hub so this ping greenlet can actually run.
+def _socket_cors_origins():
+    origins = [
+        'https://www.getquickscribe.com',
+        'https://getquickscribe.com',
+        'http://localhost:5000',
+        'http://127.0.0.1:5000',
+        'http://localhost:8080',
+        'http://127.0.0.1:8080',
+    ]
+    extra = (os.environ.get('QS_CANONICAL_ORIGIN') or '').strip().rstrip('/')
+    if extra and extra not in origins:
+        origins.append(extra)
+    for item in str(os.environ.get('MEDICAL_EXTENSION_IDS') or '').split(','):
+        ext = item.strip()
+        if ext:
+            origin = 'chrome-extension://' + ext
+            if origin not in origins:
+                origins.append(origin)
+    return origins
+
+
 socketio = SocketIO(app,
-    cors_allowed_origins="*",
+    cors_allowed_origins=_socket_cors_origins(),
     async_mode='gevent',
     transports=['websocket', 'polling'],
     async_handlers=True,
@@ -5494,13 +5564,11 @@ def get_presigned_url():
         if not s3_key:
             return jsonify({"error": "No s3Key provided"}), 400
 
-        # Per-user keys (standard users/{id}/... and HIPAA raw-audio|transcripts|summaries/users/{id}/...).
-        # Exception: users/anonymous/... is readable after guest→sign-in (claim/restore).
-        if 'users/' in str(s3_key or ''):
-            if not user_id:
-                return jsonify({"error": "userId required for user-scoped keys"}), 400
-            if not _s3_key_allowed_for_user(s3_key, user_id):
-                return jsonify({"error": "Access denied: key does not belong to user"}), 403
+        owner, denied = _authorize_s3_read(s3_key)
+        if denied:
+            return denied
+        if owner:
+            user_id = owner
 
         bucket = _presign_bucket_for_key(user_id, s3_key, data)
         if not bucket:
@@ -5642,12 +5710,11 @@ def api_s3_exists():
         if not s3_key:
             return jsonify({"error": "No s3Key provided"}), 400
 
-        # Per-user keys (standard + HIPAA prefixes). Same anonymous exception as get_presigned_url.
-        if 'users/' in str(s3_key or ''):
-            if not user_id:
-                return jsonify({"error": "userId required for user-scoped keys"}), 400
-            if not _s3_key_allowed_for_user(s3_key, user_id):
-                return jsonify({"error": "Access denied: key does not belong to user"}), 403
+        owner, denied = _authorize_s3_read(s3_key)
+        if denied:
+            return denied
+        if owner:
+            user_id = owner
 
         bucket = _presign_bucket_for_key(user_id, s3_key, data)
         if not bucket:
@@ -6543,13 +6610,13 @@ def _supabase_bearer_token_from_request():
     return token or None
 
 
-def _supabase_auth_user_from_request():
+def _supabase_auth_user_from_request(token=None):
     """Return authenticated Supabase auth user payload from Bearer token, or None.
 
     Auth must out-wait brief supabase_busy windows. Returning None becomes HTTP 401
     and medical recording/init falsely looks logged-out while the JWT is still valid.
     """
-    token = _supabase_bearer_token_from_request()
+    token = str(token or '').strip() or _supabase_bearer_token_from_request()
     if not token:
         return None
     supabase_url = (os.environ.get('SUPABASE_URL') or '').rstrip('/')
@@ -6596,12 +6663,20 @@ def _supabase_auth_user_from_request():
     return None
 
 
-def _supabase_user_id_from_request():
+def _supabase_user_id_from_request(token=None):
     """Return authenticated Supabase user id from Bearer token, or None."""
-    user_data = _supabase_auth_user_from_request()
+    user_data = _supabase_auth_user_from_request(token=token)
     if not user_data:
         return None
     return str(user_data.get('id') or user_data.get('user', {}).get('id') or '').strip() or None
+
+
+def _bearer_user_or_error():
+    """Signed-in user id, or a 401 response when the request has no valid session."""
+    uid = _supabase_user_id_from_request()
+    if not uid:
+        return None, (jsonify({"error": "Authorization required"}), 401)
+    return uid, None
 
 
 def _user_display_name_from_auth_payload(user_data):
@@ -10154,10 +10229,12 @@ def _supabase_fetch_jobs_for_delete(supabase_url, headers, user_id, job_ids):
         return rows
     for i in range(0, len(ids), 80):
         chunk = ids[i:i + 80]
-        in_list = ','.join(chunk)
+        from urllib.parse import quote
+        uid = quote(str(user_id or '').strip(), safe='')
+        in_list = ','.join(quote(str(j).strip(), safe='') for j in chunk)
         get_url = (
             f"{supabase_url}/rest/v1/jobs"
-            f"?id=in.({in_list})&user_id=eq.{user_id}"
+            f"?id=in.({in_list})&user_id=eq.{uid}"
             f"&select=id,input_s3_key,result_s3_key,metadata"
         )
         r_get = requests.get(get_url, headers=headers, timeout=30)
@@ -10175,8 +10252,10 @@ def _supabase_delete_jobs_by_ids(supabase_url, headers, user_id, job_ids):
     deleted_ids = []
     for i in range(0, len(ids), 80):
         chunk = ids[i:i + 80]
-        in_list = ','.join(chunk)
-        del_url = f"{supabase_url}/rest/v1/jobs?id=in.({in_list})&user_id=eq.{user_id}"
+        from urllib.parse import quote
+        uid = quote(str(user_id or '').strip(), safe='')
+        in_list = ','.join(quote(str(j).strip(), safe='') for j in chunk)
+        del_url = f"{supabase_url}/rest/v1/jobs?id=in.({in_list})&user_id=eq.{uid}"
         r_del = requests.delete(
             del_url,
             headers={**headers, "Prefer": "return=representation"},
@@ -10278,7 +10357,9 @@ def recordings_bulk_delete():
     """Bulk-delete recordings (DB + S3). Much faster than N sequential DELETE /recording/<id>."""
     try:
         data = request.get_json(silent=True) or {}
-        user_id = data.get('userId') or data.get('user_id')
+        user_id, auth_error = _bearer_user_or_error()
+        if auth_error:
+            return auth_error
         job_ids = data.get('jobIds') or data.get('job_ids') or data.get('ids') or []
         if not isinstance(job_ids, list):
             return jsonify({"error": "jobIds must be an array", "deleted": False}), 400
@@ -10294,10 +10375,12 @@ def recording_rename(file_id):
     """Rename a recording display name (stored in jobs.metadata.display_name)."""
     try:
         data = request.json or {}
-        user_id = data.get('userId') or data.get('user_id')
+        user_id, auth_error = _bearer_user_or_error()
+        if auth_error:
+            return auth_error
         new_name = str(data.get('new_name') or '').strip()
-        if not user_id or not file_id:
-            return jsonify({"error": "userId and file_id required"}), 400
+        if not file_id:
+            return jsonify({"error": "file_id required"}), 400
 
         supabase_url = os.environ.get('SUPABASE_URL', '').rstrip('/')
         service_key = os.environ.get('SUPABASE_SERVICE_ROLE_KEY')
@@ -10305,8 +10388,11 @@ def recording_rename(file_id):
             return jsonify({"error": "Server not configured for rename"}), 503
 
         headers = _supabase_service_headers(service_key)
+        from urllib.parse import quote
+        q_file = quote(str(file_id), safe='')
+        q_user = quote(user_id, safe='')
         get_url = (
-            f"{supabase_url}/rest/v1/jobs?id=eq.{file_id}&user_id=eq.{user_id}"
+            f"{supabase_url}/rest/v1/jobs?id=eq.{q_file}&user_id=eq.{q_user}"
             f"&select=id,metadata,input_s3_key"
         )
         r_get = requests.get(get_url, headers=headers, timeout=12)
@@ -10345,7 +10431,7 @@ def recording_rename(file_id):
                 metadata['visit_date'] = visit_date
             else:
                 metadata.pop('visit_date', None)
-        patch_url = f"{supabase_url}/rest/v1/jobs?id=eq.{file_id}&user_id=eq.{user_id}"
+        patch_url = f"{supabase_url}/rest/v1/jobs?id=eq.{q_file}&user_id=eq.{q_user}"
         payload = {"metadata": metadata, "updated_at": datetime.utcnow().isoformat() + "Z"}
         r_patch = requests.patch(patch_url, headers={**headers, "Prefer": "return=representation"}, json=payload, timeout=12)
         if r_patch.status_code not in (200, 204):
@@ -10367,10 +10453,11 @@ def recording_rename(file_id):
 def recording_delete(file_id):
     """Delete recording row and related S3 artifacts (input/transcript/raw/exports by derived prefix)."""
     try:
-        data = request.get_json(silent=True) or {}
-        user_id = data.get('userId') or data.get('user_id')
-        if not user_id or not file_id:
-            return jsonify({"error": "userId and file_id required"}), 400
+        user_id, auth_error = _bearer_user_or_error()
+        if auth_error:
+            return auth_error
+        if not file_id:
+            return jsonify({"error": "file_id required"}), 400
         body, status = _recordings_delete_many(user_id, [file_id])
         return jsonify(body), status
     except Exception as e:
@@ -10383,15 +10470,21 @@ def delete_job():
     """Delete a job from the DB by id and user_id. Uses Supabase service role so delete succeeds even if RLS blocks client."""
     try:
         data = request.json or {}
-        job_id = data.get('jobId') or data.get('job_id')
-        user_id = data.get('userId') or data.get('user_id')
-        if not job_id or not user_id:
-            return jsonify({"error": "jobId and userId required", "deleted": False}), 400
+        job_id = str(data.get('jobId') or data.get('job_id') or '').strip()
+        user_id, auth_error = _bearer_user_or_error()
+        if auth_error:
+            return auth_error
+        if not job_id:
+            return jsonify({"error": "jobId required", "deleted": False}), 400
         supabase_url = os.environ.get('SUPABASE_URL', '').rstrip('/')
         service_key = os.environ.get('SUPABASE_SERVICE_ROLE_KEY')
         if not supabase_url or not service_key:
             return jsonify({"error": "Server not configured for delete (SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)", "deleted": False}), 503
-        url = f"{supabase_url}/rest/v1/jobs?id=eq.{job_id}&user_id=eq.{user_id}"
+        from urllib.parse import quote
+        url = (
+            f"{supabase_url}/rest/v1/jobs?id=eq.{quote(job_id, safe='')}"
+            f"&user_id=eq.{quote(user_id, safe='')}"
+        )
         headers = {
             "apikey": service_key,
             "Authorization": f"Bearer {service_key}",
@@ -10523,6 +10616,56 @@ _MAGIC_LINK_RATE = {}
 _MAGIC_LINK_RATE_LOCK = threading.Lock()
 _MAGIC_LINK_RATE_WINDOW_SEC = 10 * 60
 _MAGIC_LINK_RATE_MAX = 5
+
+
+_QS_RATE_BUCKETS = {}
+_QS_RATE_LOCK = threading.Lock()
+_QS_RATE_RULES = (
+    ('/api/sign-s3-multipart-part-urls', 120, 60),
+    ('/api/sign-s3-multipart-init', 30, 60),
+    ('/api/sign-s3-multipart-complete', 30, 60),
+    ('/api/sign-s3-multipart-abort', 30, 60),
+    ('/api/sign-s3', 60, 60),
+    ('/api/translate_segments', 20, 60),
+    ('/api/translate_text', 20, 60),
+    ('/api/format_transcript_summary', 20, 60),
+    ('/api/wrap_transcript_text', 20, 60),
+    ('/api/medical/complete_stream_transcription', 20, 60),
+    ('/api/medical/transcribe_gaps', 20, 60),
+    ('/api/medical_transcribe_audio', 120, 60),
+    ('/api/runpod_scale', 10, 60),
+)
+
+
+def _client_ip():
+    forwarded = str(request.headers.get('X-Forwarded-For') or '').split(',')[0].strip()
+    return forwarded or str(request.remote_addr or '').strip() or 'unknown'
+
+
+def _sliding_rate_allow(bucket, key, limit, window_sec):
+    now = time.time()
+    slot = f"{bucket}|{key}"
+    with _QS_RATE_LOCK:
+        stamps = [stamp for stamp in _QS_RATE_BUCKETS.get(slot, []) if now - stamp < window_sec]
+        if len(stamps) >= limit:
+            _QS_RATE_BUCKETS[slot] = stamps
+            return False
+        stamps.append(now)
+        if len(_QS_RATE_BUCKETS) > 5000:
+            _QS_RATE_BUCKETS.clear()
+        _QS_RATE_BUCKETS[slot] = stamps
+    return True
+
+
+@app.before_request
+def _rate_limit_sensitive_routes():
+    path = request.path or ''
+    for prefix, limit, window in _QS_RATE_RULES:
+        if path == prefix or path.startswith(prefix + '/'):
+            if not _sliding_rate_allow(prefix, _client_ip(), limit, window):
+                return jsonify({"error": "Too many requests"}), 429
+            return None
+    return None
 
 
 def _magic_link_rate_allow(email: str, ip: str) -> bool:
@@ -12862,11 +13005,11 @@ def trigger_gpu_job(job_id, s3_key, num_speakers, language, task):
             response = requests.post(url, json=payload, headers=headers, timeout=30)
 
             if response.status_code in [200, 201]:
-                print(f"GPU TRIGGERED SUCCESSFULLY: {response.json()}")
+                logging.info("GPU triggered job_id=%s status=%s", job_id, response.status_code)
                 return
             else:
-                last_error = f"Status {response.status_code}: {response.text}"
-                print(f"DEBUG: Attempt {attempt} failed - {last_error}")
+                last_error = f"Status {response.status_code}"
+                logging.warning("GPU trigger attempt %s failed status=%s", attempt, response.status_code)
 
         except Exception as e:
             last_error = str(e)
@@ -12880,6 +13023,61 @@ def trigger_gpu_job(job_id, s3_key, num_speakers, language, task):
 
 # --- Add this to app.py ---
 
+def _owner_from_job_payload(payload):
+    if not isinstance(payload, dict):
+        return ''
+    input_info = payload.get('input') if isinstance(payload.get('input'), dict) else {}
+    for value in (
+        payload.get('input_s3_key'),
+        payload.get('s3Key'),
+        payload.get('s3_key'),
+        payload.get('result_s3_key'),
+        payload.get('transcription_s3_key'),
+        input_info.get('s3Key'),
+        input_info.get('s3_key'),
+    ):
+        owner = _s3_key_owner_id(value)
+        if owner:
+            return owner
+    result = payload.get('result') if isinstance(payload.get('result'), dict) else {}
+    for value in (result.get('input_s3_key'), result.get('s3Key'), result.get('result_s3_key')):
+        owner = _s3_key_owner_id(value)
+        if owner:
+            return owner
+    return str(payload.get('user_id') or payload.get('userId') or '').strip()
+
+
+def _job_owner_user_id(job_id, payload=None):
+    owners = []
+    if payload is not None:
+        owners.append(_owner_from_job_payload(payload))
+    info = pending_job_info.get(str(job_id or '')) if isinstance(pending_job_info, dict) else None
+    if isinstance(info, dict):
+        owners.append(_owner_from_job_payload(info))
+    cached = job_results_cache.get(job_id) if isinstance(job_results_cache, dict) else None
+    if isinstance(cached, dict):
+        owners.append(_owner_from_job_payload(cached))
+    for owner in owners:
+        owner = str(owner or '').strip()
+        if owner:
+            return owner
+    return ''
+
+
+def _job_owner_denied(job_id, payload=None, bearer_token=None):
+    """401 when a real account owns the job and this caller is not that account.
+
+    Guest jobs under users/anonymous/ stay readable by the job id the browser already has.
+    """
+    owner = _job_owner_user_id(job_id, payload)
+    if not owner or owner == 'anonymous':
+        return None
+    auth_uid = _supabase_user_id_from_request(token=bearer_token)
+    if auth_uid == owner:
+        return None
+    return jsonify({"error": "Authorization required"}), 401
+
+
 @app.route('/api/check_status/<job_id>', methods=['GET'])
 def check_job_status(job_id):
     # Soft isolation: keep this path under a hard wall-clock budget so regular-job
@@ -12890,6 +13088,10 @@ def check_job_status(job_id):
 
     # Never return a hard-coded fake transcript here.
     # check_status should only return actual cached result if available.
+    denied = _job_owner_denied(job_id)
+    if denied:
+        return denied
+
     if job_id in job_results_cache:
         return jsonify(job_results_cache[job_id])
 
@@ -12915,10 +13117,16 @@ def check_job_status(job_id):
                         completed_payload.get('segments')
                         or (completed_payload.get('result') or {}).get('segments')
                     ):
+                        denied = _job_owner_denied(job_id, completed_payload)
+                        if denied:
+                            return denied
                         logging.info("check_status recovered completed job from DB/S3 job_id=%s", job_id)
                         return jsonify(completed_payload), 200
                 except Exception:
                     pass
+            denied = _job_owner_denied(job_id, light_payload)
+            if denied:
+                return denied
             return jsonify(light_payload), 200
 
     # Always probe R2 by convention when budget remains. Completion may live only in
@@ -12927,6 +13135,9 @@ def check_job_status(job_id):
         try:
             s3_payload = _completed_job_payload_from_s3_convention(job_id)
             if s3_payload:
+                denied = _job_owner_denied(job_id, s3_payload)
+                if denied:
+                    return denied
                 return jsonify(s3_payload), 200
         except Exception as s3_err:
             logging.debug("check_status S3 probe skipped job_id=%s: %s", job_id, s3_err)
@@ -12981,6 +13192,8 @@ def check_job_status(job_id):
 @app.route('/api/debug_job/<job_id>', methods=['GET'])
 def debug_job(job_id):
     """Inspect server-side job state for troubleshooting stuck jobs."""
+    if not SIMULATION_MODE or not _is_local_host(request.host):
+        return jsonify({"error": "Not found"}), 404
     try:
         persisted_status, persisted_at = _get_trigger_state(job_id)
         timings = _get_trigger_timings(job_id) or {}
@@ -13055,6 +13268,7 @@ def _translate_segments_via_python_openai(segments, target_lang='he'):
         def _request_with_model(model_name):
             payload = {
                 "model": model_name,
+                "store": False,
                 "response_format": {"type": "json_object"},
                 "messages": [
                     {"role": "system", "content": system_prompt},
@@ -13225,6 +13439,7 @@ def _openai_chat_json_completion(
     model = (model_name or os.environ.get('GPT_MODEL') or 'gpt-4.1-mini').strip()
     payload = {
         "model": model,
+        "store": False,
         "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system", "content": system_prompt},
@@ -13319,6 +13534,7 @@ def _openai_chat_text_completion(system_prompt, user_prompt, timeout_sec, read_r
     model = (model_name or os.environ.get('GPT_MODEL') or 'gpt-4.1-mini').strip()
     payload = {
         "model": model,
+        "store": False,
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
@@ -16466,9 +16682,22 @@ def api_medical_client_v1_finalize():
     return jsonify(payload), 200
 
 
+def _bind_training_user(data):
+    """Force doctor-training writes onto the signed-in user. Returns that id, or None."""
+    uid = _supabase_user_id_from_request()
+    if not uid:
+        return None
+    if isinstance(data, dict):
+        data['userId'] = uid
+        data['user_id'] = uid
+    return uid
+
+
 @app.route('/api/medical_training/config', methods=['GET'])
 def api_medical_training_config():
     """Which models/env the running server uses for doctor training (restart required after .env change)."""
+    if not _supabase_user_id_from_request():
+        return jsonify({"error": "Authorization required"}), 401
     return jsonify({"ok": True, **_doctor_prompt_training_config()}), 200
 
 
@@ -16477,16 +16706,10 @@ def api_medical_training_profile():
     """Inspect the doctor's saved personal template (for debugging what production will use)."""
     try:
         data = request.json if request.method == 'POST' else {}
-        data = data or {}
-        user_id = str(
-            data.get('userId')
-            or data.get('user_id')
-            or request.args.get('userId')
-            or request.args.get('user_id')
-            or ''
-        ).strip()
+        data = dict(data or {})
+        user_id = _bind_training_user(data)
         if not user_id:
-            return jsonify({"error": "userId required"}), 400
+            return jsonify({"error": "Authorization required"}), 401
         profile = _doctor_prompt_get_profile(user_id) or {}
         pub = _doctor_prompt_public_profile(profile)
         active = str(pub.get('active_prompt') or '').strip()
@@ -16581,10 +16804,10 @@ def api_medical_training_profile():
 @app.route('/api/medical_training/start', methods=['POST'])
 def api_medical_training_start():
     try:
-        data = request.json or {}
-        user_id = str(data.get('userId') or data.get('user_id') or '').strip()
+        data = dict(request.json or {})
+        user_id = _bind_training_user(data)
         if not user_id:
-            return jsonify({"error": "userId required"}), 400
+            return jsonify({"error": "Authorization required"}), 401
         profile = _doctor_prompt_get_profile(user_id)
         if not profile:
             profile = _doctor_prompt_upsert_profile(user_id, {
@@ -16747,6 +16970,7 @@ def _medical_training_learn_worker(learn_job_id, data):
                 "status": "done",
                 "result": result,
                 "finished_at": time.time(),
+                "user_id": str((data or {}).get('userId') or (data or {}).get('user_id') or ''),
             }
     except Exception as e:
         logging.exception("medical_training learn async failed learn_job_id=%s", learn_job_id)
@@ -16754,6 +16978,7 @@ def _medical_training_learn_worker(learn_job_id, data):
             _medical_learn_async_jobs[learn_job_id] = {
                 "status": "error",
                 "error": str(e),
+                "user_id": str((data or {}).get('userId') or (data or {}).get('user_id') or ''),
                 "finished_at": time.time(),
             }
 
@@ -16796,6 +17021,7 @@ def _medical_training_preview_worker(preview_job_id, data):
                 "status": "done",
                 "result": result,
                 "finished_at": time.time(),
+                "user_id": str((data or {}).get('userId') or (data or {}).get('user_id') or ''),
             }
     except Exception as e:
         logging.exception("medical_training preview async failed preview_job_id=%s", preview_job_id)
@@ -16803,6 +17029,7 @@ def _medical_training_preview_worker(preview_job_id, data):
             _medical_learn_async_jobs[preview_job_id] = {
                 "status": "error",
                 "error": str(e),
+                "user_id": str((data or {}).get('userId') or (data or {}).get('user_id') or ''),
                 "finished_at": time.time(),
             }
 
@@ -16822,13 +17049,17 @@ def _medical_preview_async_enabled(data):
 @app.route('/api/medical_training/learn', methods=['POST'])
 def api_medical_training_learn():
     try:
-        data = request.json or {}
+        data = dict(request.json or {})
+        user_id = _bind_training_user(data)
+        if not user_id:
+            return jsonify({"error": "Authorization required"}), 401
         if _medical_learn_async_enabled(data):
             learn_job_id = f"ml_{uuid.uuid4().hex[:16]}"
             with _medical_learn_async_lock:
                 _medical_learn_async_jobs[learn_job_id] = {
                     "status": "running",
                     "started_at": time.time(),
+                    "user_id": user_id,
                 }
             t = threading.Thread(
                 target=_medical_training_learn_worker,
@@ -16849,9 +17080,12 @@ def api_medical_training_learn_status():
     learn_job_id = str(request.args.get('learn_job_id') or '').strip()
     if not learn_job_id:
         return jsonify({"error": "learn_job_id required"}), 400
+    user_id = _supabase_user_id_from_request()
+    if not user_id:
+        return jsonify({"error": "Authorization required"}), 401
     with _medical_learn_async_lock:
         entry = dict(_medical_learn_async_jobs.get(learn_job_id) or {})
-    if not entry:
+    if not entry or str(entry.get('user_id') or '') != user_id:
         return jsonify({"error": "unknown learn_job_id"}), 404
     started = float(entry.get('started_at') or 0)
     if started and (time.time() - started) > MEDICAL_LEARN_ASYNC_TTL_SEC:
@@ -16867,13 +17101,17 @@ def api_medical_training_learn_status():
 @app.route('/api/medical_training/preview', methods=['POST'])
 def api_medical_training_preview():
     try:
-        data = request.json or {}
+        data = dict(request.json or {})
+        user_id = _bind_training_user(data)
+        if not user_id:
+            return jsonify({"error": "Authorization required"}), 401
         if _medical_preview_async_enabled(data):
             preview_job_id = f"mp_{uuid.uuid4().hex[:16]}"
             with _medical_learn_async_lock:
                 _medical_learn_async_jobs[preview_job_id] = {
                     "status": "running",
                     "started_at": time.time(),
+                    "user_id": user_id,
                 }
             t = threading.Thread(
                 target=_medical_training_preview_worker,
@@ -16894,9 +17132,12 @@ def api_medical_training_preview_status():
     preview_job_id = str(request.args.get('preview_job_id') or '').strip()
     if not preview_job_id:
         return jsonify({"error": "preview_job_id required"}), 400
+    user_id = _supabase_user_id_from_request()
+    if not user_id:
+        return jsonify({"error": "Authorization required"}), 401
     with _medical_learn_async_lock:
         entry = dict(_medical_learn_async_jobs.get(preview_job_id) or {})
-    if not entry:
+    if not entry or str(entry.get('user_id') or '') != user_id:
         return jsonify({"error": "unknown preview_job_id"}), 404
     started = float(entry.get('started_at') or 0)
     if started and (time.time() - started) > MEDICAL_LEARN_ASYNC_TTL_SEC:
@@ -16912,11 +17153,11 @@ def api_medical_training_preview_status():
 @app.route('/api/medical_training/approve', methods=['POST'])
 def api_medical_training_approve():
     try:
-        data = request.json or {}
-        user_id = str(data.get('userId') or data.get('user_id') or '').strip()
+        data = dict(request.json or {})
+        user_id = _bind_training_user(data)
         candidate_prompt = str(data.get('candidate_prompt') or data.get('candidatePrompt') or '').strip()
         if not user_id:
-            return jsonify({"error": "userId required"}), 400
+            return jsonify({"error": "Authorization required"}), 401
         if not candidate_prompt:
             candidate_prompt = _doctor_prompt_current_base(user_id)
         profile = _doctor_prompt_get_profile(user_id) or {}
@@ -16981,10 +17222,10 @@ def _reset_medical_training_profile(user_id):
 @app.route('/api/medical_training/reset', methods=['POST'])
 def api_medical_training_reset():
     try:
-        data = request.json or {}
-        user_id = str(data.get('userId') or data.get('user_id') or '').strip()
+        data = dict(request.json or {})
+        user_id = _bind_training_user(data)
         if not user_id:
-            return jsonify({"error": "userId required"}), 400
+            return jsonify({"error": "Authorization required"}), 401
         updated = _reset_medical_training_profile(user_id)
         return jsonify({"ok": True, "profile": _doctor_prompt_public_profile(updated)}), 200
     except Exception as e:
@@ -17022,16 +17263,19 @@ def api_docx_force_rtl():
 
 @app.route('/api/runpod_scale', methods=['POST'])
 def api_runpod_scale():
-    """Optional: client asks to scale RunPod workersMin (e.g. before TXT export). Body: {\"min\": 0|1}."""
+    """Signed-in client may wake one RunPod worker. Scaling to zero is not available here."""
     try:
+        _user_id, auth_error = _bearer_user_or_error()
+        if auth_error:
+            return auth_error
         data = request.json or {}
-        raw = data.get('min', data.get('workersMin', 0))
+        raw = data.get('min', data.get('workersMin', 1))
         try:
             m = int(raw)
         except (TypeError, ValueError):
             return jsonify({"error": "min must be an integer"}), 400
-        if m not in (0, 1):
-            return jsonify({"error": "min must be 0 or 1"}), 400
+        if m != 1:
+            return jsonify({"error": "min must be 1"}), 400
         _schedule_runpod_min_workers(m)
         return jsonify({"ok": True, "min": m}), 200
     except Exception as e:
@@ -18290,6 +18534,8 @@ def _finalize_gpu_callback_background(job_id, data, segments, result, input_s3_k
 
 @app.route('/api/gpu_callback', methods=['POST'])
 def gpu_callback():
+    if not _worker_callback_authorized():
+        return jsonify({"ok": False, "error": "Unauthorized"}), 401
     t0 = time.time()
     data = request.json or {}
     job_id = data.get('jobId')
@@ -18448,8 +18694,13 @@ def gpu_callback():
 # --- 3. Update Join Logic to CHECK the Cache ---
 @socketio.on('join')
 def on_join(data):
+    data = data or {}
     room = data.get('room')
     if room:
+        if room != MEDICAL_ENDPOINT_EVENTS_ROOM:
+            token = str(data.get('accessToken') or data.get('access_token') or '').strip()
+            if _job_owner_denied(room, bearer_token=token):
+                return
         join_room(room)
         print(f"Client joined room: {room}")
 
@@ -18693,13 +18944,14 @@ def _submit_sagemaker_async_job(
         }
         if upload_already_complete:
             payload["uploadComplete"] = True
+        worker_urls = _worker_callback_urls(base, job_id)
         if warmup_only:
-            payload["start_callback_url"] = f"{base}/api/gpu_started" if base else None
+            payload["start_callback_url"] = worker_urls['start_callback_url']
         else:
-            payload["callback_url"] = f"{base}/api/gpu_callback" if base else None
-            payload["start_callback_url"] = f"{base}/api/gpu_started" if base else None
+            payload["callback_url"] = worker_urls['callback_url']
+            payload["start_callback_url"] = worker_urls['start_callback_url']
             if not upload_already_complete:
-                payload["upload_status_url"] = f"{base}/api/upload_status?job_id={job_id}" if base else None
+                payload["upload_status_url"] = worker_urls['upload_status_url']
         payload_json = json.dumps(payload, ensure_ascii=False).encode('utf-8')
 
         audio_bucket = str(bucket or (os.environ.get('S3_BUCKET') or '')).strip()
@@ -20441,10 +20693,11 @@ def _start_trigger_if_configured(
     if not endpoint_id or not api_key:
         return
     public_base = _public_base_url(request)
-    callback_url = f"{public_base}/api/gpu_callback"
-    start_callback_url = f"{public_base}/api/gpu_started"
-    upload_status_url = f"{public_base}/api/upload_status?job_id={job_id}"
-    job_options_url = f"{public_base}/api/job_transcription_options?job_id={job_id}" if public_base else None
+    worker_urls = _worker_callback_urls(public_base, job_id)
+    callback_url = worker_urls['callback_url']
+    start_callback_url = worker_urls['start_callback_url']
+    upload_status_url = worker_urls['upload_status_url']
+    job_options_url = worker_urls['job_options_url']
     lang_fields = _runpod_input_language_fields(language, transcription_options)
     payload = {
         "input": {
@@ -21127,6 +21380,8 @@ def _preprocess_music_vocals_then_trigger(job_id, payload, endpoint_id, api_key,
 def gpu_started():
     """Early handshake from worker: called once app_transcribe.py starts.
     Marks pending_trigger[job_id] as 'triggered' so frontend can move from 'queued' to 'processing'."""
+    if not _worker_callback_authorized():
+        return jsonify({"ok": False, "error": "Unauthorized"}), 401
     global gpu_started_at
     data = request.json or {}
     job_id = data.get('jobId') or data.get('job_id')
@@ -21160,6 +21415,8 @@ def gpu_started():
 @app.route('/api/upload_status', methods=['GET'])
 def upload_status():
     """Worker polls this until upload is complete. Set when trigger_processing is called (after frontend upload)."""
+    if not _worker_callback_authorized():
+        return jsonify({"error": "Unauthorized"}), 401
     job_id = request.args.get('job_id')
     if not job_id:
         return jsonify({"error": "job_id required"}), 400
@@ -21186,6 +21443,8 @@ def upload_status():
 @app.route('/api/job_transcription_options', methods=['GET'])
 def job_transcription_options():
     """RunPod worker fallback: same handoff fields as upload_status when status is complete."""
+    if not _worker_callback_authorized():
+        return jsonify({"error": "Unauthorized"}), 401
     job_id = request.args.get('job_id')
     if not job_id:
         return jsonify({"error": "job_id required"}), 400
@@ -21561,10 +21820,11 @@ def trigger_processing():
                 pinfo['credit_file_duration_sec'] = float(credit_reserve['file_duration_seconds'])
             pending_job_info[job_id] = pinfo
             public_base = _public_base_url(request)
-            callback_url = f"{public_base}/api/gpu_callback"
-            start_callback_url = f"{public_base}/api/gpu_started"
-            upload_status_url = f"{public_base}/api/upload_status?job_id={job_id}"
-            job_options_url = f"{public_base}/api/job_transcription_options?job_id={job_id}"
+            worker_urls = _worker_callback_urls(public_base, job_id)
+            callback_url = worker_urls['callback_url']
+            start_callback_url = worker_urls['start_callback_url']
+            upload_status_url = worker_urls['upload_status_url']
+            job_options_url = worker_urls['job_options_url']
             lang_fields = _runpod_input_language_fields(language, transcription_options, data)
             pinfo["language"] = lang_fields.get("language") or language
             if lang_fields.get("language_hint"):
@@ -21688,10 +21948,11 @@ def trigger_processing():
             speaker_count = 2
 
         public_base = _public_base_url(request)
-        callback_url = f"{public_base}/api/gpu_callback"
-        start_callback_url = f"{public_base}/api/gpu_started"
-        upload_status_url = f"{public_base}/api/upload_status?job_id={job_id}"
-        job_options_url = f"{public_base}/api/job_transcription_options?job_id={job_id}"
+        worker_urls = _worker_callback_urls(public_base, job_id)
+        callback_url = worker_urls['callback_url']
+        start_callback_url = worker_urls['start_callback_url']
+        upload_status_url = worker_urls['upload_status_url']
+        job_options_url = worker_urls['job_options_url']
 
         payload = {
             "input": {
@@ -21911,10 +22172,11 @@ def retry_trigger():
             # Explicit user retry: tear down gate and submit anyway.
             _clear_runpod_dispatch_gate(job_id, clear_result_cache=True)
         public_base = _public_base_url(request)
-        callback_url = f"{public_base}/api/gpu_callback"
-        start_callback_url = f"{public_base}/api/gpu_started"
-        upload_status_url = f"{public_base}/api/upload_status?job_id={job_id}"
-        job_options_url = f"{public_base}/api/job_transcription_options?job_id={job_id}" if public_base else None
+        worker_urls = _worker_callback_urls(public_base, job_id)
+        callback_url = worker_urls['callback_url']
+        start_callback_url = worker_urls['start_callback_url']
+        upload_status_url = worker_urls['upload_status_url']
+        job_options_url = worker_urls['job_options_url']
         payload = {
             "input": {
                 "s3Key": s3_key,
@@ -23815,6 +24077,8 @@ def start_process():
     Caution: starting another instance of this app may fail if the port is already in use.
     This endpoint is intended for local development/testing only.
     """
+    if not SIMULATION_MODE or not _is_local_host(request.host):
+        return jsonify({"error": "Not found"}), 404
     try:
         global spawned_process_pid
         # If we already started one, check if it's alive
@@ -23960,7 +24224,11 @@ def _profile_gpt_ready(payload):
 
 
 def _profile_check_job(job_id):
-    with app.test_request_context(f'/api/check_status/{job_id}'):
+    headers = {}
+    auth = request.headers.get('Authorization')
+    if auth:
+        headers['Authorization'] = auth
+    with app.test_request_context(f'/api/check_status/{job_id}', headers=headers):
         resp = check_job_status(job_id)
     data = resp.get_json(silent=True) or {}
     return data, int(resp.status_code or 200)
@@ -24288,6 +24556,9 @@ except ImportError as _medical_saas_import_err:
 def handle_connect():
     job_id = request.args.get('jobId')
     if job_id:
+        token = request.args.get('accessToken') or request.args.get('access_token') or ''
+        if _job_owner_denied(job_id, bearer_token=token):
+            return
         join_room(job_id)
         print(f"CLIENT CONNECTED: Joined room {job_id}")
 

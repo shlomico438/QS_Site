@@ -3523,7 +3523,8 @@ window.qsJoinMedicalEndpointScaleEvents = function qsJoinMedicalEndpointScaleEve
     }
     // Always re-emit join after reconnect — server room membership is lost on disconnect.
     try {
-        sock.emit('join', { room });
+        if (typeof window.qsEmitJoinRoom === 'function') window.qsEmitJoinRoom(room);
+        else sock.emit('join', { room });
         window.__QS_MEDICAL_ENDPOINT_EVENTS_JOINED = room;
     } catch (e) {
         window.__QS_MEDICAL_ENDPOINT_EVENTS_JOINED = null;
@@ -6972,6 +6973,37 @@ async function qsSupabaseAccessToken() {
     }
 }
 
+(function qsAttachSessionToSensitiveFetches() {
+    if (window.__qsSensitiveFetchWrapped) return;
+    window.__qsSensitiveFetchWrapped = true;
+    const orig = window.fetch.bind(window);
+    const needsSession = (url) => (
+        url.indexOf('/api/get_presigned_url') >= 0
+        || url.indexOf('/api/s3_exists') >= 0
+        || url.indexOf('/api/check_status/') >= 0
+        || url.indexOf('/api/runpod_scale') >= 0
+        || url.indexOf('/api/medical_training/') >= 0
+        || url.indexOf('/api/delete_job') >= 0
+        || url.indexOf('/api/recordings/delete') >= 0
+        || url.indexOf('/recording/') >= 0
+    );
+    window.fetch = async function (input, init) {
+        try {
+            const url = typeof input === 'string' ? input : (input && input.url) || '';
+            if (typeof url === 'string' && needsSession(url)) {
+                init = init ? Object.assign({}, init) : {};
+                const headers = new Headers(init.headers || {});
+                if (!headers.has('Authorization')) {
+                    const token = await qsSupabaseAccessToken();
+                    if (token) headers.set('Authorization', 'Bearer ' + token);
+                }
+                init.headers = headers;
+            }
+        } catch (_) {}
+        return orig(input, init);
+    };
+})();
+
 async function qsMedicalJsonHeaders() {
     const token = await qsSupabaseAccessToken();
     if (!token) throw new Error('medical_auth_required');
@@ -8166,11 +8198,16 @@ function qsGetSocket() {
     return window.socket || null;
 }
 
-window.qsEmitJoinRoom = function qsEmitJoinRoom(room) {
+window.qsEmitJoinRoom = async function qsEmitJoinRoom(room) {
     const sock = qsGetSocket();
     if (!sock || !room) return;
     if (typeof window.qsBindSocketHandlers === 'function') window.qsBindSocketHandlers(sock);
-    try { sock.emit('join', { room }); } catch (_) {}
+    const payload = { room };
+    try {
+        const token = await qsSupabaseAccessToken();
+        if (token) payload.accessToken = token;
+    } catch (_) {}
+    try { sock.emit('join', payload); } catch (_) {}
 };
 
 function qsBindSocketHandlers(socket) {
@@ -8196,7 +8233,8 @@ function qsBindSocketHandlers(socket) {
                 const stillActive = String(localStorage.getItem('activeJobId') || '').trim();
                 if (stillActive !== savedJobId) return;
                 console.log('🔄 Re-joining room:', savedJobId);
-                socket.emit('join', { room: savedJobId });
+                if (typeof window.qsEmitJoinRoom === 'function') window.qsEmitJoinRoom(savedJobId);
+                else socket.emit('join', { room: savedJobId });
                 try {
                     if (typeof window.startJobStatusPolling === 'function') {
                         if (window._pollingJobId !== savedJobId || !window._checkStatusPollInterval) {

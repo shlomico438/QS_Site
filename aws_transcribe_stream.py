@@ -1937,6 +1937,27 @@ def cleanup_transcribe_socketio_bridge(sid: str) -> None:
         logger.debug('transcribe socketio cleanup finish failed', exc_info=True)
 
 
+_LIVE_START_LOCK = threading.Lock()
+_LIVE_START_HITS = {}
+
+
+def _live_transcribe_start_allowed() -> bool:
+    """Cap new live sessions per IP. Guest try-only streams have no account to bill."""
+    forwarded = str(request.headers.get('X-Forwarded-For') or '').split(',')[0].strip()
+    ip = forwarded or str(request.remote_addr or '').strip() or 'unknown'
+    now = time.time()
+    window = 10 * 60
+    limit = 8
+    with _LIVE_START_LOCK:
+        hits = [stamp for stamp in _LIVE_START_HITS.get(ip, []) if now - stamp < window]
+        if len(hits) >= limit:
+            _LIVE_START_HITS[ip] = hits
+            return False
+        hits.append(now)
+        _LIVE_START_HITS[ip] = hits
+    return True
+
+
 def medical_extension_socket_origin_allowed(config, origin) -> bool:
     """Apply the extension allowlist only to clients declaring extension mode.
 
@@ -2016,6 +2037,11 @@ def register_transcribe_socketio_handlers(socketio) -> None:
         if not medical_extension_socket_origin_allowed(cfg, request.headers.get('Origin')):
             logger.warning('transcribe socketio rejected sid=%s reason=extension_origin_not_allowed', sid)
             _emit_to_sid(sid, {'type': 'error', 'error': 'extension_origin_not_allowed'})
+            cleanup_transcribe_socketio_bridge(sid)
+            return
+        if not _live_transcribe_start_allowed():
+            logger.warning('transcribe socketio rejected sid=%s reason=rate_limited', sid)
+            _emit_to_sid(sid, {'type': 'error', 'error': 'rate_limited'})
             cleanup_transcribe_socketio_bridge(sid)
             return
         token = str(cfg.get('access_token') or cfg.get('accessToken') or '').strip()
