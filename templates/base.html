@@ -4,6 +4,86 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    {# Mute console.log/info/debug/warn on production. Enable from DevTools: qsConsole(true) #}
+    <script>
+      (function () {
+        var STORAGE_KEY = 'qs_console';
+        var c = window.console;
+        if (!c) return;
+        var orig = {
+          log: c.log && c.log.bind(c),
+          info: c.info && c.info.bind(c),
+          debug: c.debug && c.debug.bind(c),
+          warn: c.warn && c.warn.bind(c),
+          error: c.error && c.error.bind(c)
+        };
+        function ts() { return new Date().toISOString(); }
+        function wrap(method) {
+          var fn = orig[method] || orig.log;
+          return function () {
+            var args = Array.prototype.slice.call(arguments);
+            args.unshift('[' + ts() + ']');
+            return fn.apply(null, args);
+          };
+        }
+        function readForced() {
+          try {
+            return String(localStorage.getItem(STORAGE_KEY) || '').trim();
+          } catch (_) {
+            return '';
+          }
+        }
+        function defaultEnabled() {
+          var host = String((window.location && window.location.hostname) || '').toLowerCase();
+          return host === 'localhost' || host === '127.0.0.1';
+        }
+        function apply(enabled) {
+          window.__QS_CONSOLE_ENABLED = !!enabled;
+          if (enabled) {
+            c.log = wrap('log');
+            c.info = wrap('info');
+            c.debug = wrap('debug');
+            c.warn = wrap('warn');
+          } else {
+            c.log = function () {};
+            c.info = function () {};
+            c.debug = function () {};
+            c.warn = function () {};
+          }
+          // Keep console.error for real failures; still timestamped.
+          c.error = wrap('error');
+        }
+        function setEnabled(on, persist) {
+          var enabled = !!on;
+          if (persist !== false) {
+            try { localStorage.setItem(STORAGE_KEY, enabled ? '1' : '0'); } catch (_) {}
+          }
+          apply(enabled);
+          try {
+            (orig.error || orig.log)(
+              '[qs] console ' + (enabled ? 'enabled' : 'disabled')
+              + ' — qsConsole(true) / qsConsole(false)'
+            );
+          } catch (_) {}
+          return enabled;
+        }
+        var forced = readForced();
+        var enabled = forced === '1' ? true : forced === '0' ? false : defaultEnabled();
+        apply(enabled);
+        window.qsConsole = function (on) {
+          if (arguments.length === 0) {
+            return !!window.__QS_CONSOLE_ENABLED;
+          }
+          if (on === 'toggle') {
+            return setEnabled(!window.__QS_CONSOLE_ENABLED, true);
+          }
+          var v = on;
+          if (v === '1' || v === 'on' || v === 'true') v = true;
+          if (v === '0' || v === 'off' || v === 'false') v = false;
+          return setEnabled(!!v, true);
+        };
+      })();
+    </script>
     <!-- Google tag + Meta Pixel — load only after first user interaction -->
     <script>
       // Defer marketing tags until the user scrolls, moves the mouse, or touches the page.

@@ -106,54 +106,9 @@ const supabase = createClient(supabaseUrl, supabaseAnonKey, {
 });
 try { window.supabase = supabase; } catch (_) {}
 
-// Console gate + timestamp prefix on every line:
-// - Default ON for localhost (dev), OFF for non-local hosts (production-like).
-// - Override via localStorage key `qs_console`:
-//     '1' => force enable, '0' => force disable.
-(() => {
-    let enabled = false;
-    try {
-        const forced = String(localStorage.getItem('qs_console') || '').trim();
-        if (forced === '1') enabled = true;
-        else if (forced === '0') enabled = false;
-        else {
-            const host = String(window.location && window.location.hostname || '').toLowerCase();
-            enabled = (host === 'localhost' || host === '127.0.0.1');
-        }
-    } catch (_) {
-        enabled = false;
-    }
-    window.__QS_CONSOLE_ENABLED = enabled;
-    const c = window.console;
-    if (!c) return;
-    const qsConsoleTs = () => new Date().toISOString();
-    const qsWrapConsole = (method) => {
-        const orig = typeof c[method] === 'function' ? c[method].bind(c) : c.log.bind(c);
-        return function (...args) {
-            return orig(`[${qsConsoleTs()}]`, ...args);
-        };
-    };
-    const wrapped = {
-        log: qsWrapConsole('log'),
-        info: qsWrapConsole('info'),
-        debug: qsWrapConsole('debug'),
-        warn: qsWrapConsole('warn'),
-        error: qsWrapConsole('error'),
-    };
-    if (!enabled) {
-        c.log = () => {};
-        c.info = () => {};
-        c.debug = () => {};
-        c.warn = () => {};
-    } else {
-        c.log = wrapped.log;
-        c.info = wrapped.info;
-        c.debug = wrapped.debug;
-        c.warn = wrapped.warn;
-    }
-    // console.error always active on prod — upload/audio-profile diagnostics; still timestamped.
-    c.error = wrapped.error;
-})();
+// Console mute is installed early in templates/base.html.
+// Production: off by default. DevTools: qsConsole(true) / qsConsole(false)
+// (persists in localStorage key qs_console).
 
 // --- GLOBAL STATE ---
 window.isTriggering = false;
@@ -5878,12 +5833,11 @@ function qsUploadTrace(phase, detail) {
     } catch (_) {}
 }
 
-/** Same as qsUploadTrace but uses console.error — survives __QS_CONSOLE_ENABLED gate (log/info/debug/warn are no-oped on prod hosts). */
+/** Upload diagnostics — muted on production unless qsConsole(true). */
 function qsUploadTraceErr(phase, detail) {
     try {
-        if (typeof console !== 'undefined' && typeof console.error === 'function') {
-            console.error('[qs-upload]', Object.assign({ phase, ts: new Date().toISOString() }, detail || {}));
-        }
+        if (window.__QS_CONSOLE_ENABLED === false) return;
+        console.log('[qs-upload]', Object.assign({ phase, ts: new Date().toISOString() }, detail || {}));
     } catch (_) {}
 }
 
