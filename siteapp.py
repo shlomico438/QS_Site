@@ -54,7 +54,10 @@ APP_ROOT = pathlib.Path(__file__).resolve().parent
 TRANSLATE_SCRIPT = APP_ROOT / 'scripts' / 'translate.js'
 
 S3_BUCKET = os.environ.get("S3_BUCKET")
-MEDICAL_S3_BUCKET = os.environ.get("MEDICAL_S3_BUCKET") or "quickscribe-hippa-backet"
+# Historic single medical bucket (EU). Kept as default docs bucket until env cutover,
+# and as the automatic read-fallback source when writes move to Israel.
+_DEFAULT_MEDICAL_LEGACY_BUCKET = "quickscribe-hippa-backet"
+MEDICAL_S3_BUCKET = os.environ.get("MEDICAL_S3_BUCKET") or _DEFAULT_MEDICAL_LEGACY_BUCKET
 
 
 def _s3_cdn_base_url():
@@ -88,13 +91,68 @@ def _aws_region():
 
 
 def _medical_aws_region():
-    """HIPAA medical bucket region (never inherit R2's AWS_REGION=auto)."""
+    """Primary medical buckets region (Israel after cutover; never inherit R2's auto)."""
     return _sanitize_aws_region(
         os.environ.get('MEDICAL_S3_REGION')
         or os.environ.get('AWS_DEFAULT_REGION')
         or os.environ.get('AWS_REGION'),
         'eu-north-1',
     )
+
+
+def _medical_legacy_aws_region():
+    """Region for MEDICAL_S3_LEGACY_BUCKET (historic EU medical store)."""
+    return _sanitize_aws_region(
+        os.environ.get('MEDICAL_S3_LEGACY_REGION'),
+        'eu-north-1',
+    )
+
+
+def _medical_docs_bucket_name():
+    """Primary medical documents bucket (transcripts / summaries / warmup hints)."""
+    return (os.environ.get('MEDICAL_S3_BUCKET') or MEDICAL_S3_BUCKET or _DEFAULT_MEDICAL_LEGACY_BUCKET).strip()
+
+
+def _medical_audio_bucket_name():
+    """Primary medical raw-audio bucket; falls back to docs bucket when unset."""
+    audio = (os.environ.get('MEDICAL_AUDIO_S3_BUCKET') or '').strip()
+    return audio or _medical_docs_bucket_name()
+
+
+def _medical_legacy_bucket_name():
+    """Optional EU (or prior) medical bucket for read fallback during migration.
+
+    Set MEDICAL_S3_LEGACY_BUCKET explicitly, or leave unset to auto-use the historic
+    default whenever primary writes no longer target that bucket. Set to '-' / 'none'
+    / 'off' to disable fallback.
+    """
+    explicit = (os.environ.get('MEDICAL_S3_LEGACY_BUCKET') or '').strip()
+    if explicit.lower() in ('-', 'none', 'off', 'false', '0'):
+        return ''
+    if explicit:
+        return explicit
+    docs = _medical_docs_bucket_name()
+    audio = _medical_audio_bucket_name()
+    if docs != _DEFAULT_MEDICAL_LEGACY_BUCKET and audio != _DEFAULT_MEDICAL_LEGACY_BUCKET:
+        return _DEFAULT_MEDICAL_LEGACY_BUCKET
+    return ''
+
+
+def _medical_s3_bucket_name():
+    """Backward-compatible alias: primary medical documents bucket."""
+    return _medical_docs_bucket_name()
+
+
+def _is_medical_managed_bucket(bucket):
+    """True for any medical primary or legacy bucket name."""
+    b = str(bucket or '').strip()
+    if not b:
+        return False
+    return b in {
+        _medical_docs_bucket_name(),
+        _medical_audio_bucket_name(),
+        _medical_legacy_bucket_name(),
+    }
 
 
 def _r2_region():
@@ -130,10 +188,6 @@ def _r2_storage_selected():
     )
 
 
-def _medical_s3_bucket_name():
-    return (MEDICAL_S3_BUCKET or '').strip()
-
-
 def _bucket_uses_r2(bucket):
     """Only the standard RunPod bucket uses R2; medical and other buckets use AWS S3."""
     # Backend selection must not depend on credentials being complete. Otherwise
@@ -141,15 +195,16 @@ def _bucket_uses_r2(bucket):
     # incorrectly tries the ECS task-role credential chain.
     b = str(bucket or '').strip()
     selected = _r2_storage_selected()
-    medical = _medical_s3_bucket_name()
     standard = _standard_s3_bucket_name()
-    return bool(selected and standard and b == standard and b != medical)
+    return bool(selected and standard and b == standard and not _is_medical_managed_bucket(b))
 
 
 def _s3_region_for_bucket(bucket):
     b = str(bucket or '').strip()
-    medical = _medical_s3_bucket_name()
-    if medical and b == medical:
+    legacy = _medical_legacy_bucket_name()
+    if legacy and b == legacy:
+        return _medical_legacy_aws_region()
+    if _is_medical_managed_bucket(b):
         return _medical_aws_region()
     if _bucket_uses_r2(bucket):
         return _r2_region()
@@ -1930,7 +1985,7 @@ def _medical_apply_sns_capacity(capacity, source_payload=None):
 
 
 def _medical_warmup_hint_bucket():
-    return (MEDICAL_S3_BUCKET or '').strip()
+    return _medical_docs_bucket_name()
 
 
 def _read_medical_warmup_hint_s3():
@@ -4498,6 +4553,66 @@ def _is_medical_s3_key(s3_key):
     return ('/raw-audio/' in k) or ('/summaries/' in k) or ('/transcripts/' in k)
 
 
+def _is_medical_audio_s3_key(s3_key):
+    """True for medical raw-audio object keys (new or legacy nested layout)."""
+    k = str(s3_key or '').strip()
+    if not k:
+        return False
+    return k.startswith('raw-audio/') or ('/raw-audio/' in k)
+
+
+def _medical_primary_bucket_for_key(s3_key):
+    """Write/target bucket for a medical key (audio vs documents)."""
+    if _is_medical_audio_s3_key(s3_key):
+        return _medical_audio_bucket_name()
+    return _medical_docs_bucket_name()
+
+
+def _medical_read_buckets_for_key(s3_key):
+    """Ordered medical buckets to try for reads: primary, then legacy fallback."""
+    out = []
+    primary = _medical_primary_bucket_for_key(s3_key)
+    if primary:
+        out.append(primary)
+    legacy = _medical_legacy_bucket_name()
+    if legacy and legacy not in out:
+        out.append(legacy)
+    return out
+
+
+def _find_s3_bucket_for_key(s3_key, user_id=None, data=None):
+    """Bucket that currently holds s3_key (medical: primary then legacy; else profile)."""
+    return _presign_bucket_for_key(user_id, s3_key, data)
+
+
+def _s3_get_object_from_candidates(s3_key, buckets, range_header=None):
+    """get_object against candidate buckets; return (bucket, client, response) or raise last error."""
+    key = str(s3_key or '').strip()
+    last_err = None
+    for bucket in (buckets or []):
+        b = str(bucket or '').strip()
+        if not b or not key:
+            continue
+        client = _s3_boto_client(bucket=b)
+        get_kw = {'Bucket': b, 'Key': key}
+        if range_header:
+            get_kw['Range'] = range_header
+        try:
+            return b, client, client.get_object(**get_kw)
+        except ClientError as ce:
+            code = str((ce.response or {}).get('Error', {}).get('Code', '')).strip()
+            if code in ('404', 'NoSuchKey', 'NotFound', 'NoSuchBucket'):
+                last_err = ce
+                continue
+            raise
+    if last_err is not None:
+        raise last_err
+    raise ClientError(
+        {'Error': {'Code': 'NoSuchKey', 'Message': 'Not found in candidate buckets'}},
+        'GetObject',
+    )
+
+
 def _require_medical_kms_or_raise(is_medical):
     """Return KMS key id for medical uploads, or '' when SSE-KMS should be omitted.
 
@@ -4530,12 +4645,21 @@ def _resolve_storage_profile(user_id, input_s3_key=None, is_medical=None):
     safe_user = str(user_id or 'anonymous').strip() or 'anonymous'
     if inferred_medical:
         # HIPAA layout (top-level prefixes for lifecycle rules on raw-audio/ only):
-        #   raw-audio/users/{id}/recording.webm
-        #   transcripts/users/{id}/....json
-        #   summaries/users/{id}/....json
+        #   raw-audio/users/{id}/recording.webm  -> MEDICAL_AUDIO_S3_BUCKET
+        #   transcripts/users/{id}/....json      -> MEDICAL_S3_BUCKET (docs)
+        #   summaries/users/{id}/....json        -> MEDICAL_S3_BUCKET (docs)
+        audio_bucket = _medical_audio_bucket_name()
+        docs_bucket = _medical_docs_bucket_name()
+        if key:
+            write_bucket = _medical_primary_bucket_for_key(key)
+        else:
+            # New uploads / sign-s3 default to the audio (input) bucket.
+            write_bucket = audio_bucket
         return {
             "is_medical": True,
-            "bucket": MEDICAL_S3_BUCKET,
+            "bucket": write_bucket,
+            "audio_bucket": audio_bucket,
+            "docs_bucket": docs_bucket,
             "input_prefix": f"raw-audio/users/{safe_user}",
             "transcript_prefix": f"transcripts/users/{safe_user}",
             "output_prefix": f"summaries/users/{safe_user}",
@@ -4543,10 +4667,32 @@ def _resolve_storage_profile(user_id, input_s3_key=None, is_medical=None):
     return {
         "is_medical": False,
         "bucket": _standard_s3_bucket_name(),
+        "audio_bucket": _standard_s3_bucket_name(),
+        "docs_bucket": _standard_s3_bucket_name(),
         "input_prefix": f"users/{safe_user}/input",
         "transcript_prefix": f"users/{safe_user}/output",
         "output_prefix": f"users/{safe_user}/output",
     }
+
+
+def _storage_profile_write_bucket(profile, s3_key=None):
+    """Bucket used for writes for this profile + key."""
+    if not isinstance(profile, dict):
+        return ''
+    if profile.get('is_medical'):
+        key = str(s3_key or '').strip()
+        if key:
+            return _medical_primary_bucket_for_key(key)
+        return str(profile.get('audio_bucket') or profile.get('bucket') or '').strip()
+    return str(profile.get('bucket') or '').strip()
+
+
+def _storage_profile_docs_bucket(profile):
+    if not isinstance(profile, dict):
+        return ''
+    if profile.get('is_medical'):
+        return str(profile.get('docs_bucket') or profile.get('bucket') or '').strip()
+    return str(profile.get('bucket') or '').strip()
 
 
 def _s3_key_allowed_for_user(s3_key, user_id):
@@ -4642,9 +4788,26 @@ def _worker_callback_urls(public_base, job_id=None):
 
 
 def _presign_bucket_for_key(user_id, s3_key, data=None):
-    """S3 bucket for presigned GET/HEAD: key layout wins over client isMedical."""
+    """S3 bucket for presigned GET/HEAD: key layout wins over client isMedical.
+
+    Medical keys: probe primary (IL audio/docs) then legacy EU so Personal still
+    opens pre-migration objects without rewriting jobs rows.
+    """
     key = str(s3_key or '').strip()
     path_medical = _is_medical_s3_key(key)
+    if path_medical:
+        for bucket in _medical_read_buckets_for_key(key):
+            try:
+                if _s3_object_exists(bucket, key):
+                    return bucket
+            except Exception:
+                logging.debug(
+                    "_presign_bucket_for_key probe failed bucket=%s key=%s",
+                    bucket,
+                    key[-80:],
+                    exc_info=True,
+                )
+        return _medical_primary_bucket_for_key(key)
     # Never force the HIPAA bucket for clearly standard keys (users/{id}/input|output/...).
     if key.startswith('users/') and not path_medical:
         medical = False
@@ -5635,7 +5798,13 @@ def stream_s3_media(token):
     if not bucket:
         return jsonify({"error": "S3 bucket not configured"}), 500
 
-    s3_client = _s3_boto_client(bucket=bucket)
+    read_buckets = (
+        _medical_read_buckets_for_key(s3_key)
+        if _is_medical_s3_key(s3_key)
+        else [bucket]
+    )
+    if not read_buckets:
+        read_buckets = [bucket]
 
     def _ctype_override(ct, key):
         if key and str(key).lower().endswith('.mov'):
@@ -5643,13 +5812,19 @@ def stream_s3_media(token):
         return ct or 'application/octet-stream'
 
     if request.method == 'HEAD':
-        try:
-            ho = s3_client.head_object(Bucket=bucket, Key=s3_key)
-        except ClientError as ce:
-            code = str((ce.response or {}).get('Error', {}).get('Code', '')).strip()
-            if code in ('404', 'NoSuchKey', 'NotFound'):
-                return '', 404
-            raise
+        ho = None
+        for cand in read_buckets:
+            try:
+                ho = _s3_boto_client(bucket=cand).head_object(Bucket=cand, Key=s3_key)
+                bucket = cand
+                break
+            except ClientError as ce:
+                code = str((ce.response or {}).get('Error', {}).get('Code', '')).strip()
+                if code in ('404', 'NoSuchKey', 'NotFound', 'NoSuchBucket'):
+                    continue
+                raise
+        if ho is None:
+            return '', 404
         h = {
             'Accept-Ranges': 'bytes',
             'Cache-Control': 'private, no-store',
@@ -5659,15 +5834,12 @@ def stream_s3_media(token):
             h['Content-Length'] = str(int(ho['ContentLength']))
         return Response('', status=200, headers=h)
 
-    get_kw = {'Bucket': bucket, 'Key': s3_key}
     rng = request.headers.get('Range')
-    if rng:
-        get_kw['Range'] = rng
     try:
-        obj = s3_client.get_object(**get_kw)
+        bucket, _client, obj = _s3_get_object_from_candidates(s3_key, read_buckets, range_header=rng)
     except ClientError as ce:
         code = str((ce.response or {}).get('Error', {}).get('Code', '')).strip()
-        if code in ('404', 'NoSuchKey', 'NotFound'):
+        if code in ('404', 'NoSuchKey', 'NotFound', 'NoSuchBucket'):
             return jsonify({"error": "Not found"}), 404
         raise
 
@@ -6159,11 +6331,13 @@ def _put_transcript_json_to_s3(user_id, input_s3_key, transcript, stage='gpt', i
     # Keep a single canonical transcript object key.
     # `stage` is accepted for backward compatibility, but ignored.
     result_s3_key = base + '.json'
+    # Medical transcripts/summaries always write to the documents bucket (not audio).
+    write_bucket = _storage_profile_docs_bucket(profile) if profile["is_medical"] else profile["bucket"]
 
     body = json.dumps(transcript, ensure_ascii=False).encode('utf-8')
-    s3_client = _s3_boto_client(bucket=profile["bucket"])
+    s3_client = _s3_boto_client(bucket=write_bucket)
     put_kw = {
-        'Bucket': profile["bucket"],
+        'Bucket': write_bucket,
         'Key': result_s3_key,
         'Body': body,
         'ContentType': 'application/json',
@@ -6194,7 +6368,7 @@ def _put_transcript_json_to_s3(user_id, input_s3_key, transcript, stage='gpt', i
                     ensure_ascii=False,
                 ).encode('utf-8')
                 summary_kw = {
-                    'Bucket': profile["bucket"],
+                    'Bucket': write_bucket,
                     'Key': summary_key,
                     'Body': summary_body,
                     'ContentType': 'application/json',
@@ -6220,7 +6394,7 @@ def _put_transcript_json_to_s3(user_id, input_s3_key, transcript, stage='gpt', i
     try:
         def _delete_legacy():
             s3_client.delete_object(
-                Bucket=profile["bucket"],
+                Bucket=write_bucket,
                 Key=legacy_pre_align_key
             )
 
@@ -6233,8 +6407,7 @@ def _put_transcript_json_to_s3(user_id, input_s3_key, transcript, stage='gpt', i
 def _get_transcript_json_from_s3(user_id, input_s3_key, stage='gpt', is_medical=None):
     """Read existing transcript JSON from S3 (same key we would write). Returns dict or None."""
     profile = _resolve_storage_profile(user_id, input_s3_key=input_s3_key, is_medical=is_medical)
-    bucket = profile["bucket"]
-    if not bucket or not input_s3_key:
+    if not input_s3_key:
         return None
     base = _derive_output_key_base(user_id, input_s3_key, is_medical=profile["is_medical"])
     # Keep a single canonical transcript object key.
@@ -6252,20 +6425,33 @@ def _get_transcript_json_from_s3(user_id, input_s3_key, stage='gpt', is_medical=
         if summary_key not in keys_to_try:
             keys_to_try.append(summary_key)
     try:
-        s3_client = _s3_boto_client(bucket=bucket)
         for key in keys_to_try:
-            try:
-                resp = s3_client.get_object(Bucket=bucket, Key=key)
-                raw = resp['Body'].read().decode('utf-8')
-                data = json.loads(raw)
-                if isinstance(data, dict):
-                    return data
-            except ClientError as e:
-                code = (e.response or {}).get('Error', {}).get('Code', '')
-                if code in ('NoSuchKey', '404'):
+            buckets = (
+                _medical_read_buckets_for_key(key)
+                if profile["is_medical"]
+                else [profile["bucket"]]
+            )
+            for bucket in buckets:
+                if not bucket:
                     continue
-                logging.warning("_get_transcript_json_from_s3 ClientError %s key=%s", code, key)
-                return None
+                try:
+                    s3_client = _s3_boto_client(bucket=bucket)
+                    resp = s3_client.get_object(Bucket=bucket, Key=key)
+                    raw = resp['Body'].read().decode('utf-8')
+                    data = json.loads(raw)
+                    if isinstance(data, dict):
+                        return data
+                except ClientError as e:
+                    code = (e.response or {}).get('Error', {}).get('Code', '')
+                    if code in ('NoSuchKey', '404', 'NotFound', 'NoSuchBucket'):
+                        continue
+                    logging.warning(
+                        "_get_transcript_json_from_s3 ClientError %s bucket=%s key=%s",
+                        code,
+                        bucket,
+                        key,
+                    )
+                    return None
         return None
     except (json.JSONDecodeError, UnicodeDecodeError) as e:
         logging.warning("_get_transcript_json_from_s3 decode error: %s", e)
@@ -10177,27 +10363,38 @@ def _doctor_prompt_public_profile(profile):
     }
 
 
-def _delete_s3_keys_batch(keys, s3_client=None):
+def _delete_s3_keys_batch(keys, s3_client=None, bucket=None):
+    """Delete object keys. Medical keys are removed from primary + legacy buckets."""
     keys = [str(k).strip() for k in (keys or []) if str(k).strip()]
     if not keys:
         return 0
-    bucket = os.environ.get('S3_BUCKET')
-    if not bucket:
-        return 0
-    if s3_client is None:
-        s3_client = _s3_boto_client(bucket=bucket)
+    standard_bucket = str(bucket or os.environ.get('S3_BUCKET') or '').strip()
+    by_bucket = {}
+    for key in keys:
+        if _is_medical_s3_key(key):
+            candidates = _medical_read_buckets_for_key(key)
+        else:
+            candidates = [standard_bucket] if standard_bucket else []
+        for cand in candidates:
+            c = str(cand or '').strip()
+            if not c:
+                continue
+            by_bucket.setdefault(c, []).append(key)
     deleted_count = 0
-    for i in range(0, len(keys), 1000):
-        chunk = keys[i:i + 1000]
-        try:
-            res = s3_client.delete_objects(
-                Bucket=bucket,
-                Delete={"Objects": [{"Key": k} for k in chunk], "Quiet": True}
-            )
-            deleted_count += len(res.get("Deleted") or [])
-        except Exception:
-            # Best effort cleanup; continue deleting DB row even if some objects fail.
-            continue
+    for bkt, bkt_keys in by_bucket.items():
+        uniq = list(dict.fromkeys(bkt_keys))
+        client = s3_client if (s3_client is not None and bkt == standard_bucket) else _s3_boto_client(bucket=bkt)
+        for i in range(0, len(uniq), 1000):
+            chunk = uniq[i:i + 1000]
+            try:
+                res = client.delete_objects(
+                    Bucket=bkt,
+                    Delete={"Objects": [{"Key": k} for k in chunk], "Quiet": True}
+                )
+                deleted_count += len(res.get("Deleted") or [])
+            except Exception:
+                # Best effort cleanup; continue deleting DB row even if some objects fail.
+                continue
     return deleted_count
 
 
@@ -10299,35 +10496,54 @@ def _supabase_delete_jobs_by_ids(supabase_url, headers, user_id, job_ids):
 def _collect_s3_keys_for_job_rows(rows, user_id):
     """Collect all S3 keys for job rows, listing derived prefixes in parallel."""
     keys_to_delete = set()
-    prefixes = []
+    standard_prefixes = []
+    medical_prefixes = []
     for row in (rows or []):
         keys_to_delete |= _recording_direct_keys_from_row(row)
         input_key = str((row or {}).get('input_s3_key') or '').strip()
-        if input_key:
-            try:
-                prefixes.append(_derive_output_key_base(user_id, input_key))
-            except Exception:
-                pass
-
-    bucket = os.environ.get('S3_BUCKET')
-    if not bucket or not prefixes:
-        return keys_to_delete, None
-
-    s3_client = _s3_boto_client(bucket=bucket)
-    uniq_prefixes = sorted({p for p in prefixes if p})
-
-    def _list_one(prefix):
+        if not input_key:
+            continue
         try:
-            return _list_s3_keys_under_prefix(s3_client, bucket, prefix)
+            base = _derive_output_key_base(user_id, input_key)
+        except Exception:
+            base = ''
+        if _is_medical_s3_key(input_key):
+            if base:
+                medical_prefixes.append(base)
+            try:
+                summary_base = _derive_summary_key_base(user_id, input_key, is_medical=True)
+            except Exception:
+                summary_base = ''
+            if summary_base:
+                medical_prefixes.append(summary_base)
+        elif base:
+            standard_prefixes.append(base)
+
+    standard_bucket = (os.environ.get('S3_BUCKET') or '').strip()
+    s3_client = _s3_boto_client(bucket=standard_bucket) if standard_bucket else None
+    list_jobs = []
+    if standard_bucket and standard_prefixes:
+        for prefix in sorted({p for p in standard_prefixes if p}):
+            list_jobs.append((standard_bucket, prefix))
+    for prefix in sorted({p for p in medical_prefixes if p}):
+        # Derived JSON lives under docs (+ legacy during migration).
+        for bkt in _medical_read_buckets_for_key(prefix if prefix.endswith('.json') else prefix + '.json'):
+            if bkt:
+                list_jobs.append((bkt, prefix))
+
+    def _list_one(item):
+        bkt, prefix = item
+        try:
+            return _list_s3_keys_under_prefix(_s3_boto_client(bucket=bkt), bkt, prefix)
         except Exception:
             return []
 
-    # Parallel prefix listing — the main cost when deleting many recordings.
-    max_workers = min(12, max(1, len(uniq_prefixes)))
-    with ThreadPoolExecutor(max_workers=max_workers) as pool:
-        for listed in pool.map(_list_one, uniq_prefixes):
-            for kk in listed:
-                keys_to_delete.add(kk)
+    if list_jobs:
+        max_workers = min(12, max(1, len(list_jobs)))
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            for listed in pool.map(_list_one, list_jobs):
+                for kk in listed:
+                    keys_to_delete.add(kk)
     return keys_to_delete, s3_client
 
 
@@ -19562,7 +19778,8 @@ def sign_s3_multipart_part_urls():
         return jsonify({"status": "error", "message": str(e)}), 400
 
     prof = _resolve_storage_profile(user_id, input_s3_key=s3_key, is_medical=is_medical)
-    if bucket_in and bucket_in != prof['bucket']:
+    bucket = _storage_profile_write_bucket(prof, s3_key)
+    if bucket_in and bucket_in != bucket:
         return jsonify({"status": "error", "message": "Bucket mismatch"}), 400
 
     if not isinstance(part_numbers, list) or not part_numbers:
@@ -19570,7 +19787,6 @@ def sign_s3_multipart_part_urls():
     if len(part_numbers) > 100:
         return jsonify({"status": "error", "message": "Too many parts in one request"}), 400
 
-    bucket = prof['bucket']
     if not _s3_storage_credentials_configured(bucket):
         return jsonify({"status": "error", "message": _s3_credentials_error_message(bucket)}), 500
 
@@ -19630,7 +19846,7 @@ def sign_s3_multipart_complete():
         return jsonify({"status": "error", "message": str(e)}), 400
 
     prof = _resolve_storage_profile(user_id, input_s3_key=s3_key, is_medical=is_medical)
-    bucket = prof['bucket']
+    bucket = _storage_profile_write_bucket(prof, s3_key)
     if bucket_in and bucket_in != bucket:
         return jsonify({"status": "error", "message": "Bucket mismatch"}), 400
 
@@ -19695,7 +19911,7 @@ def sign_s3_multipart_abort():
         return jsonify({"status": "error", "message": str(e)}), 400
 
     prof = _resolve_storage_profile(user_id, input_s3_key=s3_key, is_medical=is_medical)
-    bucket = prof['bucket']
+    bucket = _storage_profile_write_bucket(prof, s3_key)
     if bucket_in and bucket_in != bucket:
         return jsonify({"status": "error", "message": "Bucket mismatch"}), 400
 
@@ -19732,7 +19948,7 @@ def delete_uploaded_input():
     except ValueError as e:
         return jsonify({"status": "error", "message": str(e)}), 400
     prof = _resolve_storage_profile(user_id, input_s3_key=s3_key, is_medical=is_medical)
-    bucket = prof['bucket']
+    bucket = _storage_profile_write_bucket(prof, s3_key)
     if bucket_in and bucket_in != bucket:
         return jsonify({"status": "error", "message": "Bucket mismatch"}), 400
     if not _s3_storage_credentials_configured(bucket):
@@ -20160,7 +20376,7 @@ def api_medical_archive_recording():
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
     storage = _resolve_storage_profile(user_id, input_s3_key=s3_key, is_medical=True)
-    bucket = str(storage.get('bucket') or '').strip()
+    bucket = _storage_profile_write_bucket(storage, s3_key)
     if not bucket:
         return jsonify({'error': 'bucket required'}), 400
     content_type = _guess_upload_content_type(s3_key, upload.mimetype or request.form.get('filetype'))
@@ -20338,7 +20554,12 @@ def api_medical_transcribe_gaps():
     bucket = str(data.get('bucket') or '').strip()
     if not pcm_bytes:
         storage = _resolve_storage_profile(user_id, input_s3_key=s3_key, is_medical=True)
-        bucket = str(data.get('bucket') or storage.get('bucket') or '').strip()
+        bucket = str(
+            data.get('bucket')
+            or _storage_profile_write_bucket(storage, s3_key)
+            or storage.get('bucket')
+            or ''
+        ).strip()
         if not bucket:
             return jsonify({'error': 'bucket required'}), 400
     locale = str(data.get('locale') or 'he').strip() or 'he'
@@ -20356,11 +20577,14 @@ def api_medical_transcribe_gaps():
     if pcm_bytes:
         timeout_sec = min(timeout_sec, 45.0)
 
-    s3_client = _s3_boto_client(bucket=bucket) if bucket and not pcm_bytes else None
+    s3_client = None
     recording_bytes = b''
     if not pcm_bytes:
+        read_buckets = list(_medical_read_buckets_for_key(s3_key))
+        if bucket and bucket not in read_buckets:
+            read_buckets.insert(0, bucket)
         try:
-            obj = s3_client.get_object(Bucket=bucket, Key=s3_key)
+            bucket, s3_client, obj = _s3_get_object_from_candidates(s3_key, read_buckets)
             recording_bytes = obj['Body'].read()
         except Exception as get_err:
             aws_code, aws_msg = _public_s3_error(get_err)
@@ -21585,7 +21809,12 @@ def trigger_processing():
         if medical_error:
             return medical_error
         storage_profile = _resolve_storage_profile((data.get('userId') or data.get('user_id') or _extract_user_id_from_s3_key(s3_key)), input_s3_key=s3_key, is_medical=is_medical)
-        target_bucket = str(data.get('bucket') or storage_profile.get('bucket') or '').strip() or None
+        target_bucket = str(
+            data.get('bucket')
+            or _storage_profile_write_bucket(storage_profile, s3_key)
+            or storage_profile.get('bucket')
+            or ''
+        ).strip() or None
         _require_medical_kms_or_raise(is_medical)
         audio_profile_info = {"profile": "unknown", "reason": "disabled"}
         audio_profile_source = None
