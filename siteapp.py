@@ -4585,14 +4585,52 @@ def _find_s3_bucket_for_key(s3_key, user_id=None, data=None):
     return _presign_bucket_for_key(user_id, s3_key, data)
 
 
+def _s3_client_error_http_status(exc):
+    try:
+        return int(((exc.response or {}).get('ResponseMetadata') or {}).get('HTTPStatusCode') or 0)
+    except (TypeError, ValueError, AttributeError):
+        return 0
+
+
+def _s3_client_error_code(exc):
+    try:
+        return str(((exc.response or {}).get('Error') or {}).get('Code') or '').strip()
+    except Exception:
+        return ''
+
+
+def _s3_client_error_is_missing(exc):
+    """True when the object is absent (or AWS hid absence as 403 without ListBucket)."""
+    code = _s3_client_error_code(exc)
+    http = _s3_client_error_http_status(exc)
+    if code in ('404', 'NoSuchKey', 'NotFound', 'NoSuchBucket') or http == 404:
+        return True
+    # Head/Get on a missing key often returns 403 Forbidden when the caller lacks
+    # s3:ListBucket. Treat that as miss so medical dual-bucket fallback can continue.
+    if code in ('403', 'Forbidden') and http in (0, 403):
+        return True
+    return False
+
+
+def _s3_client_error_is_access_denied(exc):
+    code = _s3_client_error_code(exc)
+    http = _s3_client_error_http_status(exc)
+    if _s3_client_error_is_missing(exc):
+        return False
+    return code in ('AccessDenied', '403', 'Forbidden') or http == 403
+
+
 def _s3_get_object_from_candidates(s3_key, buckets, range_header=None):
     """get_object against candidate buckets; return (bucket, client, response) or raise last error."""
     key = str(s3_key or '').strip()
-    last_err = None
+    last_missing = None
+    last_denied = None
+    tried = []
     for bucket in (buckets or []):
         b = str(bucket or '').strip()
         if not b or not key:
             continue
+        tried.append(b)
         client = _s3_boto_client(bucket=b)
         get_kw = {'Bucket': b, 'Key': key}
         if range_header:
@@ -4600,13 +4638,42 @@ def _s3_get_object_from_candidates(s3_key, buckets, range_header=None):
         try:
             return b, client, client.get_object(**get_kw)
         except ClientError as ce:
-            code = str((ce.response or {}).get('Error', {}).get('Code', '')).strip()
-            if code in ('404', 'NoSuchKey', 'NotFound', 'NoSuchBucket'):
-                last_err = ce
+            code = _s3_client_error_code(ce)
+            http = _s3_client_error_http_status(ce)
+            if _s3_client_error_is_missing(ce):
+                last_missing = ce
+                logging.info(
+                    "s3 get miss bucket=%s key=%s code=%s http=%s",
+                    b,
+                    key[-120:],
+                    code,
+                    http,
+                )
+                continue
+            if _s3_client_error_is_access_denied(ce):
+                last_denied = ce
+                logging.warning(
+                    "s3 get denied bucket=%s key=%s code=%s http=%s (trying next candidate)",
+                    b,
+                    key[-120:],
+                    code,
+                    http,
+                )
                 continue
             raise
-    if last_err is not None:
-        raise last_err
+    logging.warning(
+        "s3 get exhausted candidates key=%s tried=%s missing=%s denied=%s",
+        key[-120:],
+        tried,
+        bool(last_missing),
+        bool(last_denied),
+    )
+    # Prefer AccessDenied (object may exist on legacy/EU but KMS blocked) over a
+    # NoSuchKey from the Israel primary bucket.
+    if last_denied is not None:
+        raise last_denied
+    if last_missing is not None:
+        raise last_missing
     raise ClientError(
         {'Error': {'Code': 'NoSuchKey', 'Message': 'Not found in candidate buckets'}},
         'GetObject',
@@ -4798,8 +4865,10 @@ def _presign_bucket_for_key(user_id, s3_key, data=None):
     if path_medical:
         for bucket in _medical_read_buckets_for_key(key):
             try:
-                if _s3_object_exists(bucket, key):
+                stat = _s3_object_stat(bucket, key)
+                if stat == 'exists':
                     return bucket
+                # 'missing' or 'error' (timeout/403) — keep probing legacy candidates.
             except Exception:
                 logging.debug(
                     "_presign_bucket_for_key probe failed bucket=%s key=%s",
@@ -5813,14 +5882,23 @@ def stream_s3_media(token):
 
     if request.method == 'HEAD':
         ho = None
+        last_denied = None
         for cand in read_buckets:
             try:
                 ho = _s3_boto_client(bucket=cand).head_object(Bucket=cand, Key=s3_key)
                 bucket = cand
                 break
             except ClientError as ce:
-                code = str((ce.response or {}).get('Error', {}).get('Code', '')).strip()
-                if code in ('404', 'NoSuchKey', 'NotFound', 'NoSuchBucket'):
+                if _s3_client_error_is_missing(ce):
+                    continue
+                if _s3_client_error_is_access_denied(ce):
+                    last_denied = ce
+                    logging.warning(
+                        "stream_s3_media HEAD denied bucket=%s key=%s code=%s",
+                        cand,
+                        s3_key[-120:],
+                        _s3_client_error_code(ce),
+                    )
                     continue
                 raise
         if ho is None:
@@ -5838,9 +5916,16 @@ def stream_s3_media(token):
     try:
         bucket, _client, obj = _s3_get_object_from_candidates(s3_key, read_buckets, range_header=rng)
     except ClientError as ce:
-        code = str((ce.response or {}).get('Error', {}).get('Code', '')).strip()
-        if code in ('404', 'NoSuchKey', 'NotFound', 'NoSuchBucket'):
+        if _s3_client_error_is_missing(ce):
             return jsonify({"error": "Not found"}), 404
+        if _s3_client_error_is_access_denied(ce):
+            logging.warning(
+                "stream_s3_media GET denied key=%s code=%s buckets=%s",
+                s3_key[-120:],
+                _s3_client_error_code(ce),
+                read_buckets,
+            )
+            return jsonify({"error": "Access denied"}), 403
         raise
 
     status = 206 if obj.get('ContentRange') else 200
