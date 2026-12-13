@@ -24467,14 +24467,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 duration_ms: Number(pending.durationMs || qsMedicalRecordingClockMs() || 0),
             };
             if (pcm) gapBody.pcm_base64 = pcm;
-            // File/offline recovery: stream ASR (same IAM as live). Batch StartTranscriptionJob
-            // is not allowed on QuickScribe_Koyeb_Uploader.
-            else gapBody.engine = 'stream';
+            // File/offline recovery: Soniox (same as Windows helper / live website).
+            gapBody.engine = 'soniox';
             console.info('[medical] gap fill request', {
                 pcmBytes: pcm ? Math.floor(pcm.length * 3 / 4) : 0,
                 gaps: unfilled.length,
                 uploadFirst: !pcm,
-                engine: gapBody.engine || 'stream',
+                engine: gapBody.engine || 'soniox',
                 durationMs: gapBody.duration_ms,
             });
             try {

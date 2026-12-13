@@ -365,9 +365,14 @@ def _doctor_prompt_training_config():
         "format_parallel": max(1, min(8, int(os.environ.get('FORMAT_TRANSCRIPT_PARALLEL', '2') or 2))),
         "simulation_mode": SIMULATION_MODE,
         "medical_transcription_engine": (
-            'aws_transcribe_stream' if _medical_use_aws_transcribe_stream() else (
+            (
+                'soniox' if _medical_live_stream_engine() == 'soniox' else 'aws_transcribe_stream'
+            ) if _medical_use_aws_transcribe_stream() else (
                 'sagemaker' if _medical_uses_sagemaker_transcription() else 'runpod'
             )
+        ),
+        "medical_live_stream_engine": (
+            _medical_live_stream_engine() if _medical_use_aws_transcribe_stream() else None
         ),
         "medical_use_aws_transcribe_stream": _medical_use_aws_transcribe_stream(),
         "sagemaker_medical_endpoint": _sagemaker_medical_endpoint_name(),
@@ -20181,9 +20186,29 @@ def _submit_medical_sagemaker_session_warmup(user_id, public_base=None, force=Fa
 
 
 def _medical_use_aws_transcribe_stream():
-    """Medical encounters: live AWS Transcribe Streaming (default on). Set MEDICAL_USE_AWS_TRANSCRIBE_STREAM=false for SageMaker-only."""
+    """Medical encounters: live streaming path enabled (default on). Set MEDICAL_USE_AWS_TRANSCRIBE_STREAM=false for SageMaker-only."""
     raw = str(os.environ.get('MEDICAL_USE_AWS_TRANSCRIBE_STREAM', 'true')).strip().lower()
     return raw in ('1', 'true', 'yes', 'on')
+
+
+def _medical_soniox_configured():
+    return bool((os.environ.get('SONIOX_API_KEY') or '').strip())
+
+
+def _medical_live_stream_engine():
+    """Live medical ASR engine for website + helper Socket.IO sessions.
+
+    Default is Soniox when SONIOX_API_KEY is set (preferred by doctors). Override with
+    MEDICAL_LIVE_STREAM_ENGINE=aws|soniox. Falls back to AWS when Soniox is unavailable.
+    """
+    raw = str(os.environ.get('MEDICAL_LIVE_STREAM_ENGINE') or '').strip().lower()
+    if raw in ('aws', 'amazon', 'aws_transcribe', 'aws_transcribe_stream'):
+        return 'aws'
+    if raw in ('soniox', 'sx'):
+        return 'soniox' if _medical_soniox_configured() else 'aws'
+    if _medical_soniox_configured():
+        return 'soniox'
+    return 'aws'
 
 
 def _medical_transcribe_stream_language():
@@ -20246,11 +20271,13 @@ def _segments_from_stream_transcript(transcript, duration_sec):
 
 @app.route('/api/medical_transcription_config', methods=['GET'])
 def api_medical_transcription_config():
-    """Client config: AWS Transcribe Streaming vs SageMaker fallback."""
+    """Client config: live stream (Soniox by default) vs SageMaker fallback."""
     use_stream = _medical_use_aws_transcribe_stream()
+    live_engine = _medical_live_stream_engine() if use_stream else ''
     return jsonify({
         'use_aws_transcribe_stream': use_stream,
         'stream_fallback_disabled': use_stream,
+        'live_stream_engine': live_engine or None,
         'transcribe_stream_language': _medical_transcribe_stream_language(),
         'transcribe_stream_identify_multiple_languages': _medical_transcribe_identify_multiple_languages(),
         'transcribe_stream_language_options': _medical_transcribe_language_options(),
@@ -20262,7 +20289,8 @@ def api_medical_transcription_config():
         'transcribe_stream_ws_fallback': False,
         'sagemaker_fallback': True,
         'medical_transcription_engine': (
-            'aws_transcribe_stream' if use_stream else (
+            ('soniox' if live_engine == 'soniox' else 'aws_transcribe_stream')
+            if use_stream else (
                 'sagemaker' if _medical_uses_sagemaker_transcription() else 'runpod'
             )
         ),

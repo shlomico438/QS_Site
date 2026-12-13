@@ -565,6 +565,15 @@ export class MedicalAwsTranscribeStream {
         return text;
     }
 
+    _liveEngine() {
+        const cfg = _medicalStreamConfigCache || {};
+        const fromCfg = String(cfg.live_stream_engine || cfg.medical_transcription_engine || '').trim().toLowerCase();
+        if (fromCfg === 'soniox' || fromCfg === 'sx') return 'soniox';
+        if (fromCfg === 'aws' || fromCfg === 'aws_transcribe_stream' || fromCfg === 'amazon') return 'aws';
+        // Doctors prefer Soniox; match Windows helper default.
+        return 'soniox';
+    }
+
     _emitStartConfig() {
         if (!this._socket) return;
         const committed = this._snapshotCommittedText();
@@ -579,6 +588,7 @@ export class MedicalAwsTranscribeStream {
             guest_try: this.guestTry === true,
             committed_transcript: committed,
             transcript_prefix: committed,
+            engine: this._liveEngine(),
         });
     }
 
@@ -1276,6 +1286,7 @@ export class MedicalAwsTranscribeStream {
             preferred_language: this.preferredLanguage,
             access_token: this.accessToken,
             guest_try: this.guestTry === true,
+            engine: this._liveEngine(),
         }));
 
         const readyTimer = setTimeout(() => {
