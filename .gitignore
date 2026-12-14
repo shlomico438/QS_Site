@@ -26,3 +26,8 @@ Thumbs.db
 # Imported customer emails (PII)
 data/user_feedback_import.json
 
+
+_tmp_doctor_job/
+_tmp_fetch_*.py
+_tmp_patch_*.py
+
