@@ -457,6 +457,13 @@ _MEDICAL_TERM_GLOSSARY_SEED = (
     ("פיזיוטרפיסט", "פיזיותרפיסט"),
     ("פיזיוטרפיסטית", "פיזיותרפיסטית"),
     ("dignosis", "diagnosis"),
+    # EMG/NCS: ASR often hears Median Motor as Milan Mutter / Mian.
+    ("Milan Mutter", "Median Motor"),
+    ("milan mutter", "Median Motor"),
+    ("Right Milan", "Right Median"),
+    ("Left Milan", "Left Median"),
+    ("Right Mian", "Right Median"),
+    ("Left Mian", "Left Median"),
     ("ינמית", "ימנית"),
     # Pharynx: ASR hears ע as ה and ו as א (לוע → לאה).
     ("לאה", "לוע"),
@@ -656,7 +663,9 @@ _GPT_MEDICAL_WRITTEN_STYLE_NOTE = (
     "\"…בבטן ימנית תחתונה, נשלח המטופל למיון לשלול אפנדיציטיס\" over "
     "\"…תחתונה, אז אני שלחתי אותך למיון…\". "
     "Likewise omit אז ככה, אוקיי, נו, כאילו, בעצם, and similar fillers unless they are a required direct quote. "
-    "Never change facts, findings, numbers, or instructions.\n\n"
+    "Never change facts, findings, numbers, or instructions. "
+    "If the encounter includes dictated quantitative results (EMG/NCS latencies/amplitudes/velocities, grades, "
+    "doses, lab values), keep every number with its laterality and test name—do not summarize them away.\n\n"
 )
 
 
@@ -718,6 +727,14 @@ _PERSONAL_TEMPLATE_RUNTIME_RULES = (
     "\"לא צוין\" / \"Not discussed\" — do not invent HTN/DM/exam normals/recommendation lists.\n"
     "- Short, silent, or test transcripts must produce a sparse note (headings + לא צוין), "
     "not a full filled clinic letter.\n"
+    "- Ancillary tests (EMG/NCS, EEG, labs, imaging measurements, בדיקות עזר): if the doctor dictated raw "
+    "numbers—latencies, amplitudes, conduction velocities, grades, doses, thresholds—copy EVERY dictated "
+    "value with side (Right/Left), nerve (Median/Ulnar/…), and modality (Motor/Sensory) BEFORE any "
+    "interpretation summary. NEVER replace a dictated numeric list with only a conclusion such as "
+    "\"CTS קשה מימין\" / \"severe CTS on the right\". Keep both the numbers and the interpretation when both "
+    "were dictated. Brevity rules must NOT drop those numbers.\n"
+    "- ASR often mangles Median Motor as Milan Mutter / Mian Mutter and Median as Mian; restore the medical "
+    "terms when EMG/NCS context is clear, and still keep the numbers that followed.\n"
     "- The JSON field names are storage only. Do not add a title for a field, a box, or a specialty section.\n"
     "- The only section headings in the note are the headings in the doctor's latest training letter, copied exactly and in that order. "
     "Do not rename a heading and do not add a heading that is not in that letter, including סיבת הפנייה, תלונה עיקרית, "
@@ -1115,7 +1132,9 @@ _GPT_NEUROLOGY_SCRIBE_NOTE = (
     "formal neurology chart/protocol prose—clear, compact sentences. "
     "In Hebrew, rewrite clinician→patient speech into passive/third person "
     "(המטופל / נבדק / הומלץ / הופנה). "
-    "Never change facts, findings, numbers, medications, or instructions.\n\n"
+    "Never change facts, findings, numbers, medications, or instructions. "
+    "Dictated EMG/NCS (and other ancillary) raw values must appear in full with side and nerve—"
+    "never only the interpretive summary.\n\n"
     "IMPORTANT: Inside each JSON field value, INCLUDE the subsection headings listed below "
     "(so the note stays structured). Do NOT invent outer titles beyond those headings.\n\n"
 )
@@ -1150,7 +1169,11 @@ _NEUROLOGY_TASK2_FIELD_PROMPTS = {
         "Sensory System: [Response to light touch, pinprick, vibration, and proprioception.]\n"
         "Reflexes: [Deep tendon reflexes (graded 0-4+), plantar responses (e.g., Babinski sign).]\n"
         "Coordination (Cerebellar): [Finger-to-nose, heel-to-shin, rapid alternating movements.]\n"
-        "Gait & Station: [Normal, tandem gait, Romberg test results.]\n\n"
+        "Gait & Station: [Normal, tandem gait, Romberg test results.]\n"
+        "Ancillary tests (EMG/NCS, EEG, imaging measurements) when discussed: "
+        "[Copy every dictated numeric value with laterality and nerve/modality "
+        "(e.g. Right Median Motor latency/amplitude/velocity), then the interpretation. "
+        "Do not keep only the summary.]\n\n"
     ),
     "assessment_plan": (
         "patient_recommendations — Assessment and Plan. Include these headings and content:\n"

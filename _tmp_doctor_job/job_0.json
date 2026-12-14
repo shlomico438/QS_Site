@@ -1,0 +1,42 @@
+{
+  "id": "1c618027-f931-4e32-8ff0-711427004957",
+  "user_id": "27754f46-4c26-4861-8570-9f862983fc42",
+  "type": "transcription",
+  "status": "uploaded",
+  "input_s3_key": "raw-audio/users/27754f46-4c26-4861-8570-9f862983fc42/job_1797254193_medical_recording_1797254193819.m4a",
+  "output_s3_key": null,
+  "created_at": "2026-12-14T13:16:34.123598+00:00",
+  "updated_at": "2026-12-14T13:37:04.368646+00:00",
+  "metadata": {
+    "job_id": "job_1797254193_medical_recording_1797254193819",
+    "qs_trigger": {
+      "at": 1797255424.0791981,
+      "trigger_status": "triggered",
+      "upload_complete": true,
+      "upload_complete_at": 1797255418.9400005
+    },
+    "visit_date": "2026-12-14",
+    "display_name": "שמואל חריטן",
+    "patient_name": "שמואל חריטן",
+    "file_duration_sec": 1186.295,
+    "original_filename": "שמואל חריטן",
+    "patient_id_number": "050976380",
+    "credit_file_duration_sec": 1186.295
+  },
+  "user_name": "drvigler@gmail.com",
+  "user_email": "drvigler@gmail.com",
+  "result": null,
+  "result_s3_key": "transcripts/users/27754f46-4c26-4861-8570-9f862983fc42/job_1797254193_medical_recording_1797254193819.json",
+  "runpod_job_id": "job_1797254193_medical_recording_1797254193819",
+  "trigger_sec": null,
+  "download_sec": null,
+  "runpod_wakeup_sec": null,
+  "runpod_process_sec": null,
+  "gpt_sec": null,
+  "total_sec": null,
+  "trigger_completed_at": null,
+  "gpu_started_at": null,
+  "gpt_format_sec": 27.6114,
+  "credit_minutes_used": 20,
+  "file_duration_sec": 1186.3
+}
