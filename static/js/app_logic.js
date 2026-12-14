@@ -12395,6 +12395,95 @@ function qsIsMedicalPatientIdentityHeaderLine(line) {
     );
 }
 
+function qsIsMedicalIdentityPlaceholderValue(value) {
+    const v = String(value || '').trim();
+    if (!v) return true;
+    return /^(לא\s*צוין|not\s*specified|n\/?a|none|-|—|–|\.{1,3})$/i.test(v);
+}
+
+/** Parse one letterhead row into {kind, value} or null. */
+function qsParseMedicalPatientIdentityHeaderLine(line) {
+    const raw = String(line || '').trim();
+    if (!raw || !qsIsMedicalPatientIdentityHeaderLine(raw)) return null;
+    const probe = raw.replace(/\*{1,2}/g, '').trim();
+    const m = probe.match(
+        /^(תאריך|שם|ת\.?\s*ז\.?|ת״ז|ת'ז|date|name|id|patient\s*id|national\s*id)\s*:?\s*(.*)$/i
+    );
+    if (!m) return null;
+    const label = String(m[1] || '').trim().toLowerCase();
+    let value = String(m[2] || '').trim();
+    if (qsIsMedicalIdentityPlaceholderValue(value)) value = '';
+    const compact = label.replace(/[\s."״'׳]+/g, '');
+    if (label === 'תאריך' || label === 'date' || compact === 'תאריך') {
+        return { kind: 'visit_date', value };
+    }
+    if (label === 'שם' || label === 'name' || compact === 'שם') {
+        return { kind: 'patient_name', value };
+    }
+    if (
+        compact === 'תז'
+        || label === 'id'
+        || label === 'patient id'
+        || label === 'national id'
+        || (label.includes('ז') && label.includes('ת'))
+    ) {
+        return { kind: 'patient_id_number', value: qsNormalizeMedicalPatientIdNumber(value) };
+    }
+    return null;
+}
+
+/**
+ * Pull leading תאריך/שם/ת.ז. values into fields, then return remainder body.
+ * UI header owns these rows; values must not be lost when the form was empty.
+ */
+function qsHarvestLeadingPatientIdentityHeader(text) {
+    const body = String(text || '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '');
+    if (!body.trim()) return { fields: {}, text: '' };
+    const lines = body.split('\n');
+    let i = 0;
+    let sawIdentity = false;
+    const fields = {};
+    while (i < lines.length) {
+        const line = String(lines[i] || '').trim();
+        if (!line) {
+            if (sawIdentity) {
+                i += 1;
+                continue;
+            }
+            break;
+        }
+        if (!qsIsMedicalPatientIdentityHeaderLine(line)) break;
+        sawIdentity = true;
+        const parsed = qsParseMedicalPatientIdentityHeaderLine(line);
+        if (parsed && parsed.kind && parsed.value && !fields[parsed.kind]) {
+            if (parsed.kind === 'visit_date') {
+                const norm = qsNormalizeMedicalVisitDate(parsed.value);
+                if (norm) fields.visit_date = norm;
+            } else if (parsed.kind === 'patient_name') {
+                fields.patient_name = String(parsed.value).slice(0, 120);
+            } else if (parsed.kind === 'patient_id_number') {
+                fields.patient_id_number = String(parsed.value || '').slice(0, 20);
+            }
+        }
+        i += 1;
+    }
+    if (!sawIdentity) return { fields: {}, text: body.trim() };
+    return { fields, text: lines.slice(i).join('\n').trim() };
+}
+
+/** Force DIAGNOSIS: (colon after word) and keep LTR mark so RTL UIs do not flip it. */
+function qsNormalizeDiagnosisLabelColon(text) {
+    return String(text || '').replace(
+        /(^|\n)([ \t]*):?[ \t]*(?:DIAGNOSIS|DIGNOSIS)[ \t]*:?[ \t]*/gim,
+        (full, lead, indent) => `${lead}${indent || ''}\u200eDIAGNOSIS: `
+    );
+}
+
+/** בן/בת on one line and age on the next → one line (בת 47). */
+function qsJoinAgeGenderOneLine(text) {
+    return String(text || '').replace(/^(בן|בת)[ \t]*\n[ \t]*(\d{1,3})[ \t]*,?[ \t]*$/gm, '$1 $2');
+}
+
 /** Section title alone (optional colon) that may sit above a letterhead date line. */
 function qsIsMedicalIdentitySectionPrefixLine(line) {
     const probe = String(line || '')
@@ -12457,6 +12546,44 @@ function qsStripLeadingPatientIdentityHeader(text) {
     return lines.slice(0, prefixEnd).concat(lines.slice(i)).join('\n').trim();
 }
 
+/**
+ * Harvest letterhead values into fmt (when empty), strip them from section bodies,
+ * and normalize age/DIAGNOSIS formatting.
+ */
+function qsApplyMedicalLetterheadAndFormatFixes(fmt) {
+    if (!fmt || typeof fmt !== 'object') return fmt;
+    const sections = [
+        'medical_chief_complaint',
+        'overview',
+        'medical_examination_transcript',
+        'medical_patient_recommendations',
+    ];
+    for (const key of sections) {
+        if (fmt[key] == null) continue;
+        let text = String(fmt[key] || '');
+        const harvested = qsHarvestLeadingPatientIdentityHeader(text);
+        if (harvested.fields.patient_name && !String(fmt.patient_name || '').trim()) {
+            fmt.patient_name = harvested.fields.patient_name;
+        }
+        if (harvested.fields.patient_id_number && !String(fmt.patient_id_number || '').trim()) {
+            fmt.patient_id_number = harvested.fields.patient_id_number;
+        }
+        if (harvested.fields.visit_date && !String(fmt.visit_date || '').trim()) {
+            fmt.visit_date = harvested.fields.visit_date;
+        }
+        text = harvested.text;
+        // Also strip identity under section titles (תלונה / הנדון).
+        text = qsStripLeadingPatientIdentityHeader(text);
+        text = qsJoinAgeGenderOneLine(text);
+        text = qsNormalizeDiagnosisLabelColon(text);
+        fmt[key] = text;
+    }
+    if (Array.isArray(fmt.key_points)) {
+        fmt.key_points = fmt.key_points.map((p) => qsNormalizeDiagnosisLabelColon(qsJoinAgeGenderOneLine(p)));
+    }
+    return fmt;
+}
+
 /** Strip a bare patient-name / "שם: X" line that was mistakenly put inside הנדון. */
 function qsStripLeadingPatientNameLine(text, name) {
     const strippedIdentity = qsStripLeadingPatientIdentityHeader(text);
@@ -12482,12 +12609,17 @@ function qsStripLeadingPatientNameLine(text, name) {
  */
 function qsPrependPatientNameToFormattedDoc(fmt, nameOverride, idOverride, visitDateOverride) {
     if (!fmt || typeof fmt !== 'object') return fmt;
-    const name = String(nameOverride != null ? nameOverride : qsReadMedicalPatientName()).trim();
+    // Keep values already harvested into fmt when the form fields are still empty.
+    const name = String(
+        nameOverride != null ? nameOverride : (qsReadMedicalPatientName() || fmt.patient_name || '')
+    ).trim();
     const idNumber = qsNormalizeMedicalPatientIdNumber(
-        idOverride != null ? idOverride : qsReadMedicalPatientIdNumber()
+        idOverride != null ? idOverride : (qsReadMedicalPatientIdNumber() || fmt.patient_id_number || '')
     );
     const visitDate = qsNormalizeMedicalVisitDate(
-        visitDateOverride != null ? visitDateOverride : qsReadMedicalVisitDate()
+        visitDateOverride != null
+            ? visitDateOverride
+            : (qsReadMedicalVisitDate() || fmt.visit_date || '')
     );
     if (name) fmt.patient_name = name;
     if (idNumber) fmt.patient_id_number = idNumber;
@@ -12500,18 +12632,38 @@ function qsPrependPatientNameToFormattedDoc(fmt, nameOverride, idOverride, visit
         && !String(fmt.patient_id_number || '').trim()
         && !String(fmt.visit_date || '').trim()
     ) return fmt;
+    // Reflect harvested/dictated identity back into the visit form when empty.
+    try {
+        const formName = qsReadMedicalPatientName();
+        const formId = qsReadMedicalPatientIdNumber();
+        if ((!formName && name) || (!formId && idNumber)) {
+            qsSetMedicalPatientNameInput(
+                formName || name,
+                formId || idNumber,
+                qsReadMedicalVisitDate() || visitDate || undefined
+            );
+        }
+    } catch (_) {}
     const resolved = String(fmt.patient_name || name || '').trim();
     if (fmt.medical_chief_complaint != null) {
-        fmt.medical_chief_complaint = qsStripLeadingPatientNameLine(fmt.medical_chief_complaint, resolved);
+        fmt.medical_chief_complaint = qsNormalizeDiagnosisLabelColon(
+            qsJoinAgeGenderOneLine(qsStripLeadingPatientNameLine(fmt.medical_chief_complaint, resolved))
+        );
     }
     if (fmt.overview != null) {
-        fmt.overview = qsStripLeadingPatientNameLine(fmt.overview, resolved);
+        fmt.overview = qsNormalizeDiagnosisLabelColon(
+            qsJoinAgeGenderOneLine(qsStripLeadingPatientNameLine(fmt.overview, resolved))
+        );
     }
     if (fmt.medical_examination_transcript != null) {
-        fmt.medical_examination_transcript = qsStripLeadingPatientIdentityHeader(fmt.medical_examination_transcript);
+        fmt.medical_examination_transcript = qsNormalizeDiagnosisLabelColon(
+            qsStripLeadingPatientIdentityHeader(fmt.medical_examination_transcript)
+        );
     }
     if (fmt.medical_patient_recommendations != null) {
-        fmt.medical_patient_recommendations = qsStripLeadingPatientIdentityHeader(fmt.medical_patient_recommendations);
+        fmt.medical_patient_recommendations = qsStripLeadingPatientIdentityHeader(
+            fmt.medical_patient_recommendations
+        );
     }
     return fmt;
 }
@@ -13463,8 +13615,18 @@ function _medicalSummaryFieldBody(text, sectionKey) {
     if (!window._medicalPersonalTemplateActive) {
         t = _stripLeadingMedicalSectionHeader(t);
     }
-    // Always drop trained letterhead; UI header owns תאריך/שם/ת.ז.
-    t = qsStripLeadingPatientIdentityHeader(t);
+    // Harvest then drop trained letterhead; UI header owns תאריך/שם/ת.ז.
+    const harvested = qsHarvestLeadingPatientIdentityHeader(t);
+    if (harvested.fields.patient_name || harvested.fields.patient_id_number || harvested.fields.visit_date) {
+        window._medicalHarvestedIdentity = Object.assign(
+            {},
+            window._medicalHarvestedIdentity || {},
+            harvested.fields
+        );
+    }
+    t = qsStripLeadingPatientIdentityHeader(harvested.text);
+    t = qsJoinAgeGenderOneLine(t);
+    t = qsNormalizeDiagnosisLabelColon(t);
     if (sectionKey === 'exam') t = _stripLeadingMedicalExamLegacyPrefix(t);
     return t;
 }
@@ -13525,6 +13687,7 @@ function normalizeActionItemEntry(p) {
 
 function normalizeFormattedFields(f) {
     if (!f || typeof f !== 'object') return null;
+    window._medicalHarvestedIdentity = {};
     const out = {
         clean_transcript: String(f.clean_transcript || '').trim(),
         overview: String(f.overview || '').trim(),
@@ -13549,6 +13712,16 @@ function normalizeFormattedFields(f) {
         out.medical_chief_complaint = _medicalSummaryFieldBody(f.medical_chief_complaint, 'chief');
         out.medical_examination_transcript = _medicalSummaryFieldBody(f.medical_examination_transcript, 'exam');
         out.medical_patient_recommendations = _medicalSummaryFieldBody(f.medical_patient_recommendations, 'rec');
+    }
+    const harvested = window._medicalHarvestedIdentity || {};
+    if (!out.patient_name && harvested.patient_name) out.patient_name = harvested.patient_name;
+    if (!out.patient_id_number && harvested.patient_id_number) {
+        out.patient_id_number = harvested.patient_id_number;
+    }
+    if (!out.visit_date && harvested.visit_date) out.visit_date = harvested.visit_date;
+    out.overview = qsJoinAgeGenderOneLine(qsNormalizeDiagnosisLabelColon(out.overview || ''));
+    if (Array.isArray(out.key_points)) {
+        out.key_points = out.key_points.map((p) => qsNormalizeDiagnosisLabelColon(qsJoinAgeGenderOneLine(p)));
     }
     return out;
 }

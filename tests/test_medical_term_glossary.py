@@ -65,11 +65,22 @@ class MedicalTermGlossaryTests(unittest.TestCase):
     def test_fixes_dignosis_typo(self):
         text = "DIGNOSIS: PENETRATING FOREIGN BODY IN LEFT HAND"
         out = siteapp._apply_medical_term_glossary(text)
-        self.assertTrue(out.startswith("DIAGNOSIS:"))
+        self.assertTrue(out.replace("\u200e", "").startswith("DIAGNOSIS:"))
         self.assertNotIn("DIGNOSIS", out)
         self.assertEqual(
             siteapp._apply_medical_term_glossary("the dignosis was clear"),
             "the diagnosis was clear",
+        )
+
+    def test_normalizes_leading_colon_on_diagnosis(self):
+        out = siteapp._normalize_diagnosis_label_colon(":DIAGNOSIS RIGHT CTS")
+        self.assertTrue(out.startswith("\u200eDIAGNOSIS:"))
+        self.assertIn("RIGHT CTS", out)
+
+    def test_joins_age_gender_one_line(self):
+        self.assertEqual(
+            siteapp._join_age_gender_one_line("בת\n47\nכאב"),
+            "בת 47\nכאב",
         )
 
     def test_fixes_orthopedics_spelling(self):

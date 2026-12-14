@@ -526,13 +526,48 @@ def _fix_im_at_sentence_start(text):
     return _SENTENCE_START_IM_RE.sub(lambda m: m.group(1) + m.group(2) + 'אם', text)
 
 
+_DIAGNOSIS_LABEL_RE = re.compile(
+    r'(?im)^(?P<prefix>[ \t]*)(?P<label>:?[ \t]*(?:DIAGNOSIS|DIGNOSIS)[ \t]*:?)(?P<gap>[ \t]*)'
+)
+_AGE_GENDER_TWO_LINE_RE = re.compile(
+    r'(?m)^(בן|בת)\s*$\n\s*(\d{1,3})\s*,?\s*$'
+)
+
+
+def _normalize_diagnosis_label_colon(text):
+    """Force DIAGNOSIS: with the colon after the word (never :DIAGNOSIS).
+
+    Prefixes an LRM so RTL editors/EMRs do not visually flip the colon.
+    """
+    raw = str(text or '')
+    if not raw:
+        return raw
+
+    def _repl(m):
+        indent = m.group('prefix') or ''
+        nxt = raw[m.end():m.end() + 1]
+        # Space only when diagnosis text continues on the same line.
+        spacer = '' if nxt in ('', '\n', '\r') else ' '
+        return f'{indent}\u200eDIAGNOSIS:{spacer}'
+
+    return _DIAGNOSIS_LABEL_RE.sub(_repl, raw)
+
+
+def _join_age_gender_one_line(text):
+    """בן / בת and the age on the next line → one line: בת 47."""
+    raw = str(text or '')
+    if not raw:
+        return raw
+    return _AGE_GENDER_TWO_LINE_RE.sub(r'\1 \2', raw)
+
+
 def _apply_medical_term_glossary(text):
     """Replace known medical ASR/GPT misspellings with canonical Hebrew forms."""
     raw = str(text or '')
     if not raw:
         return raw
     pairs = _medical_term_glossary_pairs()
-    out = raw
+    out = _join_age_gender_one_line(_normalize_diagnosis_label_colon(raw))
     if not pairs:
         return _hebrew_number_words_to_digits(_fix_im_at_sentence_start(out))
     for bad, good in pairs:
@@ -5228,8 +5263,14 @@ def _wrap_text_to_max_chars(text, max_chars=None):
 
 
 def _docx_paragraph_is_english(text):
-    """A paragraph with Latin letters and no Hebrew is written left to right."""
+    """A paragraph with Latin letters and no Hebrew is written left to right.
+
+    DIAGNOSIS: lines stay LTR even when a Hebrew diagnosis follows the label,
+    so the colon does not flip to the left of the word in RTL Word.
+    """
     sample = str(text or '')
+    if re.match(r'^\s*:?\s*DIAGNOSIS\b', sample, re.IGNORECASE):
+        return True
     if re.search(r'[\u0590-\u05FF]', sample):
         return False
     return bool(re.search(r'[A-Za-z]', sample))
@@ -14173,13 +14214,26 @@ def _is_admin_template_heading(label):
 # Leading identity rows some doctors train into chief_complaint. The product
 # already renders תאריך/שם/ת.ז. from UI metadata, so these must be stripped or
 # the letter shows a duplicate header (often with "לא צוין").
+# Label must stand alone before the colon (תאריך ניתוח: stays clinical).
 _MEDICAL_PATIENT_IDENTITY_HEADER_RE = re.compile(
     r'^\*{0,2}\s*('
     r'תאריך|שם|ת\.?\s*ז\.?|ת״ז|ת\'ז|'
     r'date|name|id|patient\s*id|national\s*id'
-    r')\*{0,2}\s*:?\s*.*$',
+    r')\*{0,2}\s*:?\s*(.*)$',
     re.IGNORECASE | re.UNICODE,
 )
+
+_MEDICAL_IDENTITY_SECTION_PREFIX_NORMS = frozenset({
+    "תלונה", "תלונות", "תלונה עיקרית", "תלונה עיקרית / אנמנזה", "תלונה עיקרית / hpi",
+    "תכנים מרכזיים", "הנדון", "ברקע", "רקע", "ממצאים", "בדיקה", "בבדיקה",
+    "המלצות", "המלצות למטופל", "chief complaint", "hpi", "cc / hpi",
+})
+
+
+def _is_medical_identity_section_prefix_line(line):
+    probe = re.sub(r'\*{1,2}', '', str(line or '')).strip()
+    probe = re.sub(r'[\s:：\-–—]+$', '', probe).strip().lower()
+    return bool(probe) and probe in _MEDICAL_IDENTITY_SECTION_PREFIX_NORMS
 
 
 def _is_medical_patient_identity_header_line(line):
@@ -14188,36 +14242,123 @@ def _is_medical_patient_identity_header_line(line):
         return False
     # Normalize odd bold forms like **שם: ערך** / **ת.ז.:** לא צוין
     probe = re.sub(r'\*{1,2}', '', raw).strip()
-    return bool(_MEDICAL_PATIENT_IDENTITY_HEADER_RE.match(probe) or _MEDICAL_PATIENT_IDENTITY_HEADER_RE.match(raw))
+    m = _MEDICAL_PATIENT_IDENTITY_HEADER_RE.match(probe) or _MEDICAL_PATIENT_IDENTITY_HEADER_RE.match(raw)
+    if not m:
+        return False
+    # Reject compound clinical labels such as "תאריך ניתוח: …".
+    # After the label we allow only optional colon + value, not another Hebrew word
+    # before the colon (the regex already consumes label then optional colon+rest;
+    # ensure the matched label is not followed by more letters before ':').
+    label = str(m.group(1) or '')
+    after_label = probe[probe.lower().find(label.lower()) + len(label):] if label else ''
+    after_label = re.sub(r'^\*{0,2}', '', after_label)
+    # Optional spaces then optional colon then value — but if Hebrew/Latin letters
+    # appear before the colon, this is a compound label.
+    pre_colon = after_label.split(':', 1)[0]
+    if re.search(r'[\u0590-\u05FFa-zA-Z]', pre_colon):
+        return False
+    return True
+
+
+_MEDICAL_IDENTITY_PLACEHOLDER_RE = re.compile(
+    r'^(לא\s*צוין|not\s*specified|n/?a|none|-|—|–|\.{1,3})$',
+    re.IGNORECASE,
+)
+
+
+def _parse_medical_patient_identity_header_line(line):
+    """Return (kind, value) for a letterhead row, or (None, None).
+
+    kind is one of: visit_date, patient_name, patient_id_number.
+    Placeholder values (לא צוין) return kind with empty value.
+    """
+    raw = str(line or '').strip()
+    if not raw:
+        return None, None
+    probe = re.sub(r'\*{1,2}', '', raw).strip()
+    m = _MEDICAL_PATIENT_IDENTITY_HEADER_RE.match(probe) or _MEDICAL_PATIENT_IDENTITY_HEADER_RE.match(raw)
+    if not m:
+        return None, None
+    label = re.sub(r'\*{1,2}', '', str(m.group(1) or '')).strip().lower()
+    # Value is everything after the first colon (or empty if label-only).
+    after = re.split(r':\s*', probe, maxsplit=1)
+    value = after[1].strip() if len(after) > 1 else ''
+    if _MEDICAL_IDENTITY_PLACEHOLDER_RE.match(value or ''):
+        value = ''
+    compact_label = re.sub(r'[\s.\"״\'׳]+', '', label)
+    if label in ('תאריך', 'date') or compact_label == 'תאריך':
+        return 'visit_date', value
+    if label in ('שם', 'name') or compact_label == 'שם':
+        return 'patient_name', value
+    if (
+        label in ('ת.ז', 'ת.ז.', 'id', 'patient id', 'national id')
+        or compact_label in ('תז', 'ת״ז', 'id', 'patientid', 'nationalid')
+        or 'ז' in label and ('ת' in label or 'id' in label)
+    ):
+        digits = re.sub(r'\D+', '', value)[:20]
+        return 'patient_id_number', digits
+    return None, None
+
+
+def _harvest_leading_medical_patient_identity(text):
+    """Pull leading תאריך/שם/ת.ז. values out of model text before the UI header owns them.
+
+    Returns (fields_dict, remainder_text). Placeholder rows are dropped from the body
+    even when empty so they do not linger as לא צוין. Keeps optional section titles
+    such as תלונה/הנדון that may sit above the letterhead.
+    """
+    raw = str(text or '').replace('\r\n', '\n').replace('\r', '')
+    if not raw.strip():
+        return {}, ''
+    lines = raw.split('\n')
+    i = 0
+    prefix_end = 0
+    while i < len(lines):
+        line = lines[i].strip()
+        if not line:
+            i += 1
+            prefix_end = i
+            continue
+        if _is_medical_identity_section_prefix_line(line):
+            i += 1
+            prefix_end = i
+            continue
+        break
+    saw_identity = False
+    fields = {}
+    while i < len(lines):
+        line = lines[i].strip()
+        if not line:
+            if saw_identity:
+                i += 1
+                continue
+            break
+        if not _is_medical_patient_identity_header_line(line):
+            break
+        saw_identity = True
+        kind, value = _parse_medical_patient_identity_header_line(line)
+        if kind and value and kind not in fields:
+            if kind == 'visit_date':
+                norm = _normalize_medical_visit_date(value)
+                if norm:
+                    fields[kind] = norm
+            else:
+                fields[kind] = value[:120] if kind == 'patient_name' else value
+        i += 1
+    if not saw_identity:
+        return {}, str(text or '').strip()
+    remainder = lines[:prefix_end] + lines[i:]
+    return fields, '\n'.join(remainder).strip()
 
 
 def _strip_leading_medical_patient_identity_header(text):
     """Remove leading date/name/ID rows from model output before UI/Word header.
 
     Handles markdown-bold labels and placeholder values such as לא צוין.
+    Prefer `_harvest_leading_medical_patient_identity` when values must be kept.
     """
-    raw = str(text or '').replace('\r\n', '\n').replace('\r', '')
-    if not raw.strip():
-        return ''
-    lines = raw.split('\n')
-    i = 0
-    saw_identity = False
-    while i < len(lines):
-        line = lines[i].strip()
-        if not line:
-            # Keep blank gaps only after we have started consuming identity rows.
-            if saw_identity:
-                i += 1
-                continue
-            break
-        if _is_medical_patient_identity_header_line(line):
-            saw_identity = True
-            i += 1
-            continue
-        break
-    if not saw_identity:
-        return str(text or '').strip()
-    return '\n'.join(lines[i:]).strip()
+    _fields, remainder = _harvest_leading_medical_patient_identity(text)
+    return remainder
 
 
 def _strip_leading_medical_patient_identity_parts(parts, mask=None):
@@ -14729,7 +14870,13 @@ def _medical_summary_from_parsed(parsed, want_hebrew, keep_personal_headings=Fal
         chief_t = _strip_leading_medical_section_header(chief_t, "chief")
         rec_t = _strip_leading_medical_section_header(rec_t, "rec")
         exam_t = _strip_leading_medical_section_header(exam_t, "exam")
-    # Always strip trained letterhead identity rows; UI/Word owns תאריך/שם/ת.ז.
+    # Harvest dictated תאריך/שם/ת.ז. into UI fields, then strip letterhead from body.
+    harvested = {}
+    for blob in (chief_t, exam_t, rec_t):
+        fields, _remainder = _harvest_leading_medical_patient_identity(blob)
+        for k, v in (fields or {}).items():
+            if v and k not in harvested:
+                harvested[k] = v
     chief_t = _strip_leading_medical_patient_identity_header(chief_t)
     exam_t = _strip_leading_medical_patient_identity_header(exam_t)
     rec_t = _strip_leading_medical_patient_identity_header(rec_t)
@@ -14742,13 +14889,20 @@ def _medical_summary_from_parsed(parsed, want_hebrew, keep_personal_headings=Fal
     exam_t = _apply_medical_term_glossary(exam_t)
     rec_t = _apply_medical_term_glossary(rec_t)
     kp_out = [x for x in (exam_t, rec_t) if x]
-    return {
+    out = {
         "overview": chief_t,
         "key_points": kp_out,
         "medical_chief_complaint": chief_t,
         "medical_examination_transcript": exam_t,
         "medical_patient_recommendations": rec_t,
     }
+    if harvested.get("patient_name"):
+        out["patient_name"] = harvested["patient_name"]
+    if harvested.get("patient_id_number"):
+        out["patient_id_number"] = harvested["patient_id_number"]
+    if harvested.get("visit_date"):
+        out["visit_date"] = harvested["visit_date"]
+    return out
 
 
 def _maybe_translate_summary_to_hebrew(overview, key_points, want_hebrew):
@@ -15683,21 +15837,29 @@ def _format_unified_transcript_openai(
                     summary_block["medical_patient_recommendations"],
                 ) if x
             ]
+        format_payload = {
+            "clean_transcript": clean_transcript,
+            "overview": summary_block["overview"],
+            "key_points": summary_block["key_points"],
+            "medical_chief_complaint": summary_block["medical_chief_complaint"],
+            "medical_examination_transcript": summary_block["medical_examination_transcript"],
+            "medical_patient_recommendations": summary_block["medical_patient_recommendations"],
+        }
+        for _pk in ("patient_name", "patient_id_number", "visit_date"):
+            if summary_block.get(_pk):
+                format_payload[_pk] = summary_block[_pk]
         out = _medical_apply_format_guardrail(
             transcript_text,
-            {
-                "clean_transcript": clean_transcript,
-                "overview": summary_block["overview"],
-                "key_points": summary_block["key_points"],
-                "medical_chief_complaint": summary_block["medical_chief_complaint"],
-                "medical_examination_transcript": summary_block["medical_examination_transcript"],
-                "medical_patient_recommendations": summary_block["medical_patient_recommendations"],
-            },
+            format_payload,
             target_lang=target_lang,
             user_id=user_id,
         )
         out = _apply_medical_term_glossary_format_dict(out)
         out = _restore_numbers_in_format_payload(number_anchor, out)
+        if isinstance(out, dict):
+            for _pk in ("patient_name", "patient_id_number", "visit_date"):
+                if summary_block.get(_pk) and not out.get(_pk):
+                    out[_pk] = summary_block[_pk]
         if isinstance(out, dict) and task2_source:
             out["medical_task2_prompt_source"] = task2_source
             out["medical_task2_prompt_chars"] = len(task2 or "")

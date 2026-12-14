@@ -99,6 +99,30 @@ class MedicalIdentityHeaderStripTests(unittest.TestCase):
         self.assertNotIn("תאריך", chief)
         self.assertNotIn("ת.ז", chief)
 
+    def test_summary_from_parsed_harvests_real_identity(self):
+        parsed = {
+            "chief_complaint": (
+                "**תאריך:** 14/12/2026\n"
+                "**שם:** בלהה ולדנברג\n"
+                "**ת.ז.:** 036386456\n"
+                "בת\n"
+                "47\n"
+                "כאב בכתף."
+            ),
+            "examination_transcript": ":DIAGNOSIS RIGHT CTS",
+            "patient_recommendations": "מעקב",
+        }
+        out = siteapp._medical_summary_from_parsed(parsed, want_hebrew=True, keep_personal_headings=True)
+        self.assertEqual(out.get("patient_name"), "בלהה ולדנברג")
+        self.assertEqual(out.get("patient_id_number"), "036386456")
+        self.assertEqual(out.get("visit_date"), "2026-12-14")
+        chief = out["medical_chief_complaint"]
+        self.assertIn("בת 47", chief)
+        self.assertNotIn("ת.ז", chief)
+        exam = out["medical_examination_transcript"]
+        self.assertIn("DIAGNOSIS:", exam.replace("\u200e", ""))
+        self.assertFalse(exam.lstrip("\u200e").startswith(":"))
+
 
 if __name__ == "__main__":
     unittest.main()
