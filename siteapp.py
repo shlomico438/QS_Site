@@ -664,8 +664,8 @@ _GPT_MEDICAL_WRITTEN_STYLE_NOTE = (
     "\"…תחתונה, אז אני שלחתי אותך למיון…\". "
     "Likewise omit אז ככה, אוקיי, נו, כאילו, בעצם, and similar fillers unless they are a required direct quote. "
     "Never change facts, findings, numbers, or instructions. "
-    "If the encounter includes dictated quantitative results (EMG/NCS latencies/amplitudes/velocities, grades, "
-    "doses, lab values), keep every number with its laterality and test name—do not summarize them away.\n\n"
+    "Keep every dictated number wherever it appears (doses, grades, ages, durations, vitals, labs, "
+    "imaging measurements, EMG/NCS values)—with its label/laterality/units. Do not summarize numbers away.\n\n"
 )
 
 
@@ -727,12 +727,11 @@ _PERSONAL_TEMPLATE_RUNTIME_RULES = (
     "\"לא צוין\" / \"Not discussed\" — do not invent HTN/DM/exam normals/recommendation lists.\n"
     "- Short, silent, or test transcripts must produce a sparse note (headings + לא צוין), "
     "not a full filled clinic letter.\n"
-    "- Ancillary tests (EMG/NCS, EEG, labs, imaging measurements, בדיקות עזר): if the doctor dictated raw "
-    "numbers—latencies, amplitudes, conduction velocities, grades, doses, thresholds—copy EVERY dictated "
-    "value with side (Right/Left), nerve (Median/Ulnar/…), and modality (Motor/Sensory) BEFORE any "
-    "interpretation summary. NEVER replace a dictated numeric list with only a conclusion such as "
-    "\"CTS קשה מימין\" / \"severe CTS on the right\". Keep both the numbers and the interpretation when both "
-    "were dictated. Brevity rules must NOT drop those numbers.\n"
+    "- Keep EVERY dictated number wherever it appears—not only EMG. That includes doses, ages, durations, "
+    "ROM/strength grades, blood pressure, lab values, imaging measurements, thresholds, and EMG/NCS "
+    "latencies/amplitudes/velocities. Copy the number with its label/side/units. NEVER replace a dictated "
+    "numeric list with only a conclusion (e.g. keep Right Median Motor 5.2 ms … plus \"CTS קשה מימין\", "
+    "not the conclusion alone). Brevity rules must NOT drop numbers.\n"
     "- ASR often mangles Median Motor as Milan Mutter / Mian Mutter and Median as Mian; restore the medical "
     "terms when EMG/NCS context is clear, and still keep the numbers that followed.\n"
     "- The JSON field names are storage only. Do not add a title for a field, a box, or a specialty section.\n"
