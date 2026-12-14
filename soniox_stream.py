@@ -73,11 +73,25 @@ class SonioxStreamBridge:
             self._fail('soniox_not_configured', 'SONIOX_API_KEY is not set')
             return
         lang = str(cfg.get('language_code') or cfg.get('preferred_language') or 'he-IL')
-        hints = ['en'] if lang.lower().startswith('en') else ['he']
-        self._emit({'type': 'starting', 'engine': 'soniox', 'source': 'live'})
+        identify = bool(
+            cfg.get('identify_multiple_languages')
+            if 'identify_multiple_languages' in cfg
+            else cfg.get('identifyMultipleLanguages')
+        )
+        if identify:
+            hints = ['he', 'en']
+        else:
+            hints = ['en'] if lang.lower().startswith('en') else ['he']
+        self._emit({
+            'type': 'starting',
+            'engine': 'soniox',
+            'source': 'live',
+            'identify_multiple_languages': identify,
+            'language_hints': list(hints),
+        })
         from aws_transcribe_stream import _start_real_os_thread
         try:
-            _start_real_os_thread(lambda: self._run(key, hints), 'soniox-live')
+            _start_real_os_thread(lambda: self._run(key, hints, identify), 'soniox-live')
         except Exception:
             logger.exception('soniox live thread failed to start')
             self._fail('soniox_connect_failed', 'Could not start the Soniox live session')
@@ -204,7 +218,7 @@ class SonioxStreamBridge:
         except Exception:
             pass
 
-    def _run(self, key: str, hints: list) -> None:
+    def _run(self, key: str, hints: list, identify: bool = False) -> None:
         try:
             import websocket
         except Exception:
@@ -226,7 +240,8 @@ class SonioxStreamBridge:
             'audio_format': 'pcm_s16le',
             'sample_rate': self._sample_rate,
             'num_channels': 1,
-            'language_hints': hints,
+            'language_hints': list(hints or ['he']),
+            'enable_language_identification': bool(identify),
             'enable_endpoint_detection': True,
         }
         try:
