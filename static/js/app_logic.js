@@ -389,7 +389,11 @@ function qsRedirectCoreHomeToMedicalIfLocked() {
 /** Paths that must not wipe medical affinity (Personal/History are used from medical sessions). */
 function _qsIsMedicalAdjacentPath(pathname) {
     const p = String(pathname || '').replace(/\/+$/, '') || '/';
-    return p === '/personal' || p === '/history';
+    return (
+        p === '/personal' || p === '/history'
+        || p === '/en/personal' || p === '/en/history'
+        || p.endsWith('/personal') || p.endsWith('/history')
+    );
 }
 
 /** Prefer medical app shell for opens / OAuth return when user was on medical. */

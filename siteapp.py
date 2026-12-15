@@ -12207,22 +12207,19 @@ def medical_accuracy_en():
 @app.route('/medical/resources')
 @app.route('/medical/resources/')
 def medical_resources_pillar():
-    if request.path.endswith('/') and request.path != '/':
-        return redirect('/medical/resources', code=301)
-    from resources_content import get_resource_page
-
-    page = get_resource_page('')
-    if not page:
-        return ('Not Found', 404)
-    return render_template('resources_page.html', resource_page=page, medical_entry=True)
+    # Same Hebrew SEO pillar as /resources — keep one URL so GSC does not treat
+    # /medical/resources as a duplicate with a conflicting self-canonical.
+    qs = request.query_string.decode('utf-8', errors='ignore')
+    target = '/resources' + (('?' + qs) if qs else '')
+    return redirect(target, code=301)
 
 
 @app.route('/en/medical/resources')
 @app.route('/en/medical/resources/')
 def medical_resources_pillar_en():
-    """Hebrew-only page. Do not serve it at an English URL."""
+    """Hebrew-only cluster; English/medical aliases consolidate on /resources."""
     qs = request.query_string.decode('utf-8', errors='ignore')
-    target = '/medical/resources' + (('?' + qs) if qs else '')
+    target = '/resources' + (('?' + qs) if qs else '')
     return redirect(target, code=301)
 
 
@@ -12261,12 +12258,36 @@ def medical_contact_en_slash():
 
 
 @app.route('/history')
+@app.route('/history/')
 def history():
+    if request.path.endswith('/') and request.path != '/':
+        return redirect('/history', code=301)
+    return render_template('history.html')
+
+
+@app.route('/en/history')
+@app.route('/en/history/')
+def history_en():
+    # /history emits hreflang en → /en/history; without this route GSC gets 404.
+    if request.path.endswith('/') and request.path != '/':
+        return redirect('/en/history', code=301)
     return render_template('history.html')
 
 
 @app.route('/personal')
+@app.route('/personal/')
 def personal():
+    if request.path.endswith('/') and request.path != '/':
+        return redirect('/personal', code=301)
+    return render_template('personal.html')
+
+
+@app.route('/en/personal')
+@app.route('/en/personal/')
+def personal_en():
+    # /personal emits hreflang en → /en/personal; without this route GSC gets 404.
+    if request.path.endswith('/') and request.path != '/':
+        return redirect('/en/personal', code=301)
     return render_template('personal.html')
 
 

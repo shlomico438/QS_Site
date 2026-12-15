@@ -1532,8 +1532,8 @@ window.setLocale = async function(code) {
                 '/medical/accuracy': { he: '/medical/accuracy', en: '/medical/accuracy' },
                 '/en/medical/accuracy': { he: '/medical/accuracy', en: '/medical/accuracy' },
                 '/accuracy': { he: '/accuracy', en: '/accuracy' },
-                '/medical/resources': { he: '/medical/resources', en: '/medical/resources' },
-                '/en/medical/resources': { he: '/medical/resources', en: '/medical/resources' },
+                '/medical/resources': { he: '/resources', en: '/resources' },
+                '/en/medical/resources': { he: '/resources', en: '/resources' },
                 '/resources': { he: '/resources', en: '/resources' },
             };
             const mapped = localizedPathMap[path];

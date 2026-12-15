@@ -160,8 +160,6 @@ class MedicalSeoHtmlTests(unittest.TestCase):
         for path, hebrew in (
             ("/en/medical/accuracy", "/medical/accuracy"),
             ("/en/medical/accuracy/", "/medical/accuracy"),
-            ("/en/medical/resources", "/medical/resources"),
-            ("/en/medical/resources/", "/medical/resources"),
         ):
             response = self.client.get(path)
             self.assertEqual(response.status_code, 301, path)
@@ -171,10 +169,17 @@ class MedicalSeoHtmlTests(unittest.TestCase):
         self.assertIn('rel="canonical" href="https://www.getquickscribe.com/medical/accuracy"', accuracy)
         self.assertIn('hreflang="he" href="https://www.getquickscribe.com/medical/accuracy"', accuracy)
         self.assertNotIn("/en/medical/accuracy", accuracy)
-        resources = self.client.get("/medical/resources").get_data(as_text=True)
-        self.assertIn('rel="canonical" href="https://www.getquickscribe.com/medical/resources"', resources)
+        # Resources pillar lives only at /resources (no medical duplicate).
+        for path in ("/medical/resources", "/medical/resources/", "/en/medical/resources", "/en/medical/resources/"):
+            response = self.client.get(path)
+            self.assertEqual(response.status_code, 301, path)
+            location = str(response.headers.get("Location") or "")
+            self.assertTrue(location.endswith("/resources"), location)
+        resources = self.client.get("/resources").get_data(as_text=True)
+        self.assertIn('rel="canonical" href="https://www.getquickscribe.com/resources"', resources)
         self.assertNotIn('hreflang="en"', resources)
         self.assertNotIn("/en/medical/resources", resources)
+        self.assertNotIn("/medical/resources", resources)
 
     def test_medical_offer_prices_say_billed_yearly(self):
         import json
