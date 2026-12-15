@@ -575,6 +575,93 @@ def _join_age_gender_one_line(text):
     return _AGE_GENDER_TWO_LINE_RE.sub(r'\1 \2', raw)
 
 
+_DIAGNOSIS_BLOCK_VALUE_RE = re.compile(
+    r'(?im)(?:^|\n)\s*:?\s*DIAGNOSIS\s*:?\s*(?P<val>[^\n]*)'
+)
+_INLINE_HE_DIAGNOSIS_RE = re.compile(
+    r'(?:האבחנה(?:\s+שנמסרה)?|(?<![א-ת])אבחנה)\s*:?\s*'
+    r'(?P<val>[^.\n]{3,})'
+    r'\s*\.?',
+    re.UNICODE,
+)
+
+
+def _normalize_diagnosis_compare_key(text):
+    """Loose key so soft issue / soft tissue and punctuation still match."""
+    s = re.sub(r'[\u200e\u200f\u202a-\u202e]', '', str(text or ''))
+    s = s.lower().replace('soft issue', 'soft tissue')
+    s = re.sub(r'[^a-z0-9\u0590-\u05ff]+', ' ', s)
+    return re.sub(r'\s+', ' ', s).strip()
+
+
+def _diagnosis_values_overlap(a, b):
+    ka = _normalize_diagnosis_compare_key(a)
+    kb = _normalize_diagnosis_compare_key(b)
+    if not ka or not kb:
+        return False
+    # Require a real phrase — bare ``in`` on short keys false-matches (e.g. "s" in "soft…").
+    if len(ka) >= 8 and len(kb) >= 8 and (ka == kb or ka in kb or kb in ka):
+        return True
+    wa = set(ka.split())
+    wb = set(kb.split())
+    if not wa or not wb:
+        return False
+    inter = wa & wb
+    return len(inter) >= max(2, int(min(len(wa), len(wb)) * 0.6 + 0.999))
+
+
+def _extract_diagnosis_block_values(text):
+    vals = []
+    for m in _DIAGNOSIS_BLOCK_VALUE_RE.finditer(str(text or '')):
+        val = (m.group('val') or '').strip()
+        if val:
+            vals.append(val)
+    return vals
+
+
+def _strip_duplicate_inline_diagnosis(text, diagnosis_values=None, *, force=False):
+    """Remove האבחנה שנמסרה: … when a DIAGNOSIS: block already owns the diagnosis.
+
+    When ``force`` is True (DIAGNOSIS block present), strip every inline האבחנה clause —
+    even if Hebrew narrative vs English DIAGNOSIS wording differs.
+    """
+    raw = str(text or '')
+    if not raw:
+        return raw
+    if not force and not diagnosis_values:
+        return raw
+
+    def _repl(m):
+        if force:
+            return ''
+        inline = (m.group('val') or '').strip()
+        if diagnosis_values and any(_diagnosis_values_overlap(inline, dx) for dx in diagnosis_values):
+            return ''
+        return m.group(0)
+
+    out = _INLINE_HE_DIAGNOSIS_RE.sub(_repl, raw)
+    out = re.sub(r'[ \t]{2,}', ' ', out)
+    out = re.sub(r' *\n {2,}', '\n', out)
+    out = re.sub(r'\n{3,}', '\n\n', out)
+    out = re.sub(r' +\.', '.', out)
+    out = re.sub(r'\.\s*\.', '.', out)
+    return out.strip()
+
+
+def _dedupe_narrative_diagnosis_vs_block(chief, exam, rec):
+    """If DIAGNOSIS: is present, drop narrative האבחנה שנמסרה: … (same diagnosis twice)."""
+    blob = '\n'.join(str(x or '') for x in (chief, exam, rec))
+    dx_vals = _extract_diagnosis_block_values(blob)
+    if not dx_vals:
+        return chief, exam, rec
+    return (
+        _strip_duplicate_inline_diagnosis(chief, dx_vals, force=True),
+        # Keep DIAGNOSIS line itself; only strip inline האבחנה clauses from exam/rec text.
+        _strip_duplicate_inline_diagnosis(exam, dx_vals, force=True),
+        _strip_duplicate_inline_diagnosis(rec, dx_vals, force=True),
+    )
+
+
 def _apply_medical_term_glossary(text):
     """Replace known medical ASR/GPT misspellings with canonical Hebrew forms."""
     raw = str(text or '')
@@ -583,7 +670,9 @@ def _apply_medical_term_glossary(text):
     pairs = _medical_term_glossary_pairs()
     out = _join_age_gender_one_line(_normalize_diagnosis_label_colon(raw))
     if not pairs:
-        return _hebrew_number_words_to_digits(_fix_im_at_sentence_start(out))
+        return _protect_ltr_latin_number_spans(
+            _hebrew_number_words_to_digits(_fix_im_at_sentence_start(out))
+        )
     for bad, good in pairs:
         # Latin terms match any capitalization (dignosis, Dignosis, DIGNOSIS).
         if bad.isascii() and bad.isalpha():
@@ -625,7 +714,10 @@ def _apply_medical_term_glossary(text):
         out = pattern.sub(_hebrew_repl, out)
     # Number-words are composed here (עשרים וחמש → 25), not stored as pairs,
     # so the dictionary stays small and this runs without התאמה רפואית.
-    return _hebrew_number_words_to_digits(_fix_im_at_sentence_start(out))
+    # Protect Latin+number spans LAST so PIPJ 10 (after עשר→10) stays LTR in RTL hosts.
+    return _protect_ltr_latin_number_spans(
+        _hebrew_number_words_to_digits(_fix_im_at_sentence_start(out))
+    )
 
 
 def _apply_medical_term_glossary_format_dict(out):
@@ -5318,6 +5410,94 @@ def _docx_run_xml(text, bold=False, english=False):
     return f'<w:r>{rpr}{t}</w:r>'
 
 
+# Latin/number chunk in a Hebrew sentence (PIPJ, 10 / DIPJ / CMCJ 1). Must be an LTR Word run —
+# otherwise <w:rtl/> on the whole paragraph visually garbles e.g. PIPJ 10 → PIP, 10.
+_DOCX_LTR_CHUNK_RE = re.compile(
+    r'[A-Za-z][A-Za-z0-9]*(?:[\s,.;:+/\-]*[A-Za-z0-9]+)*'
+    r'|\d+(?:[./]\d+)?(?:[\s,.;:+/\-]*[A-Za-z][A-Za-z0-9]*)*'
+)
+
+
+def _docx_split_mixed_bidi_runs(text, bold=False):
+    """Split mixed Hebrew + Latin/numbers into per-direction Word runs.
+
+    Pure Hebrew or pure English stays one run. Mixed lines become alternating
+    RTL Hebrew runs and LTR Latin/number runs so PIPJ 10 / DIAGNOSIS: stay intact.
+    """
+    s = str(text or '')
+    if not s:
+        return []
+    has_he = bool(re.search(r'[\u0590-\u05FF]', s))
+    has_latin = bool(re.search(r'[A-Za-z]', s))
+    if not (has_he and has_latin):
+        return [{'text': s, 'bold': bold, 'english': (not has_he) and bool(re.search(r'[A-Za-z0-9]', s))}]
+
+    runs = []
+    i = 0
+    n = len(s)
+    while i < n:
+        ch = s[i]
+        if '\u0590' <= ch <= '\u05FF' or '\u05B0' <= ch <= '\u05C7':
+            j = i + 1
+            while j < n and (
+                '\u0590' <= s[j] <= '\u05FF'
+                or '\u05B0' <= s[j] <= '\u05C7'
+                or s[j] in ' \t'
+            ):
+                # Don't swallow spaces that precede a Latin token — keep them neutral.
+                if s[j] in ' \t':
+                    k = j
+                    while k < n and s[k] in ' \t':
+                        k += 1
+                    if k < n and re.match(r'[A-Za-z0-9]', s[k]):
+                        break
+                j += 1
+            # Trim trailing spaces into their own neutral/LTR-adjacent piece
+            end = j
+            while end > i and s[end - 1] in ' \t':
+                end -= 1
+            if end > i:
+                runs.append({'text': s[i:end], 'bold': bold, 'english': False})
+            if end < j:
+                runs.append({'text': s[end:j], 'bold': bold, 'english': False})
+            i = j
+            continue
+        m = _DOCX_LTR_CHUNK_RE.match(s, i)
+        if m:
+            runs.append({'text': m.group(0), 'bold': bold, 'english': True})
+            i = m.end()
+            continue
+        # Neutral punctuation / spaces
+        j = i + 1
+        while j < n and not (
+            '\u0590' <= s[j] <= '\u05FF'
+            or '\u05B0' <= s[j] <= '\u05C7'
+            or s[j].isascii() and (s[j].isalpha() or s[j].isdigit())
+        ):
+            j += 1
+        runs.append({'text': s[i:j], 'bold': bold, 'english': False})
+        i = j
+    return [r for r in runs if r.get('text') != '']
+
+
+def _protect_ltr_latin_number_spans(text):
+    """Wrap Latin+number spans in LRE…PDF so RTL UIs/EMRs keep PIPJ 10 together."""
+    raw = str(text or '')
+    if not raw or not re.search(r'[\u0590-\u05FF]', raw):
+        return raw
+    if not re.search(r'[A-Za-z]', raw):
+        return raw
+
+    def _wrap(m):
+        chunk = m.group(0)
+        if '\u202A' in chunk or '\u200e' in chunk:
+            return chunk
+        # Skip wrapping pure DIAGNOSIS line handling (already LRE-wrapped elsewhere).
+        return f'\u202A{chunk}\u202C'
+
+    return _DOCX_LTR_CHUNK_RE.sub(_wrap, raw)
+
+
 def _docx_rtl_run_xml(text, bold=False):
     """One Word run with David + RTL; optional bold."""
     return _docx_run_xml(text, bold=bold, english=False)
@@ -5460,11 +5640,20 @@ def _build_rtl_docx(lines, bold_first=False, bold_mask=None, signature_image=Non
         p_open = f'<w:p w:rsidP="{DOCX_RSID_P}">'
         if isinstance(line, list):
             runs = [r for r in line if isinstance(r, dict)]
-            run_xml = ''.join(
-                _docx_run_xml(r.get('text'), bool(r.get('bold')), english=english)
-                for r in runs
-                if str(r.get('text') or '') != ''
-            )
+            run_parts = []
+            for r in runs:
+                piece = str(r.get('text') or '')
+                if not piece:
+                    continue
+                run_bold = bool(r.get('bold'))
+                if 'english' in r:
+                    run_parts.append(_docx_run_xml(piece, run_bold, english=bool(r.get('english'))))
+                    continue
+                for seg in _docx_split_mixed_bidi_runs(piece, bold=run_bold):
+                    run_parts.append(
+                        _docx_run_xml(seg['text'], bool(seg.get('bold')), english=bool(seg.get('english')))
+                    )
+            run_xml = ''.join(run_parts)
             if not run_xml:
                 para_xmls.append(f'{p_open}{ppr}</w:p>')
             else:
@@ -5484,10 +5673,18 @@ def _build_rtl_docx(lines, bold_first=False, bold_mask=None, signature_image=Non
                     if str(r.get('text') or '') != ''
                 )
                 para_xmls.append(f'{p_open}{ppr}{run_xml}</w:p>')
-            else:
+            elif english:
                 para_xmls.append(
-                    f'{p_open}{ppr}{_docx_run_xml(line_s, bold, english=english)}</w:p>'
+                    f'{p_open}{ppr}{_docx_run_xml(line_s, bold, english=True)}</w:p>'
                 )
+            else:
+                # Mixed Hebrew + Latin/numbers: per-run direction so PIPJ 10 does not become PIP, 10.
+                segs = _docx_split_mixed_bidi_runs(line_s, bold=bold)
+                run_xml = ''.join(
+                    _docx_run_xml(seg['text'], bool(seg.get('bold')), english=bool(seg.get('english')))
+                    for seg in segs
+                )
+                para_xmls.append(f'{p_open}{ppr}{run_xml}</w:p>')
 
     image_bytes = None
     image_ext = ''
@@ -14923,6 +15120,8 @@ def _medical_summary_from_parsed(parsed, want_hebrew, keep_personal_headings=Fal
     chief_t = _apply_medical_term_glossary(chief_t)
     exam_t = _apply_medical_term_glossary(exam_t)
     rec_t = _apply_medical_term_glossary(rec_t)
+    # DIAGNOSIS: block owns the diagnosis — drop duplicate האבחנה שנמסרה: … in the narrative.
+    chief_t, exam_t, rec_t = _dedupe_narrative_diagnosis_vs_block(chief_t, exam_t, rec_t)
     kp_out = [x for x in (exam_t, rec_t) if x]
     out = {
         "overview": chief_t,
@@ -18164,6 +18363,18 @@ def _medical_summary_screen_lines(screen_lines):
         joined_parts.append(cur)
         joined_mask.append(mask[i])
         i += 1
+    # Drop narrative האבחנה שנמסרה: … when a DIAGNOSIS: block already owns the diagnosis.
+    dx_vals = _extract_diagnosis_block_values('\n'.join(joined_parts))
+    if dx_vals:
+        deduped_parts = []
+        deduped_mask = []
+        for part, bold in zip(joined_parts, joined_mask):
+            cleaned = _strip_duplicate_inline_diagnosis(part, dx_vals, force=True)
+            if not cleaned.strip():
+                continue
+            deduped_parts.append(cleaned)
+            deduped_mask.append(bold)
+        return deduped_parts, deduped_mask
     return joined_parts, joined_mask
 
 

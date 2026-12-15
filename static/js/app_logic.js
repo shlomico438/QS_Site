@@ -12494,6 +12494,101 @@ function qsJoinAgeGenderOneLine(text) {
     return String(text || '').replace(/^(בן|בת)[ \t]*\n[ \t]*(\d{1,3})[ \t]*,?[ \t]*$/gm, '$1 $2');
 }
 
+/** Wrap Latin+number spans (PIPJ 10) in LRE…PDF so RTL fields do not show PIP, 10. */
+function qsProtectLtrLatinNumberSpans(text) {
+    const raw = String(text || '');
+    if (!/[\u0590-\u05FF]/.test(raw) || !/[A-Za-z]/.test(raw)) return raw;
+    return raw.replace(
+        /[A-Za-z][A-Za-z0-9]*(?:[\s,.;:+/\-]*[A-Za-z0-9]+)*|\d+(?:[./]\d+)?(?:[\s,.;:+/\-]*[A-Za-z][A-Za-z0-9]*)*/g,
+        (chunk) => {
+            if (!chunk || chunk.includes('\u202A') || chunk.includes('\u200e')) return chunk;
+            if (!/[A-Za-z]/.test(chunk)) return chunk;
+            return `\u202A${chunk}\u202C`;
+        }
+    );
+}
+
+function qsNormalizeDiagnosisCompareKey(text) {
+    return String(text || '')
+        .replace(/[\u200e\u200f\u202a-\u202e]/g, '')
+        .toLowerCase()
+        .replace(/soft issue/g, 'soft tissue')
+        .replace(/[^a-z0-9\u0590-\u05ff]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function qsDiagnosisValuesOverlap(a, b) {
+    const ka = qsNormalizeDiagnosisCompareKey(a);
+    const kb = qsNormalizeDiagnosisCompareKey(b);
+    if (!ka || !kb) return false;
+    if (ka.length >= 8 && kb.length >= 8 && (ka === kb || ka.includes(kb) || kb.includes(ka))) {
+        return true;
+    }
+    const wa = new Set(ka.split(' ').filter(Boolean));
+    const wb = new Set(kb.split(' ').filter(Boolean));
+    if (!wa.size || !wb.size) return false;
+    let inter = 0;
+    wa.forEach((w) => { if (wb.has(w)) inter += 1; });
+    return inter >= Math.max(2, Math.ceil(Math.min(wa.size, wb.size) * 0.6));
+}
+
+function qsExtractDiagnosisBlockValues(text) {
+    const vals = [];
+    const re = /(?:^|\n)\s*:?\s*DIAGNOSIS\s*:?\s*([^\n]*)/gim;
+    let m;
+    while ((m = re.exec(String(text || ''))) !== null) {
+        const v = String(m[1] || '').trim();
+        if (v) vals.push(v);
+    }
+    return vals;
+}
+
+/** Drop האבחנה שנמסרה: … when a DIAGNOSIS: block already owns the diagnosis. */
+function qsStripDuplicateInlineDiagnosis(text, diagnosisValues, force) {
+    const raw = String(text || '');
+    if (!raw) return raw;
+    if (!force && (!diagnosisValues || !diagnosisValues.length)) return raw;
+    const out = raw.replace(
+        /(?:האבחנה(?:\s+שנמסרה)?|(?<![א-ת])אבחנה)\s*:?\s*([^.\n]{3,})\s*\.?/g,
+        (full, val) => {
+            if (force) return '';
+            return diagnosisValues.some((dx) => qsDiagnosisValuesOverlap(val, dx)) ? '' : full;
+        }
+    );
+    return out
+        .replace(/[ \t]{2,}/g, ' ')
+        .replace(/\n{3,}/g, '\n\n')
+        .replace(/ +\./g, '.')
+        .replace(/\.\s*\./g, '.')
+        .trim();
+}
+
+function qsDedupeNarrativeDiagnosisVsBlock(fmt) {
+    if (!fmt || typeof fmt !== 'object') return fmt;
+    const blob = [
+        fmt.medical_chief_complaint,
+        fmt.overview,
+        fmt.medical_examination_transcript,
+        fmt.medical_patient_recommendations,
+        ...(Array.isArray(fmt.key_points) ? fmt.key_points : []),
+    ].map((x) => String(x || '')).join('\n');
+    const dxVals = qsExtractDiagnosisBlockValues(blob);
+    if (!dxVals.length) return fmt;
+    for (const key of [
+        'medical_chief_complaint',
+        'overview',
+        'medical_examination_transcript',
+        'medical_patient_recommendations',
+    ]) {
+        if (fmt[key] != null) fmt[key] = qsStripDuplicateInlineDiagnosis(fmt[key], dxVals, true);
+    }
+    if (Array.isArray(fmt.key_points)) {
+        fmt.key_points = fmt.key_points.map((p) => qsStripDuplicateInlineDiagnosis(p, dxVals, true));
+    }
+    return fmt;
+}
+
 /** Section title alone (optional colon) that may sit above a letterhead date line. */
 function qsIsMedicalIdentitySectionPrefixLine(line) {
     const probe = String(line || '')
@@ -12584,14 +12679,15 @@ function qsApplyMedicalLetterheadAndFormatFixes(fmt) {
         text = harvested.text;
         // Also strip identity under section titles (תלונה / הנדון).
         text = qsStripLeadingPatientIdentityHeader(text);
-        text = qsJoinAgeGenderOneLine(text);
-        text = qsNormalizeDiagnosisLabelColon(text);
+        text = qsProtectLtrLatinNumberSpans(qsNormalizeDiagnosisLabelColon(qsJoinAgeGenderOneLine(text)));
         fmt[key] = text;
     }
     if (Array.isArray(fmt.key_points)) {
-        fmt.key_points = fmt.key_points.map((p) => qsNormalizeDiagnosisLabelColon(qsJoinAgeGenderOneLine(p)));
+        fmt.key_points = fmt.key_points.map((p) => (
+            qsProtectLtrLatinNumberSpans(qsNormalizeDiagnosisLabelColon(qsJoinAgeGenderOneLine(p)))
+        ));
     }
-    return fmt;
+    return qsDedupeNarrativeDiagnosisVsBlock(fmt);
 }
 
 /** Strip a bare patient-name / "שם: X" line that was mistakenly put inside הנדון. */
@@ -12656,19 +12752,19 @@ function qsPrependPatientNameToFormattedDoc(fmt, nameOverride, idOverride, visit
     } catch (_) {}
     const resolved = String(fmt.patient_name || name || '').trim();
     if (fmt.medical_chief_complaint != null) {
-        fmt.medical_chief_complaint = qsNormalizeDiagnosisLabelColon(
+        fmt.medical_chief_complaint = qsProtectLtrLatinNumberSpans(qsNormalizeDiagnosisLabelColon(
             qsJoinAgeGenderOneLine(qsStripLeadingPatientNameLine(fmt.medical_chief_complaint, resolved))
-        );
+        ));
     }
     if (fmt.overview != null) {
-        fmt.overview = qsNormalizeDiagnosisLabelColon(
+        fmt.overview = qsProtectLtrLatinNumberSpans(qsNormalizeDiagnosisLabelColon(
             qsJoinAgeGenderOneLine(qsStripLeadingPatientNameLine(fmt.overview, resolved))
-        );
+        ));
     }
     if (fmt.medical_examination_transcript != null) {
-        fmt.medical_examination_transcript = qsNormalizeDiagnosisLabelColon(
+        fmt.medical_examination_transcript = qsProtectLtrLatinNumberSpans(qsNormalizeDiagnosisLabelColon(
             qsStripLeadingPatientIdentityHeader(fmt.medical_examination_transcript)
-        );
+        ));
     }
     if (fmt.medical_patient_recommendations != null) {
         fmt.medical_patient_recommendations = qsStripLeadingPatientIdentityHeader(
@@ -13635,8 +13731,7 @@ function _medicalSummaryFieldBody(text, sectionKey) {
         );
     }
     t = qsStripLeadingPatientIdentityHeader(harvested.text);
-    t = qsJoinAgeGenderOneLine(t);
-    t = qsNormalizeDiagnosisLabelColon(t);
+    t = qsProtectLtrLatinNumberSpans(qsNormalizeDiagnosisLabelColon(qsJoinAgeGenderOneLine(t)));
     if (sectionKey === 'exam') t = _stripLeadingMedicalExamLegacyPrefix(t);
     return t;
 }
@@ -13729,11 +13824,15 @@ function normalizeFormattedFields(f) {
         out.patient_id_number = harvested.patient_id_number;
     }
     if (!out.visit_date && harvested.visit_date) out.visit_date = harvested.visit_date;
-    out.overview = qsJoinAgeGenderOneLine(qsNormalizeDiagnosisLabelColon(out.overview || ''));
+    out.overview = qsProtectLtrLatinNumberSpans(
+        qsNormalizeDiagnosisLabelColon(qsJoinAgeGenderOneLine(out.overview || ''))
+    );
     if (Array.isArray(out.key_points)) {
-        out.key_points = out.key_points.map((p) => qsNormalizeDiagnosisLabelColon(qsJoinAgeGenderOneLine(p)));
+        out.key_points = out.key_points.map((p) => (
+            qsProtectLtrLatinNumberSpans(qsNormalizeDiagnosisLabelColon(qsJoinAgeGenderOneLine(p)))
+        ));
     }
-    return out;
+    return qsDedupeNarrativeDiagnosisVsBlock(out);
 }
 
 /** GPT-shaped formatting: nested `formatted`, flat keys, or under result/output/data (worker payloads). */
@@ -20677,6 +20776,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const medicalTabSummary = document.getElementById('medical-tab-summary');
     const medicalCopyBtn = document.getElementById('medical-copy-btn');
     const medicalTypoFixBtn = document.getElementById('medical-typo-fix-btn');
+    const medicalRerunSummaryBtn = document.getElementById('medical-rerun-summary-btn');
     const translateBtn = document.getElementById('btn-translate');
     const mobileSessionBtn = document.getElementById('mobile-new-session-btn');
     const navNewSessionBtn = document.getElementById('nav-new-session-btn');
@@ -20834,6 +20934,28 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!medicalTypoFixBtn.disabled && typoIconEl) typoIconEl.textContent = canUndo ? '↩' : '🪄';
             medicalTypoFixBtn.setAttribute('aria-label', typoLabel);
             medicalTypoFixBtn.setAttribute('title', typoTooltip);
+        }
+        if (medicalRerunSummaryBtn) {
+            const T = typeof window.t === 'function' ? window.t : (k) => k;
+            const hasCleanText = !!(
+                String((window.currentFormattedDoc && window.currentFormattedDoc.clean_transcript) || '').trim()
+                || hasTranscript
+                || hasLiveStream
+            );
+            const busy = !!(window._qsMedicalSummaryInFlight || window._qsMedicalSummaryGenerating);
+            const showRerun = isMedicalModeEnabled() && showTabs && isSummary && hasCleanText && !busy;
+            medicalRerunSummaryBtn.hidden = !showRerun;
+            medicalRerunSummaryBtn.classList.toggle('is-visible', !!showRerun);
+            if (showRerun) medicalRerunSummaryBtn.removeAttribute('hidden');
+            if (!medicalRerunSummaryBtn.disabled) {
+                const rerunLabel = T('medical_rerun_summary') || 'Rerun summary';
+                const rerunTip = T('medical_rerun_summary_tooltip')
+                    || 'Runs the medical summary again on the same transcript';
+                const labelEl = medicalRerunSummaryBtn.querySelector('.medical-rerun-summary-label');
+                if (labelEl) labelEl.textContent = rerunLabel;
+                medicalRerunSummaryBtn.setAttribute('aria-label', rerunLabel);
+                medicalRerunSummaryBtn.setAttribute('title', rerunTip);
+            }
         }
         try { if (typeof syncMedicalPrimaryActionBtn === 'function') syncMedicalPrimaryActionBtn(); } catch (_) {}
         try { syncTranscriptCopyButtonUi(); } catch (_) {}
@@ -27041,6 +27163,70 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!btn) return;
             e.preventDefault();
             void copyMedicalLiveStreamText();
+        });
+    }
+    if (medicalRerunSummaryBtn && !medicalRerunSummaryBtn._qsRerunWired) {
+        medicalRerunSummaryBtn._qsRerunWired = true;
+        medicalRerunSummaryBtn.addEventListener('click', async () => {
+            if (medicalRerunSummaryBtn.disabled) return;
+            const T = typeof window.t === 'function' ? window.t : (k) => k;
+            const labelEl = medicalRerunSummaryBtn.querySelector('.medical-rerun-summary-label');
+            const iconEl = medicalRerunSummaryBtn.querySelector('.medical-rerun-summary-icon');
+            const idleLabel = T('medical_rerun_summary') || 'Rerun summary';
+            const busyLabel = T('medical_generating_summary') || 'Generating medical summary…';
+            medicalRerunSummaryBtn.disabled = true;
+            medicalRerunSummaryBtn.classList.add('is-busy');
+            if (labelEl) labelEl.textContent = busyLabel;
+            if (iconEl) iconEl.textContent = '…';
+            medicalRerunSummaryBtn.setAttribute('aria-label', busyLabel);
+            window._qsMedicalSummaryInFlight = true;
+            window._qsMedicalSummaryGenerating = true;
+            if (typeof qsPaintMedicalSummaryEmptyPane === 'function') {
+                qsPaintMedicalSummaryEmptyPane({ generating: true });
+            }
+            try {
+                if (typeof qsHydrateMedicalPersonalTemplateProfile === 'function') {
+                    await qsHydrateMedicalPersonalTemplateProfile();
+                }
+                const ok = await window.qsRegenerateMedicalSummaryFromTranscript({
+                    forceMedicalSummary: true,
+                    skipUiRender: true,
+                    deferPersist: false,
+                    timeoutMs: Number(window.__QS_MEDICAL_SUMMARY_WALL_TIMEOUT_MS) || 90000,
+                });
+                if (!ok) throw new Error(T('medical_rerun_summary_failed') || 'Could not rerun the summary.');
+                window.medicalActiveTab = 'summary';
+                if (typeof updateMedicalTabUi === 'function') updateMedicalTabUi();
+                if (typeof renderTranscriptFromCues === 'function') {
+                    renderTranscriptFromCues(window.currentSegments || []);
+                } else if (typeof renderStandardSummaryView === 'function') {
+                    renderStandardSummaryView();
+                }
+                if (typeof showStatus === 'function') {
+                    showStatus(T('medical_rerun_summary_done') || 'Summary updated.', false, { duration: 3500 });
+                }
+            } catch (e) {
+                if (typeof showStatus === 'function') {
+                    showStatus(
+                        (e && e.message) || (T('medical_rerun_summary_failed') || 'Could not rerun the summary.'),
+                        true
+                    );
+                }
+                try {
+                    if (typeof renderTranscriptFromCues === 'function') {
+                        renderTranscriptFromCues(window.currentSegments || []);
+                    }
+                } catch (_) {}
+            } finally {
+                window._qsMedicalSummaryInFlight = false;
+                window._qsMedicalSummaryGenerating = false;
+                medicalRerunSummaryBtn.disabled = false;
+                medicalRerunSummaryBtn.classList.remove('is-busy');
+                if (labelEl) labelEl.textContent = idleLabel;
+                if (iconEl) iconEl.textContent = '↻';
+                medicalRerunSummaryBtn.setAttribute('aria-label', idleLabel);
+                try { updateMedicalTabUi(); } catch (_) {}
+            }
         });
     }
     if (medicalTypoFixBtn && !medicalTypoFixBtn._qsTypoFixWired) {

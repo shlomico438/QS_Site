@@ -5052,6 +5052,39 @@ body.has-transcript-actions:not(.medical-mode) #transcript-window {
   white-space: nowrap;
 }
 
+.medical-rerun-summary-btn {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-weight: 700;
+  font-size: 0.85rem;
+  line-height: 1.2;
+  padding: 7px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.medical-rerun-summary-btn.is-visible,
+.main-app-container.medical-mode .medical-rerun-summary-btn.is-visible {
+  display: inline-flex !important;
+}
+
+.medical-rerun-summary-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.medical-rerun-summary-icon {
+  font-size: 1em;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
 .medical-typo-fix-icon {
   font-size: 0.95em;
   line-height: 1;

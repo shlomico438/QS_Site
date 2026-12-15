@@ -56,6 +56,26 @@ class SignatureImageTests(unittest.TestCase):
         self.assertIn(b'w:val="en-US"', english)
         self.assertNotIn(b'<w:rtl', english)
         self.assertIn(b'<w:bidi w:val="1"/><w:jc w:val="left"/>', mixed)
+        # Mixed Hebrew + Latin: Latin chunk is an LTR run (no w:rtl on that run).
+        self.assertIn(b'w:val="en-US"', mixed)
+
+    def test_mixed_hebrew_latin_number_keeps_pipj_ltr_run(self):
+        import siteapp
+
+        line = "ולבצע כיפוף של מפרק PIPJ, 10 פעמים בשעה"
+        segs = siteapp._docx_split_mixed_bidi_runs(line)
+        ltr = [s["text"] for s in segs if s.get("english")]
+        self.assertTrue(any("PIPJ" in t and "10" in t for t in ltr), ltr)
+        raw = siteapp._build_rtl_docx([line])
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            document = archive.read("word/document.xml").decode("utf-8")
+        self.assertIn("PIPJ", document)
+        self.assertIn("10", document)
+        # LTR run around the acronym+number must not carry w:rtl.
+        self.assertRegex(
+            document,
+            r'<w:lang w:val="en-US"/></w:rPr><w:t[^>]*>PIPJ,\s*10</w:t>',
+        )
 
     def test_summary_export_uses_picture_sent_with_the_request(self):
         import base64

@@ -88,6 +88,30 @@ class MedicalTermGlossaryTests(unittest.TestCase):
             "בת 47\nכאב",
         )
 
+    def test_protects_pipj_number_span_as_ltr(self):
+        out = siteapp._apply_medical_term_glossary(
+            "ולבצע כיפוף של מפרק PIPJ עשר פעמים בשעה"
+        )
+        self.assertIn("\u202APIPJ", out)
+        self.assertIn("10", out)
+        self.assertIn("\u202C", out)
+        # Acronym and number stay inside one LTR embedding.
+        self.assertRegex(out, r"\u202APIPJ(?:\s*,?\s*)?10\u202C")
+
+    def test_dedupes_inline_avchana_when_diagnosis_block_present(self):
+        chief = (
+            "בבדיקה ממצאים.\n"
+            "האבחנה שנמסרה : soft tissue mallet, left middle digit. "
+            "ממליץ סד חדש המקבע את DIPJ."
+        )
+        exam = "DIAGNOSIS: SOFT TISSUE MALLET, LEFT MIDDLE DIGIT"
+        rec = "**המלצות**\nמעקב."
+        chief2, exam2, rec2 = siteapp._dedupe_narrative_diagnosis_vs_block(chief, exam, rec)
+        self.assertNotIn("האבחנה", chief2)
+        self.assertIn("ממליץ סד חדש", chief2)
+        self.assertIn("DIAGNOSIS:", exam2.replace("\u202A", "").replace("\u202C", ""))
+        self.assertIn("מעקב", rec2)
+
     def test_fixes_orthopedics_spelling(self):
         text = "הופנה לאורטופדיה ולפיזיוטרפיה."
         out = siteapp._apply_medical_term_glossary(text)
