@@ -65,7 +65,8 @@ class MedicalTermGlossaryTests(unittest.TestCase):
     def test_fixes_dignosis_typo(self):
         text = "DIGNOSIS: PENETRATING FOREIGN BODY IN LEFT HAND"
         out = siteapp._apply_medical_term_glossary(text)
-        self.assertTrue(out.replace("\u200e", "").startswith("DIAGNOSIS:"))
+        plain = out.replace("\u200e", "").replace("\u202A", "").replace("\u202C", "")
+        self.assertTrue(plain.startswith("DIAGNOSIS:"))
         self.assertNotIn("DIGNOSIS", out)
         self.assertEqual(
             siteapp._apply_medical_term_glossary("the dignosis was clear"),
@@ -74,8 +75,12 @@ class MedicalTermGlossaryTests(unittest.TestCase):
 
     def test_normalizes_leading_colon_on_diagnosis(self):
         out = siteapp._normalize_diagnosis_label_colon(":DIAGNOSIS RIGHT CTS")
-        self.assertTrue(out.startswith("\u200eDIAGNOSIS:"))
+        self.assertIn("DIAGNOSIS:", out.replace("\u202A", "").replace("\u202C", "").replace("\u200e", ""))
+        self.assertFalse(out.lstrip("\u202A\u200e").startswith(":"))
         self.assertIn("RIGHT CTS", out)
+        joined = siteapp._normalize_diagnosis_label_colon(":DIAGNOSIS\nSOFT ISSUE MALLET, LEFT MIDDLE DIGIT")
+        self.assertIn("SOFT ISSUE MALLET", joined)
+        self.assertNotIn("\nSOFT", joined)
 
     def test_joins_age_gender_one_line(self):
         self.assertEqual(

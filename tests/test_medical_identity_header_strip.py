@@ -120,8 +120,9 @@ class MedicalIdentityHeaderStripTests(unittest.TestCase):
         self.assertIn("בת 47", chief)
         self.assertNotIn("ת.ז", chief)
         exam = out["medical_examination_transcript"]
-        self.assertIn("DIAGNOSIS:", exam.replace("\u200e", ""))
-        self.assertFalse(exam.lstrip("\u200e").startswith(":"))
+        plain = exam.replace("\u200e", "").replace("\u202A", "").replace("\u202C", "")
+        self.assertIn("DIAGNOSIS:", plain)
+        self.assertFalse(plain.lstrip().startswith(":"))
 
 
 if __name__ == "__main__":

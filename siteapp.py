@@ -457,6 +457,10 @@ _MEDICAL_TERM_GLOSSARY_SEED = (
     ("פיזיוטרפיסט", "פיזיותרפיסט"),
     ("פיזיוטרפיסטית", "פיזיותרפיסטית"),
     ("dignosis", "diagnosis"),
+    # Soft tissue mallet: ASR often hears tissue as issue.
+    ("SOFT ISSUE MALLET", "SOFT TISSUE MALLET"),
+    ("soft issue mallet", "soft tissue mallet"),
+    ("Soft issue mallet", "Soft tissue mallet"),
     # EMG/NCS: ASR often hears Median Motor as Milan Mutter / Mian.
     ("Milan Mutter", "Median Motor"),
     ("milan mutter", "Median Motor"),
@@ -537,7 +541,8 @@ _AGE_GENDER_TWO_LINE_RE = re.compile(
 def _normalize_diagnosis_label_colon(text):
     """Force DIAGNOSIS: with the colon after the word (never :DIAGNOSIS).
 
-    Prefixes an LRM so RTL editors/EMRs do not visually flip the colon.
+    Uses LRE…PDF so RTL editors/EMRs/Word do not visually flip the colon.
+    Also joins a following all-English diagnosis line onto the same line.
     """
     raw = str(text or '')
     if not raw:
@@ -548,9 +553,18 @@ def _normalize_diagnosis_label_colon(text):
         nxt = raw[m.end():m.end() + 1]
         # Space only when diagnosis text continues on the same line.
         spacer = '' if nxt in ('', '\n', '\r') else ' '
-        return f'{indent}\u200eDIAGNOSIS:{spacer}'
+        # LRE … PDF keeps the label LTR even inside an RTL paragraph/field.
+        return f'{indent}\u202ADIAGNOSIS:\u202C{spacer}'
 
-    return _DIAGNOSIS_LABEL_RE.sub(_repl, raw)
+    out = _DIAGNOSIS_LABEL_RE.sub(_repl, raw)
+    # DIAGNOSIS:\nSOFT TISSUE … → one English line (harder for RTL to flip the colon).
+    out = re.sub(
+        r'(?im)(\u202ADIAGNOSIS:\u202C|\u200eDIAGNOSIS:|DIAGNOSIS:)\s*\n\s*'
+        r'(?=[A-Za-z][A-Za-z0-9 ,/+\-]*$)',
+        r'\1 ',
+        out,
+    )
+    return out
 
 
 def _join_age_gender_one_line(text):
@@ -5268,7 +5282,7 @@ def _docx_paragraph_is_english(text):
     DIAGNOSIS: lines stay LTR even when a Hebrew diagnosis follows the label,
     so the colon does not flip to the left of the word in RTL Word.
     """
-    sample = str(text or '')
+    sample = re.sub(r'[\u200e\u200f\u202a-\u202e]', '', str(text or ''))
     if re.match(r'^\s*:?\s*DIAGNOSIS\b', sample, re.IGNORECASE):
         return True
     if re.search(r'[\u0590-\u05FF]', sample):
@@ -18106,7 +18120,11 @@ def _medical_export_field_is_blank(text):
 
 
 def _medical_summary_screen_lines(screen_lines):
-    """Word paragraphs taken from the summary the doctor is looking at."""
+    """Word paragraphs taken from the summary the doctor is looking at.
+
+    Re-apply glossary / DIAGNOSIS colon fixes — screen text can still show the
+    RTL-flipped ``:DIAGNOSIS`` form that must not land in the DOCX as-is.
+    """
     parts = []
     mask = []
     for item in screen_lines or []:
@@ -18117,6 +18135,7 @@ def _medical_summary_screen_lines(screen_lines):
             text = str(item or '')
             bold = False
         text = text.replace('\r\n', '\n').replace('\r', '')
+        text = _apply_medical_term_glossary(text)
         if '\n' in text:
             for piece in text.split('\n'):
                 parts.append(piece.strip())
@@ -18127,7 +18146,25 @@ def _medical_summary_screen_lines(screen_lines):
     while parts and not parts[-1]:
         parts.pop()
         mask.pop()
-    return parts, mask
+    # Second pass: join DIAGNOSIS label with following English diagnosis line.
+    joined_parts = []
+    joined_mask = []
+    i = 0
+    while i < len(parts):
+        cur = parts[i]
+        cur_plain = re.sub(r'[\u200e\u200f\u202a-\u202e]', '', cur).strip()
+        if re.match(r'^:?\s*DIAGNOSIS\s*:?\s*$', cur_plain, re.IGNORECASE) and i + 1 < len(parts):
+            nxt = parts[i + 1]
+            nxt_plain = re.sub(r'[\u200e\u200f\u202a-\u202e]', '', nxt).strip()
+            if nxt_plain and not re.search(r'[\u0590-\u05FF]', nxt_plain) and re.search(r'[A-Za-z]', nxt_plain):
+                joined_parts.append(_normalize_diagnosis_label_colon(f'DIAGNOSIS: {nxt_plain}'))
+                joined_mask.append(mask[i] or mask[i + 1])
+                i += 2
+                continue
+        joined_parts.append(cur)
+        joined_mask.append(mask[i])
+        i += 1
+    return joined_parts, joined_mask
 
 
 def _normalize_medical_visit_date(raw):

@@ -12475,12 +12475,18 @@ function qsHarvestLeadingPatientIdentityHeader(text) {
     return { fields, text: lines.slice(i).join('\n').trim() };
 }
 
-/** Force DIAGNOSIS: (colon after word) and keep LTR mark so RTL UIs do not flip it. */
+/** Force DIAGNOSIS: (colon after word) with LRE…PDF so RTL UIs do not flip it. */
 function qsNormalizeDiagnosisLabelColon(text) {
-    return String(text || '').replace(
+    let out = String(text || '').replace(
         /(^|\n)([ \t]*):?[ \t]*(?:DIAGNOSIS|DIGNOSIS)[ \t]*:?[ \t]*/gim,
-        (full, lead, indent) => `${lead}${indent || ''}\u200eDIAGNOSIS: `
+        (full, lead, indent) => `${lead}${indent || ''}\u202ADIAGNOSIS:\u202C `
     );
+    // DIAGNOSIS:\nSOFT TISSUE … → one English line.
+    out = out.replace(
+        /(\u202ADIAGNOSIS:\u202C|\u200eDIAGNOSIS:|DIAGNOSIS:)\s*\n\s*(?=[A-Za-z][A-Za-z0-9 ,/+\-]*$)/gim,
+        '$1 '
+    );
+    return out;
 }
 
 /** בן/בת on one line and age on the next → one line (בת 47). */
@@ -32248,7 +32254,11 @@ function _formatMedicalSummaryBodyHtml(text, esc, emptyFallback, opts) {
         const chunk = buffer.join('\n');
         buffer = [];
         parts.push(
-            `<textarea class="medical-summary-body-text qs-medical-summary-field" spellcheck="true" rows="1" dir="auto">${esc(chunk)}</textarea>`
+            (() => {
+                const plain = String(chunk || '').replace(/[\u200e\u200f\u202a-\u202e]/g, '');
+                const dir = /^\s*:?\s*DIAGNOSIS\b/i.test(plain) ? 'ltr' : 'auto';
+                return `<textarea class="medical-summary-body-text qs-medical-summary-field" spellcheck="true" rows="1" dir="${dir}">${esc(chunk)}</textarea>`;
+            })()
         );
         sawContent = true;
     };
