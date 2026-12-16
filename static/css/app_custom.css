@@ -2424,6 +2424,8 @@ html[dir="rtl"] .seo-credit-bundle-item {
 }
 .medical-plan-price { color: #0f766e; font-size: 1.8rem; font-weight: 850; }
 .medical-plan-price small { color: #475569; font-size: .85rem; }
+.medical-plan-price--contact { font-size: 1.45rem; }
+.medical-pricing-card--contact .medical-plan-aside { font-weight: 600; }
 .medical-pricing-card button {
     margin-top: auto;
     padding: 11px;
@@ -2521,6 +2523,43 @@ body.medical-pricing-modal-open { overflow: hidden; }
 .medical-pricing-modal .medical-pricing-section > h2 { display: none; }
 
 /* Never expose the medical recorder while auth/onboarding/entitlement is unresolved. */
+.medical-dictate-only-banner {
+  display: none;
+  width: 100%;
+  margin: 0.75rem 0 0;
+  padding: 0.9rem 1rem;
+  border: 1px solid #bfdbfe;
+  border-radius: 10px;
+  background: #eff6ff;
+  color: #1e3a8a;
+}
+body.medical-dictate-only .medical-dictate-only-banner:not([hidden]) {
+  display: block;
+}
+.medical-dictate-only-banner p {
+  margin: 0 0 0.65rem;
+  font-weight: 650;
+  line-height: 1.45;
+}
+.medical-dictate-only-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+body.medical-dictate-only #medical-recording-wrap,
+body.medical-dictate-only #medical-patient-name-wrap,
+body.medical-dictate-only .medical-patient-name-wrap,
+body.medical-dictate-only #upload-zone,
+body.medical-dictate-only .upload-zone,
+body.medical-dictate-only #medical-result-tabs,
+body.medical-dictate-only .transcription-wrapper {
+  display: none !important;
+}
+body.medical-dictate-only .medical-helper-promo--session {
+  outline: 2px solid #93c5fd;
+  outline-offset: 2px;
+}
+
 body.medical-onboarding-pending #medical-session-header,
 body.medical-onboarding-pending .medical-header-tools,
 body.medical-onboarding-pending #medical-warmup-banner,

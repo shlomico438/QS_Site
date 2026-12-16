@@ -70,6 +70,7 @@
                 // Before the main bundle loads, enter the guest workspace directly.
                 window.__QS_MEDICAL_GUEST_WORKSPACE = true;
                 window.__QS_MEDICAL_GUEST_TRY = false;
+                try { sessionStorage.setItem('qs_medical_guest_workspace', '1'); } catch (_) {}
                 try { sessionStorage.removeItem('qs_medical_guest_try'); } catch (_) {}
                 document.body.classList.remove('medical-onboarding-pending');
                 const onboarding = document.getElementById('medical-onboarding-screen');

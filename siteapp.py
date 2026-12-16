@@ -16871,6 +16871,19 @@ def api_format_transcript_summary():
             req_user_id = auth_uid
         elif not req_user_id:
             logging.warning("format_transcript_summary medical request missing userId and Authorization")
+        typo_fix_request = (
+            mode in ('cleanup', 'typo_fix')
+            or bool(data.get('typoFix') or data.get('typo_fix'))
+        )
+        # Dictate only: allow helper typo cleanup; block web clinical summary.
+        if not typo_fix_request:
+            from medical_saas import medical_web_clinical_denied, require_medical_entitlement
+            _uid, account, entitlement_error = require_medical_entitlement(request, data)
+            if entitlement_error:
+                return entitlement_error
+            denied = medical_web_clinical_denied(account, data)
+            if denied:
+                return denied
     is_music_format = (not is_medical) and _format_request_is_music_context(data, req_job_id)
     read_retries = max(0, int(os.environ.get('GPT_FORMAT_READ_RETRIES', '2') or 0))
 
@@ -17197,12 +17210,13 @@ def _medical_extension_origin_allowed(origin=None):
     return False
 
 
-def _medical_client_require_access(data):
+def _medical_client_require_access(data, *, require_web_clinical=False):
     if not _medical_extension_origin_allowed():
         return None, (jsonify({'error': 'extension_origin_not_allowed'}), 403)
     supplied_user = str((data or {}).get('userId') or (data or {}).get('user_id') or '').strip()
     _is_medical, user_id, medical_error = _enforce_medical_request_entitlement(
-        {**(data or {}), 'isMedical': True}
+        {**(data or {}), 'isMedical': True},
+        require_web_clinical=require_web_clinical,
     )
     if medical_error:
         return user_id, medical_error
@@ -17245,9 +17259,14 @@ def api_medical_client_v1_config():
     config_result = api_medical_transcription_config()
     config_response = config_result[0] if isinstance(config_result, tuple) else config_result
     stream_config = config_response.get_json(silent=True) or {}
+    from medical_saas import _medical_account_get, medical_plan_capabilities
+    caps = medical_plan_capabilities(
+        (_medical_account_get(user_id) or {}).get('subscription_plan')
+    )
     return jsonify({
         'apiVersion': 1,
         'userId': user_id,
+        'capabilities': caps,
         'stream': {
             'transport': 'socketio',
             'clientMode': 'extension',
@@ -17279,7 +17298,9 @@ def api_medical_client_v1_config():
 def api_medical_client_v1_process():
     """Correct and summarize a transcript through the website's medical pipeline."""
     data = request.get_json(silent=True) or {}
-    user_id, error_response = _medical_client_require_access(data)
+    user_id, error_response = _medical_client_require_access(
+        data, require_web_clinical=True
+    )
     if error_response:
         return error_response
     transcript = str(data.get('transcript') or data.get('text') or '').strip()
@@ -17368,7 +17389,9 @@ def api_medical_client_v1_record_visit():
 def api_medical_client_v1_finalize():
     """Finalize streamed audio, meter/persist it, then run the shared pipeline."""
     data = request.get_json(silent=True) or {}
-    user_id, error_response = _medical_client_require_access(data)
+    user_id, error_response = _medical_client_require_access(
+        data, require_web_clinical=True
+    )
     if error_response:
         return error_response
     transcript = str(data.get('transcript') or '').strip()
@@ -19877,16 +19900,24 @@ def _submit_simulation_job(job_id, s3_key, task='transcribe', language='he', dia
     )
 
 
-def _enforce_medical_request_entitlement(data, s3_key=None):
-    """Require auth + active medical access and replace client-supplied userId."""
+def _enforce_medical_request_entitlement(data, s3_key=None, *, require_web_clinical=False):
+    """Require auth + active medical access and replace client-supplied userId.
+
+    require_web_clinical: Dictate only may use the Windows helper, not browser clinic APIs.
+    """
     payload = data if isinstance(data, dict) else {}
     key = str(s3_key or payload.get('s3Key') or payload.get('s3_key') or '').strip()
     is_medical = bool(payload.get('isMedical')) or _is_medical_s3_key(key)
     if not is_medical:
         return False, None, None
-    user_id, _account, error_response = require_medical_entitlement(request, payload)
+    from medical_saas import medical_web_clinical_denied, require_medical_entitlement
+    user_id, account, error_response = require_medical_entitlement(request, payload)
     if error_response:
         return True, user_id, error_response
+    if require_web_clinical:
+        denied = medical_web_clinical_denied(account, payload)
+        if denied:
+            return True, user_id, denied
     payload['userId'] = user_id
     payload['user_id'] = user_id
     return True, user_id, None
@@ -19924,7 +19955,9 @@ def sign_s3():
     t_sign0 = time.time()
     data = request.json or {}
     transcription_options = _site_transcription_options_from_payload(data)
-    is_medical, authenticated_medical_user, medical_error = _enforce_medical_request_entitlement(data)
+    is_medical, authenticated_medical_user, medical_error = _enforce_medical_request_entitlement(
+        data, require_web_clinical=True
+    )
     if medical_error:
         logging.warning(
             "sign_s3 entitlement rejected is_medical=%s filename=%s elapsed_ms=%.0f",
@@ -20755,7 +20788,9 @@ def api_medical_complete_stream_transcription():
     """Finalize a medical job transcribed live via /ws/transcribe (no SageMaker)."""
     t0 = time.time()
     data = request.json or {}
-    _is_medical, authenticated_medical_user, medical_error = _enforce_medical_request_entitlement(data)
+    _is_medical, authenticated_medical_user, medical_error = _enforce_medical_request_entitlement(
+        data, require_web_clinical=True
+    )
     if medical_error:
         logging.warning(
             "medical complete_stream_transcription entitlement rejected elapsed_ms=%.0f",
@@ -20906,7 +20941,9 @@ def api_medical_archive_recording():
         job_id,
         s3_key[-120:],
     )
-    _is_medical, authenticated_medical_user, medical_error = _enforce_medical_request_entitlement(payload, s3_key=s3_key)
+    _is_medical, authenticated_medical_user, medical_error = _enforce_medical_request_entitlement(
+        payload, s3_key=s3_key, require_web_clinical=True
+    )
     if medical_error:
         logging.warning(
             'medical archive_recording entitlement rejected job_id=%s elapsed_ms=%.0f',
@@ -21081,7 +21118,8 @@ def api_medical_transcribe_gaps():
 
     data = request.json or {}
     _is_medical, authenticated_medical_user, medical_error = _enforce_medical_request_entitlement(
-        {**data, 'isMedical': True}
+        {**data, 'isMedical': True},
+        require_web_clinical=True,
     )
     if medical_error:
         return medical_error

@@ -31,17 +31,21 @@ MEDICAL_PLANS: Dict[str, Dict[str, Any]] = {
         "pilot_days": MEDICAL_PILOT_DAYS,
     },
     "starter": {
-        "name": "Starter",
-        "monthly_price_ils": 149,
-        "included_hours": 30,
-        "included_seconds": 30 * 3600,
+        # Plan id stays "starter" for existing DB rows / Cardcom orders.
+        "name": "Dictate only",
+        "monthly_price_ils": 99,
+        "yearly_price_ils": 90 * 12,
+        "yearly_monthly_equivalent_ils": 90,
+        "included_seconds": MEDICAL_UNLIMITED_SECONDS,
         "seat_limit": 1,
+        "unlimited_hours": True,
+        "default_interval": "year",
     },
     "professional": {
         "name": "Professional",
-        "monthly_price_ils": 249,
-        "yearly_price_ils": 2388,
-        "yearly_monthly_equivalent_ils": 199,
+        "monthly_price_ils": 139,
+        "yearly_price_ils": 125 * 12,
+        "yearly_monthly_equivalent_ils": 125,
         "included_seconds": MEDICAL_UNLIMITED_SECONDS,
         "seat_limit": 1,
         "unlimited_hours": True,
@@ -49,7 +53,7 @@ MEDICAL_PLANS: Dict[str, Dict[str, Any]] = {
     },
     "clinic": {
         "name": "Clinic",
-        # Prices are per doctor. Yearly is 179 a month, charged once a year.
+        # New Clinic signups are sales-led ("Talk to us"). Prices remain for renewals.
         "monthly_price_ils": 215,
         "yearly_price_ils_per_seat": 179 * 12,
         "yearly_monthly_equivalent_ils": 179,
@@ -60,6 +64,7 @@ MEDICAL_PLANS: Dict[str, Dict[str, Any]] = {
         "per_seat": True,
         "unlimited_hours": True,
         "default_interval": "year",
+        "contact_sales": True,
     },
 }
 
@@ -90,6 +95,65 @@ def medical_plan_unlimited(plan: str) -> bool:
     return bool((MEDICAL_PLANS.get(str(plan or "").strip().lower()) or {}).get("unlimited_hours"))
 
 
+def medical_plan_capabilities(plan: str) -> dict:
+    """Feature matrix. Dictate only (starter) is Windows-helper dictation, not web clinic."""
+    key = str(plan or "").strip().lower()
+    dictate_only = key == "starter"
+    return {
+        "dictateOnly": dictate_only,
+        # Trial / Professional / Clinic keep the full /medical workspace.
+        "webClinicalWorkflow": not dictate_only,
+        "clinicalSummaryApi": not dictate_only,
+        "helperDictate": True,
+    }
+
+
+def medical_is_windows_helper_request(data: Optional[dict] = None) -> bool:
+    """True for the desktop Overlay (header or explicit client field)."""
+    try:
+        header = str(request.headers.get("X-QS-Client") or "").strip().lower()
+    except Exception:
+        header = ""
+    if header == "windows_helper":
+        return True
+    payload = data if isinstance(data, dict) else {}
+    client = str(
+        payload.get("client")
+        or payload.get("client_source")
+        or payload.get("clientSource")
+        or ""
+    ).strip().lower()
+    return client == "windows_helper"
+
+
+def medical_web_clinical_denied(
+    account: Optional[dict],
+    data: Optional[dict] = None,
+) -> Optional[Tuple[Any, int]]:
+    """Block browser/extension clinical workflow for Dictate only; helper stays open."""
+    plan = str((account or {}).get("subscription_plan") or "").strip().lower()
+    caps = medical_plan_capabilities(plan)
+    if caps.get("webClinicalWorkflow"):
+        return None
+    if medical_is_windows_helper_request(data):
+        return None
+    return (
+        jsonify(
+            {
+                "error": "dictate_only_helper_required",
+                "message": (
+                    "Dictate only works with the Windows helper. "
+                    "Upgrade to Professional for the web clinic workspace, "
+                    "or download the helper."
+                ),
+                "dictateOnly": True,
+                "helperDownloadPath": "/download/medical-helper",
+            }
+        ),
+        403,
+    )
+
+
 def medical_checkout_quote(plan: str, interval: str = "", seats: int = 0) -> dict:
     """Price a paid plan. Yearly is the default for Professional and Clinic."""
     key = str(plan or "").strip().lower()
@@ -101,7 +165,7 @@ def medical_checkout_quote(plan: str, interval: str = "", seats: int = 0) -> dic
     chosen = str(interval or default_interval).strip().lower()
     if chosen not in ("year", "month"):
         raise ValueError("Unknown billing interval")
-    if key == "starter" or chosen == "year" and not (
+    if chosen == "year" and not (
         config.get("yearly_price_ils") or config.get("yearly_price_ils_per_seat")
     ):
         chosen = "month"
@@ -280,6 +344,7 @@ def _medical_account_create(user_id: str, full_name: str, specialty: str, email:
         full_name,
         specialty,
         ledger,
+        email=email_key or str(email or "").strip(),
         trial_included_seconds=int(MEDICAL_PLANS["trial"]["included_seconds"]),
         overage_rate_agorot_per_hour=OVERAGE_ILS_PER_HOUR * 100,
     )
@@ -292,12 +357,23 @@ def _medical_account_create(user_id: str, full_name: str, specialty: str, email:
         json=payload,
         timeout=10,
     )
+    if r.status_code not in (200, 201) and payload.get("email") and "email" in (r.text or ""):
+        payload.pop("email", None)
+        r = sa._supabase_http_request(
+            "POST",
+            f"{supabase_url}/rest/v1/medical_accounts?on_conflict=user_id",
+            headers=h,
+            json=payload,
+            timeout=10,
+        )
     if r.status_code not in (200, 201):
         raise RuntimeError(r.text or f"medical account create HTTP {r.status_code}")
     rows = r.json() if r.text else []
     account = rows[0] if isinstance(rows, list) and rows else _medical_account_get(user_id)
     if not account:
         raise RuntimeError("medical account was not created")
+    if email_key or str(email or "").strip():
+        account = _medical_account_ensure_email(user_id, email_key or str(email or "").strip(), account)
     if email_key:
         try:
             sa._entitlement_ledger_upsert(ledger_mark_medical_payload(email_key, user_id, account))
@@ -306,7 +382,11 @@ def _medical_account_create(user_id: str, full_name: str, specialty: str, email:
     return account
 
 
-def _medical_account_update_profile(user_id: str, full_name: str, specialty: str) -> dict:
+def _medical_account_set_email(user_id: str, email: str) -> Optional[dict]:
+    email = str(email or "").strip()
+    user_id = str(user_id or "").strip()
+    if not user_id or not email or "@" not in email:
+        return None
     sa = _sa()
     supabase_url, _, headers = sa._supabase_rest_config()
     h = dict(headers)
@@ -316,16 +396,107 @@ def _medical_account_update_profile(user_id: str, full_name: str, specialty: str
         "PATCH",
         f"{supabase_url}/rest/v1/medical_accounts?user_id=eq.{uid}",
         headers=h,
-        json={
-            "full_name": full_name,
-            "professional_specialty": specialty,
-        },
+        json={"email": email},
         timeout=10,
     )
     if r.status_code not in (200, 204):
+        body = r.text or ""
+        if r.status_code == 400 or "email" in body or "PGRST204" in body:
+            logging.warning("medical_accounts.email column missing; run migrations/add_medical_accounts_email.sql")
+            return None
+        raise RuntimeError(body or f"medical email update HTTP {r.status_code}")
+    rows = r.json() if r.text else []
+    return rows[0] if isinstance(rows, list) and rows else None
+
+
+def _medical_account_ensure_email(user_id: str, email: str = "", account: Optional[dict] = None) -> dict:
+    account = account if isinstance(account, dict) else (_medical_account_get(user_id) or {})
+    current = str((account or {}).get("email") or "").strip()
+    next_email = str(email or "").strip()
+    if not next_email:
+        try:
+            sa = _sa()
+            if hasattr(sa, "_supabase_admin_get_user") and hasattr(sa, "_auth_user_email"):
+                next_email = str(sa._auth_user_email(sa._supabase_admin_get_user(user_id)) or "").strip()
+        except Exception:
+            next_email = ""
+    if next_email and next_email.lower() != current.lower():
+        updated = _medical_account_set_email(user_id, next_email)
+        if updated:
+            return updated
+        account = dict(account or {})
+        account["email"] = next_email
+    return account or {}
+
+
+def _medical_accounts_backfill_emails() -> dict:
+    """Copy Auth emails onto medical_accounts rows that are missing them."""
+    sa = _sa()
+    supabase_url, _, headers = sa._supabase_rest_config()
+    r = sa._supabase_http_request(
+        "GET",
+        f"{supabase_url}/rest/v1/medical_accounts?select=user_id,email",
+        headers=headers,
+        timeout=20,
+    )
+    if r.status_code != 200:
+        raise RuntimeError(r.text or f"medical accounts list HTTP {r.status_code}")
+    rows = r.json() if r.text else []
+    updated = 0
+    skipped = 0
+    missing = 0
+    for row in rows if isinstance(rows, list) else []:
+        user_id = str((row or {}).get("user_id") or "").strip()
+        if not user_id:
+            skipped += 1
+            continue
+        if str((row or {}).get("email") or "").strip():
+            skipped += 1
+            continue
+        filled = _medical_account_ensure_email(user_id, "", row)
+        if str((filled or {}).get("email") or "").strip():
+            updated += 1
+        else:
+            missing += 1
+    return {"updated": updated, "skipped": skipped, "missing": missing, "total": len(rows) if isinstance(rows, list) else 0}
+
+
+def _medical_account_update_profile(user_id: str, full_name: str, specialty: str, email: str = "") -> dict:
+    sa = _sa()
+    supabase_url, _, headers = sa._supabase_rest_config()
+    h = dict(headers)
+    h["Prefer"] = "return=representation"
+    uid = quote(user_id, safe="")
+    body = {
+        "full_name": full_name,
+        "professional_specialty": specialty,
+    }
+    email_value = str(email or "").strip()
+    if email_value:
+        body["email"] = email_value
+    r = sa._supabase_http_request(
+        "PATCH",
+        f"{supabase_url}/rest/v1/medical_accounts?user_id=eq.{uid}",
+        headers=h,
+        json=body,
+        timeout=10,
+    )
+    if r.status_code not in (200, 204) and email_value and "email" in (r.text or ""):
+        body.pop("email", None)
+        r = sa._supabase_http_request(
+            "PATCH",
+            f"{supabase_url}/rest/v1/medical_accounts?user_id=eq.{uid}",
+            headers=h,
+            json=body,
+            timeout=10,
+        )
+    if r.status_code not in (200, 204):
         raise RuntimeError(r.text or f"medical profile update HTTP {r.status_code}")
     rows = r.json() if r.text else []
-    return rows[0] if isinstance(rows, list) and rows else (_medical_account_get(user_id) or {})
+    account = rows[0] if isinstance(rows, list) and rows else (_medical_account_get(user_id) or {})
+    if email_value:
+        account = _medical_account_ensure_email(user_id, email_value, account)
+    return account
 
 
 # Keep access briefly after cycle end so the daily token charge can run first.
@@ -470,6 +641,7 @@ def medical_account_public(account: dict) -> dict:
         "lastBillingFailure": last_failure_public,
         "cardLastFour": card_last_four or None,
         "canUpdateCard": plan in MEDICAL_PLANS and plan != "trial",
+        **medical_plan_capabilities(plan),
     }
 
 
@@ -2276,14 +2448,15 @@ def register_medical_saas_routes(app) -> None:
             return jsonify({"error": "Professional specialty is required"}), 400
         try:
             existing = _medical_account_get(user_id)
+            doctor_email = sa._auth_user_email(auth_user)
             account = (
-                _medical_account_update_profile(user_id, full_name, specialty)
+                _medical_account_update_profile(user_id, full_name, specialty, doctor_email)
                 if existing
                 else _medical_account_create(
                     user_id,
                     full_name,
                     specialty,
-                    sa._auth_user_email(auth_user),
+                    doctor_email,
                 )
             )
             # Never restart an expired/consumed trial through this endpoint.
@@ -2322,6 +2495,11 @@ def register_medical_saas_routes(app) -> None:
         config = MEDICAL_PLANS.get(plan)
         if not config or plan == "trial":
             return jsonify({"error": "Unknown medical plan"}), 400
+        if config.get("contact_sales"):
+            return jsonify({
+                "error": "Clinic plans are arranged with sales. Please contact us.",
+                "contactSales": True,
+            }), 400
         if not _medical_account_get(user_id):
             return jsonify({"error": "Activate the medical trial before choosing a plan"}), 428
         try:

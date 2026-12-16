@@ -1795,7 +1795,7 @@ function qsMedicalSyncPlanPrices(root) {
     });
     const clinic = root.querySelector('[data-medical-plan-card="clinic"]');
     const total = root.querySelector('.medical-clinic-total');
-    if (clinic && total) {
+    if (clinic && total && clinic.hasAttribute('data-year-per-seat')) {
         const seats = qsMedicalClinicSeats(root);
         const per = Number(clinic.getAttribute(interval === 'year' ? 'data-year-per-seat' : 'data-month-per-seat') || 0);
         const amount = Math.round(per * seats).toLocaleString(isEn ? 'en-US' : 'he-IL');
@@ -1804,6 +1804,35 @@ function qsMedicalSyncPlanPrices(root) {
             : (isEn ? `${seats} doctors · NIS ${amount} per month` : `${seats} רופאים · ₪${amount} לחודש`);
     }
 }
+
+function qsOpenMedicalClinicSalesContact(triggerEl) {
+    const T = typeof window.t === 'function' ? window.t : (k, fb) => fb || k;
+    const salesModal = document.getElementById('sales-contact-modal');
+    const salesMessage = document.getElementById('sales-contact-message-input');
+    if (salesModal) {
+        if (salesMessage && !String(salesMessage.value || '').trim()) {
+            salesMessage.value = T(
+                'medical_clinic_sales_prefill',
+                'I am interested in the Clinic plan for our practice.'
+            );
+        }
+        if (typeof window.qsA11yOpenDialog === 'function') {
+            window.qsA11yOpenDialog(salesModal, {
+                returnFocus: triggerEl || document.activeElement,
+                focusSelector: '#sales-contact-message-input',
+            });
+        } else {
+            salesModal.style.display = 'flex';
+            salesModal.hidden = false;
+            salesModal.setAttribute('aria-hidden', 'false');
+        }
+        return true;
+    }
+    const isEn = qsMedicalIsEnglish();
+    window.location.assign(isEn ? '/en/medical/contact' : '/medical/contact');
+    return true;
+}
+window.qsOpenMedicalClinicSalesContact = qsOpenMedicalClinicSalesContact;
 
 function qsMedicalBillingChoice(root) {
     return {
@@ -1883,6 +1912,13 @@ function qsMedicalWirePlanButtons(root = document) {
             const plan = String(button.getAttribute('data-medical-plan') || '');
             const ownerCard = button.closest('.medical-pricing-card');
             if (ownerCard) selectCard(ownerCard);
+            if (
+                plan === 'clinic'
+                || button.getAttribute('data-medical-contact-sales') === '1'
+            ) {
+                qsOpenMedicalClinicSalesContact(button);
+                return;
+            }
             if (typeof window.qsStartMedicalPlanCheckout === 'function') {
                 const scope = button.closest('.medical-pricing-section') || root;
                 void window.qsStartMedicalPlanCheckout(plan, qsMedicalBillingChoice(scope));
@@ -2104,12 +2140,39 @@ function qsMedicalIsSignedInHint() {
 }
 
 function qsMedicalGuestWorkspaceEnabled() {
-    return window.__QS_MEDICAL_GUEST_WORKSPACE === true;
+    if (window.__QS_MEDICAL_GUEST_WORKSPACE === true) return true;
+    try {
+        return String(sessionStorage.getItem('qs_medical_guest_workspace') || '') === '1';
+    } catch (_) {
+        return false;
+    }
 }
+
+function qsMedicalConsumeStartWorkspaceQuery() {
+    let start = false;
+    try {
+        start = String(new URLSearchParams(window.location.search || '').get('start') || '') === '1';
+    } catch (_) {
+        start = false;
+    }
+    if (!start && !qsMedicalGuestWorkspaceEnabled()) return false;
+    qsMedicalEnterGuestWorkspace();
+    if (start) {
+        try {
+            const url = new URL(window.location.href);
+            url.searchParams.delete('start');
+            const next = url.pathname + (url.search || '') + (url.hash || '');
+            window.history.replaceState(window.history.state, '', next);
+        } catch (_) {}
+    }
+    return true;
+}
+window.qsMedicalConsumeStartWorkspaceQuery = qsMedicalConsumeStartWorkspaceQuery;
 
 function qsMedicalEnterGuestWorkspace() {
     window.__QS_MEDICAL_GUEST_WORKSPACE = true;
     window.__QS_MEDICAL_GUEST_TRY = false;
+    try { sessionStorage.setItem('qs_medical_guest_workspace', '1'); } catch (_) {}
     try { sessionStorage.removeItem('qs_medical_guest_try'); } catch (_) {}
     const onboarding = document.getElementById('medical-onboarding-screen');
     document.body.classList.remove('medical-onboarding-pending');
@@ -2305,6 +2368,34 @@ function qsMedicalSyncUpdateCardUi(account) {
 }
 window.qsMedicalSyncUpdateCardUi = qsMedicalSyncUpdateCardUi;
 
+function qsMedicalIsDictateOnly(account) {
+    const a = account || window.__QS_MEDICAL_ACCOUNT;
+    if (!a) return false;
+    if (a.dictateOnly === true) return true;
+    if (a.webClinicalWorkflow === false) return true;
+    return String(a.subscriptionPlan || '').trim().toLowerCase() === 'starter';
+}
+window.qsMedicalIsDictateOnly = qsMedicalIsDictateOnly;
+
+function qsMedicalSyncDictateOnlyUi(account) {
+    const dictateOnly = qsMedicalIsDictateOnly(account) && account && account.allowed === true;
+    document.body.classList.toggle('medical-dictate-only', !!dictateOnly);
+    const banner = document.getElementById('medical-dictate-only-banner');
+    if (banner) {
+        banner.hidden = !dictateOnly;
+        if (dictateOnly) banner.removeAttribute('hidden');
+    }
+    const T = typeof window.t === 'function' ? window.t : (k, fb) => fb || k;
+    const msgEl = document.getElementById('medical-dictate-only-message');
+    if (msgEl && dictateOnly) {
+        msgEl.textContent = T(
+            'medical_dictate_only_banner',
+            'Dictate only works with the Windows helper. Download it to dictate into your forms, or upgrade to Professional for the full web clinic.'
+        );
+    }
+}
+window.qsMedicalSyncDictateOnlyUi = qsMedicalSyncDictateOnlyUi;
+
 function qsMedicalApplyAccessState(account) {
     window.__QS_MEDICAL_ACCOUNT = account || null;
     try { if (typeof qsSyncMedicalAccountMenuUi === 'function') qsSyncMedicalAccountMenuUi(); } catch (_) {}
@@ -2322,6 +2413,7 @@ function qsMedicalApplyAccessState(account) {
     // "Start trial", they may enter the guest workspace and get the auth/try choice on mic press.
     const pending = (!account || account.allowed !== true) && !qsMedicalGuestWorkspaceEnabled();
     document.body.classList.toggle('medical-onboarding-pending', pending);
+    qsMedicalSyncDictateOnlyUi(pending ? null : account);
     if (onboarding) onboarding.hidden = !pending;
     if (pricingButton) {
         pricingButton.hidden = pending;
@@ -2505,6 +2597,10 @@ async function qsPromptInvoiceBillingIfNeeded() {
 async function qsStartMedicalPlanCheckout(plan, billingChoice) {
     const normalized = String(plan || '').trim().toLowerCase();
     if (!['starter', 'professional', 'clinic'].includes(normalized)) return;
+    if (normalized === 'clinic') {
+        qsOpenMedicalClinicSalesContact();
+        return;
+    }
     const choice = billingChoice && typeof billingChoice === 'object' ? billingChoice : { interval: 'year', seats: 3 };
     const T = typeof window.t === 'function' ? window.t : (k) => k;
     try {
@@ -2541,8 +2637,8 @@ async function qsStartMedicalPlanCheckout(plan, billingChoice) {
             headers: await qsMedicalJsonHeaders(),
             body: JSON.stringify({
                 plan: normalized,
-                billing_interval: normalized === 'starter' ? 'month' : (choice.interval === 'month' ? 'month' : 'year'),
-                seats: normalized === 'clinic' ? Math.max(3, Math.min(30, Number(choice.seats) || 3)) : 1,
+                billing_interval: choice.interval === 'month' ? 'month' : 'year',
+                seats: 1,
                 invoice_tax_id: billing.invoice_tax_id,
                 invoice_city: billing.invoice_city,
             }),
@@ -2791,6 +2887,7 @@ async function qsInitializeMedicalSaasFlow(options) {
             }
             if (!user) {
                 window.__QS_MEDICAL_EXISTING_AUTH_USER = false;
+                try { qsMedicalConsumeStartWorkspaceQuery(); } catch (_) {}
                 qsMedicalApplyAccessState(null);
                 return null;
             }
@@ -2951,6 +3048,17 @@ function qsWireMedicalHelperDownload() {
             window.location.assign('/download/medical-helper');
         });
     }
+    const upgradeBtn = document.getElementById('medical-dictate-only-upgrade');
+    if (upgradeBtn && upgradeBtn.dataset.qsDictateUpgradeWired !== '1') {
+        upgradeBtn.dataset.qsDictateUpgradeWired = '1';
+        upgradeBtn.addEventListener('click', (event) => {
+            event.preventDefault();
+            if (typeof qsOpenMedicalPricingModal === 'function') qsOpenMedicalPricingModal();
+            else if (typeof window.qsMedicalPricingUrl === 'function') {
+                window.location.assign(window.qsMedicalPricingUrl());
+            }
+        });
+    }
     document.querySelectorAll('.medical-helper-promo-btn').forEach((btn) => {
         if (btn.dataset.qsHelperWired === '1') return;
         btn.dataset.qsHelperWired = '1';
@@ -2968,6 +3076,7 @@ function qsWireMedicalHelperDownload() {
 }
 
 function qsWireMedicalSaasOnboarding() {
+    try { qsMedicalConsumeStartWorkspaceQuery(); } catch (_) {}
     qsWireMedicalHelperDownload();
     qsWireMedicalPricingUi();
 
@@ -26042,6 +26151,26 @@ document.addEventListener('DOMContentLoaded', () => {
                                     : 'נדרש מסלול רפואי פעיל כדי להתחיל הקלטה.',
                                 true,
                             );
+                            window._medicalStartRecordingInFlight = false;
+                            return;
+                        }
+                        if (qsMedicalIsDictateOnly(account)) {
+                            try {
+                                const early = await micOpenPromise;
+                                if (early && early.getTracks) {
+                                    early.getTracks().forEach((t) => { try { t.stop(); } catch (_) {} });
+                                }
+                            } catch (_) {}
+                            qsMedicalApplyAccessState(account);
+                            const T = typeof window.t === 'function' ? window.t : (k, fb) => fb || k;
+                            qsMedicalSetOnboardingMessage(
+                                T(
+                                    'medical_dictate_only_record_blocked',
+                                    'Dictate only works with the Windows helper — not web recording.'
+                                ),
+                                true,
+                            );
+                            try { qsOpenMedicalHelperGate('warning'); } catch (_) {}
                             window._medicalStartRecordingInFlight = false;
                             return;
                         }

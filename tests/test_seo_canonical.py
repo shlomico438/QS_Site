@@ -110,7 +110,7 @@ class MedicalSeoHtmlTests(unittest.TestCase):
         self.assertNotIn("סופרת", html)
         self.assertNotIn("₪35", html)
         self.assertIn("HealthApplication", html)
-        self.assertIn("Starter", html)
+        self.assertIn("Dictate only", html)
         main = html.split("<main", 1)[1].split("</main>", 1)[0]
         self.assertLess(main.find("<h1"), main.find("<h2"))
         self.assertLess(main.find("<h1"), main.find("<h3"))
@@ -193,12 +193,14 @@ class MedicalSeoHtmlTests(unittest.TestCase):
             if data.get("@type") == "SoftwareApplication":
                 offers = data["offers"]
         by_name = {offer["name"]: offer for offer in offers}
+        self.assertIn("בתשלום שנתי", by_name["Dictate only"]["description"])
+        self.assertIn("₪99", by_name["Dictate only"]["description"])
+        self.assertEqual(by_name["Dictate only"]["price"], "90")
         self.assertIn("בתשלום שנתי", by_name["Professional"]["description"])
-        self.assertIn("₪249", by_name["Professional"]["description"])
-        self.assertEqual(by_name["Professional"]["price"], "199")
-        self.assertIn("בתשלום שנתי", by_name["Clinic"]["description"])
-        self.assertIn("₪215", by_name["Clinic"]["description"])
-        self.assertEqual(by_name["Clinic"]["price"], "179")
+        self.assertIn("₪139", by_name["Professional"]["description"])
+        self.assertEqual(by_name["Professional"]["price"], "125")
+        self.assertIn("דברו איתנו", by_name["Clinic"]["description"])
+        self.assertEqual(by_name["Clinic"]["price"], "0")
 
 
 class EnglishHomeSlashTests(unittest.TestCase):

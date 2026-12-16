@@ -244,17 +244,54 @@ def test_normalize_default_signature_preserves_line_breaks():
 def test_professional_yearly_is_the_default_price():
     yearly = medical_checkout_quote("professional")
     assert yearly["interval"] == "year"
-    assert yearly["amount_ils"] == 2388
+    assert yearly["amount_ils"] == 125 * 12
     assert yearly["unlimited_hours"] is True
     monthly = medical_checkout_quote("professional", "month")
-    assert monthly["amount_ils"] == 249
+    assert monthly["amount_ils"] == 139
 
 
-def test_starter_stays_monthly_at_149():
-    quote = medical_checkout_quote("starter", "year")
-    assert quote["interval"] == "month"
-    assert quote["amount_ils"] == 149
-    assert quote["included_seconds"] == 30 * 3600
+def test_dictate_only_yearly_default_and_monthly():
+    yearly = medical_checkout_quote("starter")
+    assert yearly["interval"] == "year"
+    assert yearly["amount_ils"] == 90 * 12
+    assert yearly["unlimited_hours"] is True
+    monthly = medical_checkout_quote("starter", "month")
+    assert monthly["interval"] == "month"
+    assert monthly["amount_ils"] == 99
+    assert monthly["unlimited_hours"] is True
+
+
+def test_dictate_only_plan_is_helper_not_web_clinic():
+    from medical_saas import medical_plan_capabilities
+
+    starter = medical_plan_capabilities("starter")
+    assert starter["dictateOnly"] is True
+    assert starter["webClinicalWorkflow"] is False
+    assert starter["clinicalSummaryApi"] is False
+    assert starter["helperDictate"] is True
+
+    pro = medical_plan_capabilities("professional")
+    assert pro["dictateOnly"] is False
+    assert pro["webClinicalWorkflow"] is True
+
+    trial = medical_plan_capabilities("trial")
+    assert trial["webClinicalWorkflow"] is True
+
+
+def test_dictate_only_account_public_exposes_capabilities():
+    public = medical_account_public(
+        _account(
+            subscription_plan="starter",
+            subscription_status="active",
+            billing_cycle_started_at="2026-01-01T00:00:00Z",
+            billing_cycle_ends_at="2027-01-01T00:00:00Z",
+            included_seconds=2_000_000_000,
+        )
+    )
+    assert public["allowed"] is True
+    assert public["dictateOnly"] is True
+    assert public["webClinicalWorkflow"] is False
+    assert public["unlimitedHours"] is True
 
 
 def test_clinic_is_per_doctor_from_three():
@@ -303,9 +340,9 @@ def test_unlimited_plan_hides_the_hour_cap():
 def test_medical_invoice_description_is_hebrew():
     from cardcom_payments import _cardcom_medical_invoice_description
 
-    text = _cardcom_medical_invoice_description("starter", 30, True)
-    assert "Starter" in text
-    assert "30" in text
+    text = _cardcom_medical_invoice_description("starter", 0, True, unlimited=True)
+    assert "Dictate only" in text
+    assert "ללא הגבלת שעות" in text
     assert "QuickScribe Medical" in text
 
 

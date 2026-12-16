@@ -18,24 +18,24 @@
     },
     {
       "@type": "Offer",
-      "name": "Starter",
-      "price": "149",
+      "name": "Dictate only",
+      "price": "90",
       "priceCurrency": "ILS",
-      "description": {{ ('30 transcription hours per month' if qs_is_en else '30 שעות תמלול בחודש') | tojson }}
+      "description": {{ ('NIS 90 per month, billed yearly. Monthly billing is NIS 99. Unlimited hours.' if qs_is_en else '₪90 לחודש, בתשלום שנתי. בתשלום חודשי: ₪99. ללא הגבלת שעות.') | tojson }}
     },
     {
       "@type": "Offer",
       "name": "Professional",
-      "price": "199",
+      "price": "125",
       "priceCurrency": "ILS",
-      "description": {{ ('NIS 199 per month, billed yearly. Monthly billing is NIS 249. Unlimited hours.' if qs_is_en else '₪199 לחודש, בתשלום שנתי. בתשלום חודשי: ₪249. ללא הגבלת שעות.') | tojson }}
+      "description": {{ ('NIS 125 per month, billed yearly. Monthly billing is NIS 139. Unlimited hours.' if qs_is_en else '₪125 לחודש, בתשלום שנתי. בתשלום חודשי: ₪139. ללא הגבלת שעות.') | tojson }}
     },
     {
       "@type": "Offer",
       "name": "Clinic",
-      "price": "179",
+      "price": "0",
       "priceCurrency": "ILS",
-      "description": {{ ('NIS 179 per month per doctor, billed yearly, from 3 doctors. Monthly billing is NIS 215 per doctor.' if qs_is_en else '₪179 לחודש לרופא, בתשלום שנתי, החל מ-3 רופאים. בתשלום חודשי: ₪215 לרופא.') | tojson }}
+      "description": {{ ('Custom clinic pricing. Talk to us.' if qs_is_en else 'תמחור מותאם למרפאה. דברו איתנו.') | tojson }}
     }
   ]
 }

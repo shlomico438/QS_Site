@@ -521,7 +521,14 @@ def _cardcom_medical_invoice_description(
     interval: str = 'month',
     seats: int = 1,
 ) -> str:
-    label = str(plan or 'medical').strip().title() or 'Medical'
+    plan_key = str(plan or '').strip().lower()
+    try:
+        from medical_saas import MEDICAL_PLANS
+        label = str((MEDICAL_PLANS.get(plan_key) or {}).get('name') or '').strip()
+    except Exception:
+        label = ''
+    if not label:
+        label = plan_key.title() if plan_key else 'Medical'
     yearly = str(interval or '').strip().lower() == 'year'
     seat_count = max(1, int(seats or 1))
     if unlimited:

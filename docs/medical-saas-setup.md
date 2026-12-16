@@ -4,6 +4,8 @@
 
 Run `migrations/add_medical_saas_accounts.sql` in the Supabase SQL Editor.
 
+Apply `migrations/add_medical_accounts_email.sql` so each doctor account stores the login email. Then backfill existing rows with `python scripts/backfill_medical_account_emails.py`.
+
 The migration creates:
 
 - Medical professional profiles and trial/subscription state

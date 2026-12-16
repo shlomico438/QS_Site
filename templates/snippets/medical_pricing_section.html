@@ -15,12 +15,13 @@
             <input type="radio" class="visually-hidden medical-plan-radio" name="medical_plan" id="medical-plan-starter" value="starter">
             <label class="medical-pricing-card-body" for="medical-plan-starter">
                 <span class="medical-plan-selected-mark" data-i18n="medical_plan_selected" hidden>{% if qs_is_en %}Selected{% else %}נבחר{% endif %}</span>
-                <h3 lang="en">Starter</h3>
-                <div class="medical-plan-price"><span>{% if qs_is_en %}NIS 149{% else %}₪149{% endif %}</span> <small data-i18n="medical_plan_per_month">{% if qs_is_en %}/ month{% else %}/ חודש{% endif %}</small></div>
-                <strong data-i18n="medical_plan_hours_starter">{% if qs_is_en %}30 transcription hours per month{% else %}30 שעות תמלול בחודש{% endif %}</strong>
-                <span data-i18n="medical_plan_starter_monthly_only">{% if qs_is_en %}Billed monthly{% else %}חיוב חודשי{% endif %}</span>
+                <h3 data-i18n="medical_plan_name_starter">{% if qs_is_en %}Dictate only{% else %}הכתבה בלבד{% endif %}</h3>
+                <div class="medical-plan-price"><span class="medical-plan-amount" data-price-year-he="₪90" data-price-year-en="NIS 90" data-price-month-he="₪99" data-price-month-en="NIS 99">{% if qs_is_en %}NIS 90{% else %}₪90{% endif %}</span> <small data-i18n="medical_plan_per_month">{% if qs_is_en %}/ month{% else %}/ חודש{% endif %}</small></div>
+                <span class="medical-plan-aside" data-note-year-he="₪1,080 לשנה" data-note-year-en="NIS 1,080 per year" data-note-month-he="או ₪90 לחודש בתשלום שנתי (₪1,080)" data-note-month-en="or NIS 90/month billed yearly (NIS 1,080)">{% if qs_is_en %}NIS 1,080 per year{% else %}₪1,080 לשנה{% endif %}</span>
+                <strong data-i18n="medical_plan_hours_unlimited">{% if qs_is_en %}Unlimited transcription hours{% else %}ללא הגבלת שעות תמלול{% endif %}</strong>
+                <span class="medical-plan-aside" data-i18n="medical_plan_dictate_only_scope">{% if qs_is_en %}Windows helper only — dictate into your forms{% else %}עוזר Windows בלבד — הכתבה לטפסים{% endif %}</span>
             </label>
-            <button type="button" data-medical-plan="starter" data-i18n="medical_plan_select_starter">{% if qs_is_en %}Choose Starter{% else %}בחירת Starter{% endif %}</button>
+            <button type="button" data-medical-plan="starter" data-i18n="medical_plan_select_starter">{% if qs_is_en %}Choose Dictate only{% else %}בחירת הכתבה בלבד{% endif %}</button>
         </article>
         <article class="medical-pricing-card is-recommended" data-medical-plan-card="professional">
             <input type="radio" class="visually-hidden medical-plan-radio" name="medical_plan" id="medical-plan-professional" value="professional" checked>
@@ -28,28 +29,22 @@
                 <span class="medical-recommended-badge" id="medical-plan-recommended-badge" data-i18n="medical_plan_recommended">{% if qs_is_en %}Recommended{% else %}מומלץ{% endif %}</span>
                 <span class="medical-plan-selected-mark" data-i18n="medical_plan_selected" hidden>{% if qs_is_en %}Selected{% else %}נבחר{% endif %}</span>
                 <h3 lang="en">Professional</h3>
-                <div class="medical-plan-price"><span class="medical-plan-amount" data-price-year-he="₪199" data-price-year-en="NIS 199" data-price-month-he="₪249" data-price-month-en="NIS 249">{% if qs_is_en %}NIS 199{% else %}₪199{% endif %}</span> <small data-i18n="medical_plan_per_month">{% if qs_is_en %}/ month{% else %}/ חודש{% endif %}</small></div>
-                <span class="medical-plan-aside" data-note-year-he="₪2,388 לשנה" data-note-year-en="NIS 2,388 per year" data-note-month-he="או ₪199 לחודש בתשלום שנתי (₪2,388)" data-note-month-en="or NIS 199/month billed yearly (NIS 2,388)">{% if qs_is_en %}NIS 2,388 per year{% else %}₪2,388 לשנה{% endif %}</span>
+                <div class="medical-plan-price"><span class="medical-plan-amount" data-price-year-he="₪125" data-price-year-en="NIS 125" data-price-month-he="₪139" data-price-month-en="NIS 139">{% if qs_is_en %}NIS 125{% else %}₪125{% endif %}</span> <small data-i18n="medical_plan_per_month">{% if qs_is_en %}/ month{% else %}/ חודש{% endif %}</small></div>
+                <span class="medical-plan-aside" data-note-year-he="₪1,500 לשנה" data-note-year-en="NIS 1,500 per year" data-note-month-he="או ₪125 לחודש בתשלום שנתי (₪1,500)" data-note-month-en="or NIS 125/month billed yearly (NIS 1,500)">{% if qs_is_en %}NIS 1,500 per year{% else %}₪1,500 לשנה{% endif %}</span>
                 <strong data-i18n="medical_plan_hours_unlimited">{% if qs_is_en %}Unlimited transcription hours{% else %}ללא הגבלת שעות תמלול{% endif %}</strong>
             </label>
             <button type="button" data-medical-plan="professional" aria-describedby="medical-plan-recommended-badge" data-i18n="medical_plan_select_professional">{% if qs_is_en %}Choose Professional{% else %}בחירת Professional{% endif %}</button>
         </article>
-        <article class="medical-pricing-card" data-medical-plan-card="clinic"
-            data-year-per-seat="2148" data-month-per-seat="215">
+        <article class="medical-pricing-card medical-pricing-card--contact" data-medical-plan-card="clinic">
             <input type="radio" class="visually-hidden medical-plan-radio" name="medical_plan" id="medical-plan-clinic" value="clinic">
             <label class="medical-pricing-card-body" for="medical-plan-clinic">
                 <span class="medical-plan-selected-mark" data-i18n="medical_plan_selected" hidden>{% if qs_is_en %}Selected{% else %}נבחר{% endif %}</span>
                 <h3 lang="en">Clinic</h3>
-                <div class="medical-plan-price"><span class="medical-plan-amount" data-price-year-he="₪179" data-price-year-en="NIS 179" data-price-month-he="₪215" data-price-month-en="NIS 215">{% if qs_is_en %}NIS 179{% else %}₪179{% endif %}</span> <small data-i18n="medical_plan_per_doctor_month">{% if qs_is_en %}/ month per doctor{% else %}/ חודש לרופא{% endif %}</small></div>
-                <span class="medical-plan-aside" data-note-year-he="בתשלום שנתי, החל מ-3 רופאים" data-note-year-en="Billed yearly, from 3 doctors" data-note-month-he="או ₪179 לחודש לרופא בתשלום שנתי" data-note-month-en="or NIS 179/month per doctor billed yearly">{% if qs_is_en %}Billed yearly, from 3 doctors{% else %}בתשלום שנתי, החל מ-3 רופאים{% endif %}</span>
+                <div class="medical-plan-price medical-plan-price--contact"><span data-i18n="medical_plan_clinic_custom">{% if qs_is_en %}Custom{% else %}מותאם אישית{% endif %}</span></div>
+                <span class="medical-plan-aside" data-i18n="medical_plan_clinic_talk">{% if qs_is_en %}For clinics and multi-doctor teams{% else %}למרפאות וצוותים עם כמה רופאים{% endif %}</span>
+                <strong data-i18n="medical_plan_hours_clinic">{% if qs_is_en %}Unlimited transcription hours{% else %}ללא הגבלת שעות תמלול{% endif %}</strong>
             </label>
-            <div class="medical-clinic-seats">
-                <label for="medical-clinic-seats" data-i18n="medical_plan_clinic_seats_label">{% if qs_is_en %}Doctors in the clinic{% else %}רופאים במרפאה{% endif %}</label>
-                <input class="medical-clinic-seats-input" id="medical-clinic-seats" type="number" min="3" max="30" value="3" inputmode="numeric">
-            </div>
-            <strong class="medical-clinic-total">{% if qs_is_en %}3 doctors · NIS 6,444 per year{% else %}3 רופאים · ₪6,444 לשנה{% endif %}</strong>
-            <button type="button" data-medical-plan="clinic" data-i18n="medical_plan_select_clinic">{% if qs_is_en %}Choose Clinic{% else %}בחירת Clinic{% endif %}</button>
+            <button type="button" data-medical-plan="clinic" data-medical-contact-sales="1" data-i18n="medical_plan_select_clinic">{% if qs_is_en %}Talk to us{% else %}דברו איתנו{% endif %}</button>
         </article>
     </div>
-    <p class="medical-overage-note" data-i18n="medical_overage_note">{% if qs_is_en %}Starter includes 30 hours. Additional Starter transcription is NIS 6 per hour. Professional and Clinic have no hour cap.{% else %}Starter כולל 30 שעות. תמלול נוסף ב-Starter: ₪6 לשעה. ב-Professional וב-Clinic אין הגבלת שעות.{% endif %}</p>
 </section>

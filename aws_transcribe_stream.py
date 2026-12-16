@@ -2064,6 +2064,27 @@ def register_transcribe_socketio_handlers(socketio) -> None:
             _emit_to_sid(sid, {'type': 'error', 'error': reason})
             cleanup_transcribe_socketio_bridge(sid)
             return
+        # Dictate only: live ASR only from the Windows helper (not web/extension).
+        if _user_id and not guest_try:
+            try:
+                from medical_saas import (
+                    _medical_account_get,
+                    medical_is_windows_helper_request,
+                    medical_plan_capabilities,
+                )
+                caps = medical_plan_capabilities(
+                    (_medical_account_get(_user_id) or {}).get('subscription_plan')
+                )
+                if caps.get('dictateOnly') and not medical_is_windows_helper_request(cfg):
+                    logger.warning(
+                        'transcribe socketio rejected sid=%s reason=dictate_only_helper_required',
+                        sid,
+                    )
+                    _emit_to_sid(sid, {'type': 'error', 'error': 'dictate_only_helper_required'})
+                    cleanup_transcribe_socketio_bridge(sid)
+                    return
+            except Exception:
+                logger.exception('transcribe socketio dictate-only check failed sid=%s', sid)
         engine = str(cfg.get('engine') or '').strip().lower()
         logger.info('transcribe socketio start sid=%s engine=%s', sid, engine or 'aws')
         cleanup_transcribe_socketio_bridge(sid)

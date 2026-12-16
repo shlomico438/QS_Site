@@ -72,8 +72,9 @@ class WelcomeMinutesForLedgerTests(TestCase):
 class MedicalPayloadFromLedgerTests(TestCase):
     def test_first_trial_is_fresh(self):
         payload = medical_account_insert_payload(
-            "u1", "Dana", "Family", None, now=NOW
+            "u1", "Dana", "Family", None, email="dana@example.com", now=NOW
         )
+        self.assertEqual(payload["email"], "dana@example.com")
         self.assertEqual(payload["subscription_plan"], "trial")
         self.assertEqual(payload["subscription_status"], "trialing")
         self.assertEqual(payload["included_seconds"], 30 * 3600)

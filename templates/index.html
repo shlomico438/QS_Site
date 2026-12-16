@@ -13,8 +13,19 @@ window.__QS_AUTH_MODAL_USER_OPENED = false;
 try {
   document.documentElement.classList.add('qs-medical-entry');
   document.body.classList.add('medical-mode');
-  /* Logged-out visitors start on the Medical landing screen, without an auth popup. */
-  document.body.classList.add('medical-onboarding-pending');
+  var qsStartWorkspace = false;
+  try {
+    qsStartWorkspace = String(new URLSearchParams(window.location.search || '').get('start') || '') === '1'
+      || String(sessionStorage.getItem('qs_medical_guest_workspace') || '') === '1';
+  } catch (eStart) {}
+  if (qsStartWorkspace) {
+    window.__QS_MEDICAL_GUEST_WORKSPACE = true;
+    try { sessionStorage.setItem('qs_medical_guest_workspace', '1'); } catch (eStore) {}
+    document.body.classList.remove('medical-onboarding-pending');
+  } else {
+    /* Logged-out visitors start on the Medical landing screen, without an auth popup. */
+    document.body.classList.add('medical-onboarding-pending');
+  }
 } catch (e) {}
 </script>
 {% endif %}
@@ -228,9 +239,9 @@ try {
 
             <p class="medical-pricing-teaser">
                 {% if qs_is_en %}
-                Medical plans: Starter NIS 149 per month (30 hours). Professional NIS 199 per month billed yearly, or NIS 249 monthly. Clinic NIS 179 per month per doctor billed yearly, or NIS 215 monthly.
+                Medical plans: Dictate only NIS 90 per month billed yearly (or NIS 99 monthly). Professional NIS 125 per month billed yearly, or NIS 139 monthly. All plans unlimited hours. Clinic: talk to us.
                 {% else %}
-                מסלולים רפואיים: Starter ₪149 לחודש (30 שעות). Professional ₪199 לחודש בתשלום שנתי, או ₪249 לחודש. Clinic ₪179 לחודש לרופא בתשלום שנתי, או ₪215 לחודש.
+                מסלולים רפואיים: הכתבה בלבד ₪90 לחודש בתשלום שנתי (או ₪99 לחודש). Professional ₪125 לחודש בתשלום שנתי, או ₪139 לחודש. בכל המסלולים ללא הגבלת שעות. Clinic: דברו איתנו.
                 {% endif %}
                 <a href="{% if qs_is_en %}/en/medical/pricing{% else %}/medical/pricing{% endif %}">{% if qs_is_en %}Full plan details{% else %}פירוט המסלולים{% endif %}</a>
             </p>
@@ -254,6 +265,13 @@ try {
                 <button type="button" id="medical-open-pricing-btn" class="medical-open-pricing-btn" hidden data-i18n="medical_choose_plan">
                     Choose plan
                 </button>
+            </div>
+            <div id="medical-dictate-only-banner" class="medical-dictate-only-banner" hidden role="status">
+                <p id="medical-dictate-only-message" data-i18n="medical_dictate_only_banner">{% if qs_is_en %}Dictate only works with the Windows helper. Download it to dictate into your forms, or upgrade to Professional for the full web clinic.{% else %}מסלול הכתבה בלבד מיועד לעוזר Windows. הורידו אותו להכתבה לטפסים, או שדרגו ל-Professional לסביבת העבודה המלאה באתר.{% endif %}</p>
+                <div class="medical-dictate-only-actions">
+                    <button type="button" class="medical-helper-promo-btn" data-i18n="medical_dictate_only_download">{% if qs_is_en %}Download Windows helper{% else %}הורדת עוזר Windows{% endif %}</button>
+                    <button type="button" id="medical-dictate-only-upgrade" class="medical-open-pricing-btn" data-i18n="medical_dictate_only_upgrade">{% if qs_is_en %}Upgrade plan{% else %}שדרוג מסלול{% endif %}</button>
+                </div>
             </div>
             <div class="medical-patient-name-wrap">
                 <div class="medical-patient-roster-toolbar">

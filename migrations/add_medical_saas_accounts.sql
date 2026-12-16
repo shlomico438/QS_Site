@@ -4,6 +4,7 @@
 CREATE TABLE IF NOT EXISTS public.medical_accounts (
   user_id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
   full_name text NOT NULL,
+  email text,
   professional_specialty text NOT NULL,
   trial_started_at timestamptz NOT NULL DEFAULT now(),
   trial_expires_at timestamptz NOT NULL DEFAULT (now() + interval '30 days'),

@@ -92,6 +92,7 @@ def medical_account_insert_payload(
     specialty: str,
     ledger: Optional[dict],
     *,
+    email: str = "",
     now: Optional[datetime] = None,
     trial_included_seconds: int = 30 * 3600,
     overage_rate_agorot_per_hour: int = 600,
@@ -111,6 +112,9 @@ def medical_account_insert_payload(
         "current_period_usage_seconds": 0,
         "overage_seconds": 0,
     }
+    email_value = str(email or "").strip()
+    if email_value:
+        payload["email"] = email_value
     if not ledger or not ledger.get("medical_trial_used"):
         pilot_end = now + timedelta(days=max(1, int(pilot_days)))
         payload["trial_started_at"] = _iso(now)
