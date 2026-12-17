@@ -1,0 +1,152 @@
+{% extends "base.html" %}
+
+{% block page_title %}{% if qs_is_en %}Data Processing Addendum | QuickScribe Medical{% else %}נספח עיבוד מידע | QuickScribe Medical{% endif %}{% endblock %}
+
+{% block page_description %}{% if qs_is_en %}Data processing addendum to the QuickScribe terms of use.{% else %}נספח עיבוד מידע לתנאי השימוש של קוויקסקרייב.{% endif %}{% endblock %}
+
+{% block content %}
+{% set terms_path = '/en/medical/legal' if qs_is_en else '/medical/legal' %}
+<div class="content-page legal-statement" dir="{{ 'ltr' if qs_is_en else 'rtl' }}">
+    <div class="legal-top-actions">
+        <a href="{{ terms_path }}" class="legal-back-btn" id="appendix-back-link">{% if qs_is_en %}Back to the terms of use{% else %}חזרה לתנאי השימוש{% endif %}</a>
+    </div>
+
+    <div id="doc-he" class="legal-document{% if not qs_is_en %} is-active{% endif %}" dir="rtl" lang="he"{% if qs_is_en %} hidden{% endif %}>
+        <h1>נספח עיבוד מידע לתנאי השימוש של קוויקסקרייב</h1>
+        <p class="legal-updated"><time datetime="2026-12-17">17 בדצמבר 2026.</time></p>
+
+        <h2>1. הצדדים ומעמדם</h2>
+        <p>נספח זה הוא חלק בלתי נפרד מתנאי השימוש, ונועד להסדיר את ההתקשרות לפי תקנה 15 לתקנות הגנת הפרטיות (אבטחת מידע), התשע"ז-2017. המשתמש (או הארגון שבשמו הוא פועל) הוא בעל השליטה במאגר המידע. קוויקסקרייב ("החברה") מחזיקה במידע ומעבדת אותו עבורו ולפי הוראותיו. בסתירה בענייני מידע אישי, הוראות הנספח גוברות.</p>
+
+        <h2>2. המידע, נושאיו ומטרות העיבוד</h2>
+        <ul>
+            <li>נושאי המידע: מטופלים, ואנשים נוספים שקולם או פרטיהם נקלטו בתיעוד.</li>
+            <li>סוגי המידע: פרטי זיהוי, הקלטות קוליות, תמלולים, סיכומים ומידע רפואי, שהוא מידע בעל רגישות מיוחדת.</li>
+            <li>פעולות מותרות: קליטה, תמלול, סיכום, אחסון, הצגה, ייצוא ומחיקה.</li>
+            <li>מטרות: מתן השירות למשתמש, תמיכה טכנית ואבטחת המערכת בלבד.</li>
+        </ul>
+        <p>החברה לא תשתמש במידע לאימון מודלים, לפרסום או לכל מטרה אחרת, ולא תמכור אותו.</p>
+
+        <h2>3. מערכות וגישה</h2>
+        <p>הגישה של החברה מוגבלת למערכות השירות. עובד או קבלן יקבל גישה רק אם היא נדרשת לתפקידו, ולאחר שחתם על התחייבות לסודיות. גישה לתוכן רפואי לצורך תמיכה תיעשה לבקשת המשתמש או כשהדבר נדרש לטיפול בתקלה, ותתועד.</p>
+
+        <h2>4. אבטחת מידע</h2>
+        <p>החברה תפעל לפי תקנות אבטחת המידע, ברמת האבטחה החלה על המאגר, ובכלל זה:</p>
+        <ul>
+            <li>הצפנת המידע בתעבורה ובאחסון.</li>
+            <li>הזדהות דו-שלבית למשתמשים, והרשאות גישה לפי תפקיד.</li>
+            <li>תיעוד אוטומטי של הגישה למערכות המאגר, לרבות זהות המשתמש, מועד הגישה, רכיב המערכת, סוג הגישה והיקפה, ואם אושרה או נדחתה. נתוני התיעוד נשמרים ב-AWS CloudWatch למשך 24 חודשים לפחות.</li>
+            <li>גיבוי, התאוששות ועדכוני אבטחה.</li>
+        </ul>
+
+        <h2>5. ספקי משנה</h2>
+        <p>5.1 המשתמש מאשר לחברה להיעזר בספקי משנה לצורך אחסון, תמלול, עיבוד AI, הזדהות והפעלת המערכת.</p>
+        <p>5.2 החברה תמסור למשתמש, לפי בקשתו, רשימה עדכנית של ספקי המשנה, תפקידם ומיקום העיבוד.</p>
+        <p>5.3 החברה תתקשר עם כל ספק בהסכם הכולל את הנושאים הנדרשים לפי תקנה 15, ותישאר אחראית כלפי המשתמש. העברת מידע אל מחוץ לישראל תיעשה בהתאם לדין.</p>
+
+        <h2>6. אירועי אבטחה</h2>
+        <p>החברה תודיע למשתמש על אירוע אבטחה הנוגע למידע שלו ללא דיחוי, ולא יאוחר מ-24 שעות מגילויו. ההודעה תכלול את מה שידוע על מהות האירוע, המידע שנפגע והצעדים שננקטו, ותעודכן בהמשך. החברה תסייע למשתמש בדיווח לרשות להגנת הפרטיות ובהודעה לנפגעים, ככל שנדרש.</p>
+
+        <h2>7. זכויות מטופלים</h2>
+        <p>החברה תסייע למשתמש לטפל בבקשות לעיון, לתיקון או למחיקה. בקשה שתגיע ישירות לחברה תועבר למשתמש, והחברה לא תשיב עליה לגופה בלי הוראתו, אלא אם הדין מחייב.</p>
+
+        <h2>8. משך, השבה ומחיקה</h2>
+        <p>הנספח חל כל עוד החברה מחזיקה מידע של המשתמש. הקלטות נמחקות בתוך 72 שעות מסיום העיבוד.</p>
+        <p>עם סגירת החשבון המידע נמחק מהמערכות הפעילות, ועותקים בגיבויים ובגרסאות קודמות נמחקים בתוך 90 יום ממועד הסגירה. לבקשת המשתמש תמסור החברה אישור על המחיקה.</p>
+
+        <h2>9. דיווח ופיקוח</h2>
+        <p>אחת לשנה תמסור החברה למשתמש דיווח על ביצוע חובותיה לפי התקנות ונספח זה. המשתמש רשאי לבקש מידע נוסף הדרוש לבדיקת העמידה בהם.</p>
+
+        <h2>10. חובות המשתמש</h2>
+        <p>המשתמש אחראי לבסיס החוקי לאיסוף המידע, ליידוע המטופלים ולקבלת ההסכמות הנדרשות, ולבדיקה שהשימוש בשירות מותר לפי נהלי המוסד או קופת החולים שבהם הוא פועל.</p>
+    </div>
+
+    <div id="doc-en" class="legal-document{% if qs_is_en %} is-active{% endif %}" dir="ltr" lang="en"{% if not qs_is_en %} hidden{% endif %}>
+        <h1>Data Processing Addendum to the QuickScribe Terms of Use</h1>
+        <p class="legal-updated"><time datetime="2026-12-17">17 December 2026.</time></p>
+
+        <h2>1. The parties and their status</h2>
+        <p>This addendum is an integral part of the Terms of Use and governs the engagement under Regulation 15 of the Privacy Protection Regulations (Data Security), 5777-2017. The user, or the organization on whose behalf the user acts, is the database controller. QuickScribe ("the Company") holds the information and processes it for the user and according to the user's instructions. If there is a conflict on a matter of personal information, this addendum prevails.</p>
+
+        <h2>2. The information, its subjects, and the purposes of processing</h2>
+        <ul>
+            <li>Data subjects: patients, and other people whose voice or details were captured in the documentation.</li>
+            <li>Types of information: identifying details, voice recordings, transcripts, summaries, and medical information, which is information of special sensitivity.</li>
+            <li>Permitted operations: collection, transcription, summarization, storage, display, export, and deletion.</li>
+            <li>Purposes: providing the service to the user, technical support, and securing the system only.</li>
+        </ul>
+        <p>The Company will not use the information to train models, for advertising, or for any other purpose, and will not sell it.</p>
+
+        <h2>3. Systems and access</h2>
+        <p>The Company's access is limited to the service systems. An employee or contractor will receive access only if it is required for the role, and after signing a confidentiality undertaking. Access to medical content for support will take place at the user's request, or when it is required to handle a fault, and will be logged.</p>
+
+        <h2>4. Information security</h2>
+        <p>The Company will act according to the data security regulations, at the security level that applies to the database, including:</p>
+        <ul>
+            <li>Encryption of the information in transit and at rest.</li>
+            <li>Two-step authentication for users, and access permissions by role.</li>
+            <li>Automatic logging of access to the database systems, including the user's identity, the time of access, the system component, the type and scope of the access, and whether it was approved or denied. The log data is kept in AWS CloudWatch for at least 24 months.</li>
+            <li>Backup, recovery, and security updates.</li>
+        </ul>
+
+        <h2>5. Subprocessors</h2>
+        <p>5.1 The user authorizes the Company to use subprocessors for storage, transcription, AI processing, authentication, and operation of the system.</p>
+        <p>5.2 Upon request, the Company will give the user an up-to-date list of the subprocessors, their role, and the place of processing.</p>
+        <p>5.3 The Company will contract with each provider under an agreement that includes the matters required by Regulation 15, and will remain responsible toward the user. A transfer of information outside Israel will be made in accordance with the law.</p>
+
+        <h2>6. Security incidents</h2>
+        <p>The Company will notify the user of a security incident concerning the user's information without delay, and no later than 24 hours after discovering it. The notice will include what is known about the nature of the incident, the information affected, and the steps taken, and will be updated afterward. The Company will assist the user in reporting to the Privacy Protection Authority and in notifying affected persons, as required.</p>
+
+        <h2>7. Patient rights</h2>
+        <p>The Company will assist the user in handling requests for access, correction, or deletion. A request that reaches the Company directly will be forwarded to the user, and the Company will not answer it on the merits without the user's instruction, unless the law requires otherwise.</p>
+
+        <h2>8. Duration, return, and deletion</h2>
+        <p>This addendum applies for as long as the Company holds the user's information. Recordings are deleted within 72 hours after processing ends.</p>
+        <p>When the account is closed, the information is deleted from the active systems, and copies in backups and previous versions are deleted within 90 days from the date of closure. At the user's request, the Company will provide confirmation of the deletion.</p>
+
+        <h2>9. Reporting and supervision</h2>
+        <p>Once a year, the Company will give the user a report on the performance of its duties under the regulations and this addendum. The user may request additional information needed to check compliance with them.</p>
+
+        <h2>10. User duties</h2>
+        <p>The user is responsible for the legal basis for collecting the information, for informing patients and obtaining the required consents, and for checking that use of the service is permitted under the procedures of the institution or health fund where the user works.</p>
+    </div>
+</div>
+
+<script>
+(function () {
+    function showDoc(lang) {
+        var he = document.getElementById('doc-he');
+        var en = document.getElementById('doc-en');
+        var back = document.getElementById('appendix-back-link');
+        var wrap = document.querySelector('.legal-statement');
+        if (!he || !en) return;
+        var isEn = lang === 'en';
+        he.classList.toggle('is-active', !isEn);
+        en.classList.toggle('is-active', isEn);
+        he.hidden = isEn;
+        en.hidden = !isEn;
+        if (wrap) wrap.dir = isEn ? 'ltr' : 'rtl';
+        if (back) {
+            back.textContent = isEn ? 'Back to the terms of use' : 'חזרה לתנאי השימוש';
+            back.setAttribute('href', isEn ? '/en/medical/legal' : '/medical/legal');
+        }
+    }
+
+    function currentAppendixLang() {
+        var path = String(location.pathname || '');
+        if (path === '/en' || path.indexOf('/en/') === 0) return 'en';
+        return 'he';
+    }
+
+    showDoc(currentAppendixLang());
+    document.addEventListener('DOMContentLoaded', function () {
+        showDoc(currentAppendixLang());
+    });
+    if (typeof MutationObserver === 'function') {
+        new MutationObserver(function () {
+            showDoc(currentAppendixLang());
+        }).observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
+    }
+})();
+</script>
+{% endblock %}

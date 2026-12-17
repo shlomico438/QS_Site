@@ -480,11 +480,43 @@ _MEDICAL_TERM_GLOSSARY_SEED = (
     ("משכה", "משחה"),
     # Pain: the last letters of הכאב are dropped.
     ("איפה הקב", "איפה הכאב"),
+    # Hip: ASR hears אגן as הגן. Keep הגן alone, and keep בגן.
+    # Longer hip phrases first: הירכיים before הירכי, and the inverted ASR order.
+    # Any remaining "הגן ה..." is rewritten to "אגן ה..." after these pairs.
+    ("הירכיים של הגן", "אגן הירכיים"),
+    ("הירכי של הגן", "אגן הירכיים"),
+    ("הירך של הגן", "אגן הירך"),
+    ("הגן הירכיים", "אגן הירכיים"),
+    ("הגן הירכי", "אגן הירכיים"),
+    ("הגן הירך", "אגן הירך"),
+    ("ההגירכיים", "אגן הירכיים"),
+    ("ההגירכי", "אגן הירכיים"),
+    ("הגירכיים", "אגן הירכיים"),
+    ("הגירכי", "אגן הירכיים"),
+    # Hand-clinic x-ray view: doctors write the English view name.
+    ("בזווית אובליק", "בזווית OBLIQUE"),
+    ("זווית אובליק", "זווית OBLIQUE"),
+    ("צילום אובליק", "צילום OBLIQUE"),
+    ("באובליק", "ב-OBLIQUE"),
+    ("ואובליק", "ו-OBLIQUE"),
+    ("לאובליק", "ל-OBLIQUE"),
+    ("אובליקית", "OBLIQUE"),
+    ("אובליקווית", "OBLIQUE"),
+    ("אובליק", "OBLIQUE"),
+    ("oblique", "OBLIQUE"),
 )
 
 _HEBREW_LETTER_CLASS = r'[\u0590-\u05FF]'
 # Common single-letter Hebrew proclitics (ב/כ/ל/מ/ו/ש/ה) so לאורטופדיה still matches.
 _HEBREW_PROCLITIC_CLASS = r'[ובכלמשה]'
+# ASR hears אגן as הגן before the next ה word: "הגן הירך" → "אגן הירך".
+# הגן alone, and בגן, stay unchanged.
+_HIP_GAN_PREFIX_RE = re.compile(
+    rf'(?<!{_HEBREW_LETTER_CLASS})'
+    rf'((?:{_HEBREW_PROCLITIC_CLASS}){{0,3}})'
+    rf'הגן'
+    rf'(?=\s+ה)'
+)
 # ASR hears אם (if) as עם (with) at the start of a sentence. Mid-sentence עם stays.
 _SENTENCE_START_IM_RE = re.compile(
     rf'(^|[\n.!?…׃])'
@@ -648,31 +680,145 @@ def _strip_duplicate_inline_diagnosis(text, diagnosis_values=None, *, force=Fals
     return out.strip()
 
 
+_DIAGNOSIS_LABEL_LINE_RE = re.compile(
+    r'^\s*:?\s*(?:DIAGNOSIS|DIGNOSIS)\s*[:.]?\s*(.*)$',
+    re.IGNORECASE,
+)
+
+
+def _diagnosis_line_plain(line):
+    return re.sub(r'[\u200e\u200f\u202a-\u202e]', '', str(line or '')).strip()
+
+
+def _diagnosis_blocks(text):
+    """Return (start, end, value) for each DIAGNOSIS block. end is exclusive."""
+    lines = str(text or '').replace('\r\n', '\n').replace('\r', '').split('\n')
+    blocks = []
+    i = 0
+    while i < len(lines):
+        match = _DIAGNOSIS_LABEL_LINE_RE.match(_diagnosis_line_plain(lines[i]))
+        if not match:
+            i += 1
+            continue
+        start = i
+        parts = []
+        rest = str(match.group(1) or '').strip()
+        if rest:
+            parts.append(rest)
+        i += 1
+        while i < len(lines):
+            nxt = _diagnosis_line_plain(lines[i])
+            if not nxt:
+                break
+            if _DIAGNOSIS_LABEL_LINE_RE.match(nxt):
+                break
+            if re.search(r'[\u0590-\u05FF]', nxt) or nxt.startswith('**'):
+                break
+            parts.append(nxt)
+            i += 1
+        blocks.append((start, i, ' '.join(parts).strip()))
+    return blocks
+
+
+def _render_diagnosis_block(value):
+    body = re.sub(r'\s+', ' ', str(value or '')).strip(' .')
+    if not body:
+        return 'DIAGNOSIS:'
+    return f'DIAGNOSIS: {body}'
+
+
+def _collapse_duplicate_diagnosis_blocks(text):
+    """Keep one DIAGNOSIS block when the same diagnosis was written twice."""
+    raw = str(text or '').replace('\r\n', '\n').replace('\r', '')
+    if not raw.strip():
+        return raw
+    lines = raw.split('\n')
+    blocks = _diagnosis_blocks(raw)
+    if len(blocks) < 2:
+        if len(blocks) == 1 and blocks[0][2]:
+            start, end, value = blocks[0]
+            lines[start:end] = [_render_diagnosis_block(value)]
+            return '\n'.join(lines).strip()
+        return raw.strip()
+    kept = []
+    drop = set()
+    for start, end, value in blocks:
+        if any(_diagnosis_values_overlap(value, prev) for prev in kept if value and prev):
+            drop.update(range(start, end))
+            continue
+        if value:
+            kept.append(value)
+        lines[start:end] = [_render_diagnosis_block(value)] + [''] * (end - start - 1)
+    out = []
+    for idx, line in enumerate(lines):
+        if idx in drop:
+            continue
+        out.append(line)
+    cleaned = '\n'.join(out)
+    cleaned = re.sub(r'\n{3,}', '\n\n', cleaned)
+    return cleaned.strip()
+
+
+def _drop_diagnosis_blocks_matching(text, values):
+    raw = str(text or '')
+    if not raw.strip() or not values:
+        return raw
+    lines = raw.replace('\r\n', '\n').replace('\r', '').split('\n')
+    drop = set()
+    for start, end, value in _diagnosis_blocks(raw):
+        if value and any(_diagnosis_values_overlap(value, prev) for prev in values):
+            drop.update(range(start, end))
+    if not drop:
+        return raw
+    kept = [line for idx, line in enumerate(lines) if idx not in drop]
+    return re.sub(r'\n{3,}', '\n\n', '\n'.join(kept)).strip()
+
+
+def _dedupe_diagnosis_blocks_across_fields(chief, exam, rec):
+    """One diagnosis in the note, even when the model wrote the block in two fields."""
+    chief = _collapse_duplicate_diagnosis_blocks(chief)
+    exam = _collapse_duplicate_diagnosis_blocks(exam)
+    rec = _collapse_duplicate_diagnosis_blocks(rec)
+    chief_vals = [value for _s, _e, value in _diagnosis_blocks(chief) if value]
+    if chief_vals:
+        exam = _drop_diagnosis_blocks_matching(exam, chief_vals)
+        rec = _drop_diagnosis_blocks_matching(rec, chief_vals)
+    else:
+        exam_vals = [value for _s, _e, value in _diagnosis_blocks(exam) if value]
+        if exam_vals:
+            rec = _drop_diagnosis_blocks_matching(rec, exam_vals)
+    return chief, exam, rec
+
+
 def _dedupe_narrative_diagnosis_vs_block(chief, exam, rec):
     """If DIAGNOSIS: is present, drop narrative האבחנה שנמסרה: … (same diagnosis twice)."""
     blob = '\n'.join(str(x or '') for x in (chief, exam, rec))
     dx_vals = _extract_diagnosis_block_values(blob)
-    if not dx_vals:
-        return chief, exam, rec
-    return (
-        _strip_duplicate_inline_diagnosis(chief, dx_vals, force=True),
+    if dx_vals:
+        chief = _strip_duplicate_inline_diagnosis(chief, dx_vals, force=True)
         # Keep DIAGNOSIS line itself; only strip inline האבחנה clauses from exam/rec text.
-        _strip_duplicate_inline_diagnosis(exam, dx_vals, force=True),
-        _strip_duplicate_inline_diagnosis(rec, dx_vals, force=True),
-    )
+        exam = _strip_duplicate_inline_diagnosis(exam, dx_vals, force=True)
+        rec = _strip_duplicate_inline_diagnosis(rec, dx_vals, force=True)
+    return _dedupe_diagnosis_blocks_across_fields(chief, exam, rec)
 
 
-def _apply_medical_term_glossary(text):
+def _apply_medical_term_glossary(text, summary_layout=False):
     """Replace known medical ASR/GPT misspellings with canonical Hebrew forms."""
     raw = str(text or '')
     if not raw:
         return raw
     pairs = _medical_term_glossary_pairs()
     out = _join_age_gender_one_line(_normalize_diagnosis_label_colon(raw))
+    if summary_layout:
+        out = _normalize_followup_interval_spacing(out)
     if not pairs:
-        return _protect_ltr_latin_number_spans(
-            _hebrew_number_words_to_digits(_fix_im_at_sentence_start(out))
-        )
+        out = _HIP_GAN_PREFIX_RE.sub(lambda m: m.group(1) + 'אגן', out)
+        polished = _hebrew_number_words_to_digits(_fix_im_at_sentence_start(out))
+        if summary_layout:
+            polished = _start_joint_finding_lines(polished)
+            polished = _keep_digits_in_hebrew_flow(polished)
+            polished = _tighten_medical_summary_spacing(polished)
+        return _protect_ltr_latin_number_spans(polished)
     for bad, good in pairs:
         # Latin terms match any capitalization (dignosis, Dignosis, DIGNOSIS).
         if bad.isascii() and bad.isalpha():
@@ -712,12 +858,16 @@ def _apply_medical_term_glossary(text):
             return prefix + g
 
         out = pattern.sub(_hebrew_repl, out)
+    out = _HIP_GAN_PREFIX_RE.sub(lambda m: m.group(1) + 'אגן', out)
     # Number-words are composed here (עשרים וחמש → 25), not stored as pairs,
     # so the dictionary stays small and this runs without התאמה רפואית.
     # Protect Latin+number spans LAST so PIPJ 10 (after עשר→10) stays LTR in RTL hosts.
-    return _protect_ltr_latin_number_spans(
-        _hebrew_number_words_to_digits(_fix_im_at_sentence_start(out))
-    )
+    polished = _hebrew_number_words_to_digits(_fix_im_at_sentence_start(out))
+    if summary_layout:
+        polished = _start_joint_finding_lines(polished)
+        polished = _keep_digits_in_hebrew_flow(polished)
+        polished = _tighten_medical_summary_spacing(polished)
+    return _protect_ltr_latin_number_spans(polished)
 
 
 def _apply_medical_term_glossary_format_dict(out):
@@ -732,10 +882,15 @@ def _apply_medical_term_glossary_format_dict(out):
         "medical_patient_recommendations",
     ):
         if key in out and out.get(key) is not None:
-            out[key] = _apply_medical_term_glossary(out.get(key))
+            out[key] = _apply_medical_term_glossary(
+                out.get(key),
+                summary_layout=(key != "clean_transcript"),
+            )
     kps = out.get("key_points")
     if isinstance(kps, list):
-        out["key_points"] = [_apply_medical_term_glossary(p) for p in kps]
+        out["key_points"] = [
+            _apply_medical_term_glossary(p, summary_layout=True) for p in kps
+        ]
     return out
 
 
@@ -880,6 +1035,12 @@ _PERSONAL_TEMPLATE_RUNTIME_RULES = (
     "Do not rename a heading and do not add a heading that is not in that letter, including סיבת הפנייה, תלונה עיקרית, "
     "בדיקה, בדיקה נוירולוגית, אלרגיה, הערכה ותוכנית, המלצות והמשך, המלצות למטופל, ממצאים, הנדון, ברקע, המלצות, "
     "Chief Complaint, HPI, Neurological Examination, Assessment, or Plan, unless that exact heading is in the letter.\n"
+    "- Keep a spoken half duration as words, including כשנה וחצי, שבועיים וחצי, and חצי שעה. Never replace וחצי with 0.5.\n"
+    "- An oblique x-ray view is written OBLIQUE, not אובליק.\n"
+    "- Each examination finding starts its own line with the examined joint or region, for example MCPJ 5.\n"
+    "- Keep בעוד and the follow-up interval on the same line, with one space: בעוד 3 שבועות.\n"
+    "- Use one space between words. Write a date as 16/12/2026, with no extra spaces.\n"
+    "- Do not leave a blank line between consecutive lines. Each fact stays on the next line.\n"
 )
 
 
@@ -5413,9 +5574,10 @@ def _docx_run_xml(text, bold=False, english=False):
 # Latin/number chunk in a Hebrew sentence (PIPJ, 10 / DIPJ / CMCJ 1). Must be an LTR Word run —
 # otherwise <w:rtl/> on the whole paragraph visually garbles e.g. PIPJ 10 → PIP, 10.
 _DOCX_LTR_CHUNK_RE = re.compile(
-    r'[A-Za-z][A-Za-z0-9]*(?:[\s,.;:+/\-]*[A-Za-z0-9]+)*'
-    r'|\d+(?:[./]\d+)?(?:[\s,.;:+/\-]*[A-Za-z][A-Za-z0-9]*)*'
+    r'[A-Za-z][A-Za-z0-9]*(?:[ \t,.;:+/\-]*[A-Za-z0-9]+)*'
+    r'|\d+(?:[./]\d+)?(?:[ \t,.;:+/\-]*[A-Za-z][A-Za-z0-9]*)*'
 )
+_LTR_EMBED_MARK_RE = re.compile(r'[\u200e\u202a-\u202e\u2066-\u2069]')
 
 
 def _docx_split_mixed_bidi_runs(text, bold=False):
@@ -5481,8 +5643,12 @@ def _docx_split_mixed_bidi_runs(text, bold=False):
 
 
 def _protect_ltr_latin_number_spans(text):
-    """Wrap Latin+number spans in LRE…PDF so RTL UIs/EMRs keep PIPJ 10 together."""
-    raw = str(text or '')
+    """Wrap Latin+number spans in LRE…PDF so RTL UIs/EMRs keep PIPJ 10 together.
+
+    Marks are stripped and applied once. A span never crosses a line break, so a
+    following line such as EMG does not stay inside the previous LTR embedding.
+    """
+    raw = _LTR_EMBED_MARK_RE.sub('', str(text or ''))
     if not raw or not re.search(r'[\u0590-\u05FF]', raw):
         return raw
     if not re.search(r'[A-Za-z]', raw):
@@ -5490,9 +5656,8 @@ def _protect_ltr_latin_number_spans(text):
 
     def _wrap(m):
         chunk = m.group(0)
-        if '\u202A' in chunk or '\u200e' in chunk:
+        if not chunk or '\n' in chunk:
             return chunk
-        # Skip wrapping pure DIAGNOSIS line handling (already LRE-wrapped elsewhere).
         return f'\u202A{chunk}\u202C'
 
     return _DOCX_LTR_CHUNK_RE.sub(_wrap, raw)
@@ -5620,7 +5785,7 @@ def _docx_signature_image_paragraph(image_bytes, content_type):
     return paragraph, ext
 
 
-def _build_rtl_docx(lines, bold_first=False, bold_mask=None, signature_image=None):
+def _build_rtl_docx(lines, bold_first=False, bold_mask=None, signature_image=None, hebrew_letter=False):
     """
     Build a guaranteed-RTL DOCX completely from scratch as a ZIP with
     hand-crafted XML.  No python-docx template is loaded so every byte is
@@ -5634,7 +5799,12 @@ def _build_rtl_docx(lines, bold_first=False, bold_mask=None, signature_image=Non
     # ---- paragraph XML ----
     para_xmls = []
     for i, line in enumerate(lines):
+        plain_line = re.sub(r'[\u200e\u200f\u202a-\u202e\u2066-\u2069]', '', _docx_paragraph_text(line))
+        diagnosis_line = bool(re.match(r'^\s*:?\s*DIAGNOSIS\b', plain_line, re.IGNORECASE))
         english = _docx_paragraph_is_english(_docx_paragraph_text(line))
+        # A Hebrew letter keeps a Latin label such as EMG on the right edge.
+        if hebrew_letter and not diagnosis_line:
+            english = False
         # Hebrew: bidi + jc left is the right edge in Word. English: left edge, left to right.
         ppr = _docx_paragraph_props(english)
         p_open = f'<w:p w:rsidP="{DOCX_RSID_P}">'
@@ -6012,6 +6182,18 @@ def _socket_cors_origins():
     extra = (os.environ.get('QS_CANONICAL_ORIGIN') or '').strip().rstrip('/')
     if extra and extra not in origins:
         origins.append(extra)
+    # Local simulation is opened as localhost or 127.0.0.1 on the process port.
+    # Socket.IO rejects any Origin that is not listed, which leaves live medical
+    # recording buffering until socket_connect_timeout.
+    if SIMULATION_MODE:
+        port = str(os.environ.get('PORT') or '8000').strip() or '8000'
+        for host in ('localhost', '127.0.0.1'):
+            origin = f'http://{host}:{port}'
+            if origin not in origins:
+                origins.append(origin)
+        public = (os.environ.get('SIMULATION_PUBLIC_BASE_URL') or '').strip().rstrip('/')
+        if public and public not in origins:
+            origins.append(public)
     for item in str(os.environ.get('MEDICAL_EXTENSION_IDS') or '').split(','):
         ext = item.strip()
         if ext:
@@ -10784,6 +10966,167 @@ def _list_s3_keys_under_prefix(s3_client, bucket, prefix):
     return out
 
 
+def _safe_account_user_id(user_id):
+    uid = str(user_id or '').strip()
+    if not uid or uid.lower() == 'anonymous' or '/' in uid or '\\' in uid or '..' in uid:
+        raise ValueError('invalid user id')
+    return uid
+
+
+def _account_storage_prefixes(user_id):
+    """Prefixes that hold one account's recordings, transcripts, summaries, and signature."""
+    uid = _safe_account_user_id(user_id)
+    return [
+        f'users/{uid}/',
+        f'raw-audio/users/{uid}/',
+        f'transcripts/users/{uid}/',
+        f'summaries/users/{uid}/',
+    ]
+
+
+def _account_storage_buckets():
+    buckets = []
+    for name in (
+        _standard_s3_bucket_name(),
+        _medical_docs_bucket_name(),
+        _medical_audio_bucket_name(),
+        _medical_legacy_bucket_name(),
+    ):
+        bucket = str(name or '').strip()
+        if bucket and bucket not in buckets:
+            buckets.append(bucket)
+    return buckets
+
+
+def _delete_s3_version_batch(client, bucket, objects):
+    """Permanently delete object versions. Raises if S3 reports any failed key."""
+    deleted = 0
+    items = [item for item in (objects or []) if isinstance(item, dict) and item.get('Key')]
+    for i in range(0, len(items), 1000):
+        chunk = items[i:i + 1000]
+        res = client.delete_objects(
+            Bucket=bucket,
+            Delete={'Objects': chunk, 'Quiet': False},
+        )
+        errors = res.get('Errors') or []
+        if errors:
+            raise RuntimeError('s3 version delete failed')
+        deleted += len(res.get('Deleted') or [])
+    return deleted
+
+
+def _list_s3_versions_under_prefix(client, bucket, prefix, exact_key=None):
+    """Return Key/VersionId pairs for every version and delete marker under prefix."""
+    found = []
+    key_marker = None
+    version_marker = None
+    prefix = str(prefix or '').strip()
+    while True:
+        kwargs = {'Bucket': bucket, 'Prefix': prefix}
+        if key_marker:
+            kwargs['KeyMarker'] = key_marker
+        if version_marker:
+            kwargs['VersionIdMarker'] = version_marker
+        res = client.list_object_versions(**kwargs)
+        for item in (res.get('Versions') or []) + (res.get('DeleteMarkers') or []):
+            key = str((item or {}).get('Key') or '').strip()
+            if not key:
+                continue
+            if exact_key and key != exact_key:
+                continue
+            version_id = str((item or {}).get('VersionId') or '').strip()
+            entry = {'Key': key}
+            if version_id:
+                entry['VersionId'] = version_id
+            found.append(entry)
+        if not res.get('IsTruncated'):
+            break
+        key_marker = res.get('NextKeyMarker')
+        version_marker = res.get('NextVersionIdMarker')
+        if not key_marker:
+            break
+    return found
+
+
+def _delete_s3_prefix_versions(client, bucket, prefix):
+    versions = _list_s3_versions_under_prefix(client, bucket, prefix)
+    return _delete_s3_version_batch(client, bucket, versions)
+
+
+def _delete_s3_key_versions(client, bucket, key):
+    key = str(key or '').strip()
+    if not key:
+        return 0
+    versions = _list_s3_versions_under_prefix(client, bucket, key, exact_key=key)
+    return _delete_s3_version_batch(client, bucket, versions)
+
+
+def _supabase_fetch_user_job_keys(user_id):
+    """S3 keys stored on this user's job rows, including keys outside the usual prefixes."""
+    supabase_url = os.environ.get('SUPABASE_URL', '').rstrip('/')
+    service_key = os.environ.get('SUPABASE_SERVICE_ROLE_KEY')
+    if not supabase_url or not service_key:
+        raise RuntimeError('job storage lookup is not configured')
+    from urllib.parse import quote
+    headers = {
+        'apikey': service_key,
+        'Authorization': f'Bearer {service_key}',
+    }
+    keys = set()
+    offset = 0
+    page = 200
+    while True:
+        url = (
+            f"{supabase_url}/rest/v1/jobs?user_id=eq.{quote(user_id, safe='')}"
+            f"&select=id,input_s3_key,result_s3_key,metadata"
+            f"&order=id.asc&limit={page}&offset={offset}"
+        )
+        res = _supabase_http_request('GET', url, headers=headers, timeout=20, retries=1)
+        if res.status_code != 200:
+            raise RuntimeError('job storage lookup failed')
+        rows = res.json() if res.text else []
+        if not isinstance(rows, list) or not rows:
+            break
+        for row in rows:
+            keys |= _recording_direct_keys_from_row(row)
+        if len(rows) < page:
+            break
+        offset += page
+    return keys
+
+
+def _delete_account_storage(user_id, client_factory=None, extra_keys=None):
+    """Delete every current object, old version, and delete marker for this account."""
+    uid = _safe_account_user_id(user_id)
+    prefixes = _account_storage_prefixes(uid)
+    buckets = _account_storage_buckets()
+    if not buckets:
+        raise RuntimeError('storage is not configured')
+    factory = client_factory or (lambda bucket: _s3_boto_client(bucket=bucket, read_timeout=60, connect_timeout=10))
+    deleted = 0
+    clients = {}
+    for bucket in buckets:
+        client = factory(bucket)
+        clients[bucket] = client
+        for prefix in prefixes:
+            deleted += _delete_s3_prefix_versions(client, bucket, prefix)
+    for key in sorted({str(k).strip() for k in (extra_keys or []) if str(k).strip()}):
+        if not _s3_key_allowed_for_user(key, uid):
+            continue
+        if _is_medical_s3_key(key):
+            key_buckets = _medical_read_buckets_for_key(key)
+        else:
+            standard = _standard_s3_bucket_name()
+            key_buckets = [standard] if standard else []
+        for bucket in key_buckets:
+            if not bucket:
+                continue
+            client = clients.get(bucket) or factory(bucket)
+            clients[bucket] = client
+            deleted += _delete_s3_key_versions(client, bucket, key)
+    return deleted
+
+
 def _recording_direct_keys_from_row(row):
     """S3 keys referenced directly on a jobs row (no prefix listing)."""
     keys = set()
@@ -11891,6 +12234,16 @@ def delete_account():
             except Exception:
                 logging.exception("delete_account entitlement snapshot failed user=%s", user_id[:8])
                 return jsonify({"error": "Could not close the account. Please try again."}), 500
+        # Delete stored files and every S3 version before the account records disappear.
+        # Local simulation must not delete objects from the live buckets.
+        if not SIMULATION_MODE:
+            try:
+                extra_keys = _supabase_fetch_user_job_keys(user_id)
+                deleted_files = _delete_account_storage(user_id, extra_keys=extra_keys)
+                logging.info("delete_account storage deleted user=%s objects=%s", user_id[:8], deleted_files)
+            except Exception:
+                logging.exception("delete_account storage delete failed user=%s", user_id[:8])
+                return jsonify({"error": "Could not delete the account files. Please try again."}), 500
         # Delete all jobs for this user
         jobs_url = f"{supabase_url}/rest/v1/jobs?user_id=eq.{user_id}"
         _supabase_http_request(
@@ -12517,6 +12870,48 @@ def legal_en():
     if request.path.endswith('/') and request.path != '/':
         return redirect('/en/legal', code=301)
     return render_template('legal.html')
+
+
+def _medical_legal_redirect(target):
+    if request.path.endswith('/') and request.path != target:
+        return redirect(target, code=301)
+    return None
+
+
+@app.route('/medical/legal')
+@app.route('/medical/legal/')
+def medical_legal():
+    redirected = _medical_legal_redirect('/medical/legal')
+    if redirected:
+        return redirected
+    return render_template('medical_legal.html', medical_entry=True)
+
+
+@app.route('/en/medical/legal')
+@app.route('/en/medical/legal/')
+def medical_legal_en():
+    redirected = _medical_legal_redirect('/en/medical/legal')
+    if redirected:
+        return redirected
+    return render_template('medical_legal.html', medical_entry=True)
+
+
+@app.route('/medical/legal/data-processing')
+@app.route('/medical/legal/data-processing/')
+def medical_data_processing():
+    redirected = _medical_legal_redirect('/medical/legal/data-processing')
+    if redirected:
+        return redirected
+    return render_template('medical_data_processing.html', medical_entry=True)
+
+
+@app.route('/en/medical/legal/data-processing')
+@app.route('/en/medical/legal/data-processing/')
+def medical_data_processing_en():
+    redirected = _medical_legal_redirect('/en/medical/legal/data-processing')
+    if redirected:
+        return redirected
+    return render_template('medical_data_processing.html', medical_entry=True)
 
 
 @app.route('/accessibility')
@@ -15117,9 +15512,9 @@ def _medical_summary_from_parsed(parsed, want_hebrew, keep_personal_headings=Fal
     exam_t = _strip_leading_exam_trace_legacy_prefix(exam_t)
     exam_t = _apply_hebrew_clinical_chart_voice(_strip_spoken_hebrew_az_connector(exam_t))
     # Deterministic ASR/GPT spelling fixes (e.g. קיפוף → כיפוף) after chart-voice polish.
-    chief_t = _apply_medical_term_glossary(chief_t)
-    exam_t = _apply_medical_term_glossary(exam_t)
-    rec_t = _apply_medical_term_glossary(rec_t)
+    chief_t = _apply_medical_term_glossary(chief_t, summary_layout=True)
+    exam_t = _apply_medical_term_glossary(exam_t, summary_layout=True)
+    rec_t = _apply_medical_term_glossary(rec_t, summary_layout=True)
     # DIAGNOSIS: block owns the diagnosis — drop duplicate האבחנה שנמסרה: … in the narrative.
     chief_t, exam_t, rec_t = _dedupe_narrative_diagnosis_vs_block(chief_t, exam_t, rec_t)
     kp_out = [x for x in (exam_t, rec_t) if x]
@@ -15290,6 +15685,123 @@ def _format_summary_focused_openai(
 _HEBREW_NIKUD_RE = re.compile(r'[\u0591-\u05BD\u05BF-\u05C7]')
 
 
+_DURATION_HALF_UNITS = frozenset({
+    'שבוע', 'שבועיים', 'שבועות',
+    'יום', 'יומיים', 'ימים',
+    'חודש', 'חודשיים', 'חודשים',
+    'שנה', 'שנתיים', 'שנים',
+    'שעה', 'שעות',
+    'דקה', 'דקות',
+    'שנייה', 'שניות',
+})
+# כשנה, לשבועיים, בשעה, מהחודש. The unit itself stays the duration word.
+_DURATION_HALF_PREFIXES = frozenset('ובלמהשכ')
+
+_JOINT_FINDING_RE = re.compile(
+    r'(?P<joint>(?:MCPJ|PIPJ|DIPJ|CMCJ|IPJ)\s*\d{0,2})',
+    re.IGNORECASE,
+)
+
+
+def _duration_unit_token(token):
+    word = str(token or '')
+    if word in _DURATION_HALF_UNITS:
+        return True
+    rest = word
+    stripped = 0
+    while rest and rest[0] in _DURATION_HALF_PREFIXES and stripped < 3:
+        rest = rest[1:]
+        stripped += 1
+        if rest in _DURATION_HALF_UNITS:
+            return True
+    return False
+
+
+def _half_belongs_to_duration(spans, index):
+    """True when חצי is part of כשנה וחצי / חצי שעה, not a standalone 0.5."""
+    if index > 0 and _duration_unit_token(spans[index - 1].group(0)):
+        return True
+    if index + 1 < len(spans) and _duration_unit_token(spans[index + 1].group(0)):
+        return True
+    # וחצי after a Hebrew word that is not a number: כדור וחצי, not 0.5.
+    if index > 0 and str(spans[index].group(0) or '').startswith('ו'):
+        previous = spans[index - 1].group(0)
+        if previous not in _DURATION_HALF_UNITS and not _duration_unit_token(previous):
+            return True
+    return False
+
+
+def _tighten_medical_summary_spacing(text):
+    """One space between words, compact dates, and no blank line between summary rows."""
+    raw = str(text or '').replace('\r\n', '\n').replace('\r', '')
+    if not raw:
+        return raw
+    raw = re.sub(
+        r'(\d{1,2})\s*[./-]\s*(\d{1,2})\s*[./-]\s*(\d{2,4})',
+        lambda m: f'{m.group(1)}/{m.group(2)}/{m.group(3)}',
+        raw,
+    )
+    lines = []
+    for line in raw.split('\n'):
+        line = re.sub(r'[ \t\u00a0]+', ' ', line).strip()
+        if line:
+            lines.append(line)
+    return '\n'.join(lines)
+
+
+def _normalize_followup_interval_spacing(text):
+    """Keep בעוד and the interval on one line, with a single space."""
+    raw = str(text or '')
+    if not raw:
+        return raw
+    raw = re.sub(r'בעוד[ \t]{2,}', 'בעוד ', raw)
+    raw = re.sub(
+        r'בעוד[ \t]*\n[ \t]*(?=[\d\u0590-\u05FF])',
+        'בעוד ',
+        raw,
+    )
+    return raw
+
+
+def _start_joint_finding_lines(text):
+    """Move a mid-line joint label such as MCPJ 5 to the start of its own line."""
+    raw = str(text or '')
+    if not raw:
+        return raw
+    lines = []
+    for line in raw.split('\n'):
+        if re.match(r'^\s*(?:\u202A)?DIAGNOSIS\b', line, re.IGNORECASE):
+            lines.append(line)
+            continue
+        match = _JOINT_FINDING_RE.search(line)
+        if not match:
+            lines.append(line)
+            continue
+        before = line[:match.start()]
+        if not before.strip() or re.fullmatch(r'[\s·•\-–—]*', before):
+            lines.append(line)
+            continue
+        joint = re.sub(r'\s+', ' ', match.group('joint')).strip()
+        head = re.sub(r'[\s\-–—]+$', '', before.strip()).strip()
+        rest = line[match.end():].strip()
+        if head:
+            lines.append(head)
+        lines.append(joint if not rest else f'{joint} {rest}')
+    return '\n'.join(lines)
+
+
+def _keep_digits_in_hebrew_flow(text):
+    """Keep a digit between Hebrew words in the RTL flow so בעוד 3 שבועות stays tight."""
+    raw = str(text or '')
+    if not raw:
+        return raw
+    return re.sub(
+        r'(?<=[\u0590-\u05FF])([ \t]+)(\d+(?:[./]\d+)?)(?=[ \t]+[\u0590-\u05FF])',
+        lambda m: m.group(1) + '\u200f' + m.group(2) + '\u200f',
+        raw,
+    )
+
+
 def _hebrew_number_words_to_digits(text):
     """חמש מיליגרם → 5 מיליגרם. Compose 1–10, teens, tens, hundreds, and thousands.
 
@@ -15419,7 +15931,19 @@ def _hebrew_number_words_to_digits(text):
             i = nxt
             continue
         found = lookup(token)
+        # שנים is both "years" and the number 2. Before וחצי it stays a duration.
+        if (
+            _duration_unit_token(token)
+            and i + 1 < len(spans)
+            and gap_ok(spans[i], spans[i + 1])
+            and (lookup(spans[i + 1].group(0)) or (None,))[0] == 'f'
+        ):
+            i += 1
+            continue
         if not found or found[0] in ('m', 'km', 'q'):
+            i += 1
+            continue
+        if found[0] == 'f' and _half_belongs_to_duration(spans, i):
             i += 1
             continue
         kind, value = found
@@ -16060,6 +16584,9 @@ def _format_unified_transcript_openai(
                 summary_block.get("medical_patient_recommendations"),
                 template_headings,
                 template_bullets,
+            )
+            chief_out, exam_out, rec_out = _dedupe_diagnosis_blocks_across_fields(
+                chief_out, exam_out, rec_out
             )
             summary_block["medical_chief_complaint"] = chief_out
             summary_block["medical_examination_transcript"] = exam_out
@@ -18357,14 +18884,20 @@ def _medical_summary_screen_lines(screen_lines):
             text = str(item or '')
             bold = False
         text = text.replace('\r\n', '\n').replace('\r', '')
-        text = _apply_medical_term_glossary(text)
+        text = _apply_medical_term_glossary(text, summary_layout=True)
         if '\n' in text:
             for piece in text.split('\n'):
-                parts.append(piece.strip())
-                mask.append(bold and bool(piece.strip()))
+                piece = piece.strip()
+                if not piece:
+                    continue
+                parts.append(piece)
+                mask.append(bold)
             continue
-        parts.append(text.strip())
-        mask.append(bold and bool(text.strip()))
+        text = text.strip()
+        if not text:
+            continue
+        parts.append(text)
+        mask.append(bold)
     while parts and not parts[-1]:
         parts.pop()
         mask.pop()
@@ -18463,8 +18996,6 @@ def _medical_summary_prepend_patient_lines(
     out_parts = list(patient_parts)
     out_mask = list(patient_mask)
     if parts:
-        out_parts.append('')
-        out_mask.append(False)
         out_parts.extend(parts)
         out_mask.extend(mask)
     return out_parts, out_mask
@@ -18505,13 +19036,16 @@ def _medical_summary_docx_lines(
         return out, bold
 
     chief = _apply_medical_term_glossary(
-        _strip_leading_medical_patient_identity_header(chief)
+        _strip_leading_medical_patient_identity_header(chief),
+        summary_layout=True,
     )
     exam = _apply_medical_term_glossary(
-        _strip_leading_medical_patient_identity_header(exam)
+        _strip_leading_medical_patient_identity_header(exam),
+        summary_layout=True,
     )
     rec = _apply_medical_term_glossary(
-        _strip_leading_medical_patient_identity_header(rec)
+        _strip_leading_medical_patient_identity_header(rec),
+        summary_layout=True,
     )
 
     if personal:
@@ -18675,7 +19209,17 @@ def api_export_docx():
 
         signature_image = _signature_image_for_export(data)
 
-        docx_bytes = _build_rtl_docx(lines, bold_mask=bold_mask, signature_image=signature_image)
+        hebrew_letter = bool(
+            kind == 'summary'
+            and _request_json_is_medical(data)
+            and re.search(r'[\u0590-\u05FF]', '\n'.join(_docx_paragraph_text(line) for line in lines))
+        )
+        docx_bytes = _build_rtl_docx(
+            lines,
+            bold_mask=bold_mask,
+            signature_image=signature_image,
+            hebrew_letter=hebrew_letter,
+        )
 
         from flask import send_file
         out = BytesIO(docx_bytes)
@@ -21047,9 +21591,18 @@ def _transcribe_gaps_soniox(
     timeout_sec,
     identify_languages=True,
     language_code='he-IL',
+    speaker_diarization=False,
+    locale='he',
 ):
     """File transcript for a helper that asked for Soniox. No Amazon call."""
-    from soniox_transcribe import SonioxError, fill_gap_transcript, pcm16_to_wav, transcribe_bytes
+    from soniox_transcribe import (
+        SonioxError,
+        fill_gap_transcript,
+        pcm16_to_wav,
+        soniox_speaker_transcript,
+        soniox_speaker_turns,
+        transcribe_bytes,
+    )
 
     if pcm_bytes:
         audio = pcm16_to_wav(pcm_bytes)
@@ -21070,16 +21623,18 @@ def _transcribe_gaps_soniox(
             timeout_sec=soniox_timeout,
             language_hints=hints,
             identify_language=bool(identify_languages),
+            enable_speaker_diarization=bool(speaker_diarization),
         )
-        return fill_gap_transcript(
+        filled = fill_gap_transcript(
             transcript,
             gaps,
             result.get('text') or '',
             result.get('tokens') or [],
         )
+        return filled, result
 
     try:
-        text = _run_on_real_os_thread(_work, timeout=soniox_timeout + 25)
+        text, result = _run_on_real_os_thread(_work, timeout=soniox_timeout + 25)
     except SonioxError as exc:
         logging.warning('medical transcribe_gaps soniox %s job_id=%s', exc.code, job_id)
         return jsonify({
@@ -21097,7 +21652,7 @@ def _transcribe_gaps_soniox(
             'source': 'file',
         }), 502
     logging.info('medical transcribe_gaps soniox file job_id=%s chars=%s', job_id, len(text or ''))
-    return jsonify({
+    payload = {
         'ok': True,
         'transcript': text,
         'engine': 'soniox',
@@ -21107,7 +21662,15 @@ def _transcribe_gaps_soniox(
             for g in gaps
             if isinstance(g, dict)
         ],
-    }), 200
+    }
+    if speaker_diarization:
+        tokens = (result or {}).get('tokens') or []
+        hebrew = not str(locale or 'he').strip().lower().startswith('en')
+        speaker_text = soniox_speaker_transcript(tokens, hebrew=hebrew)
+        if speaker_text:
+            payload['speaker_transcript'] = speaker_text
+            payload['segments'] = soniox_speaker_turns(tokens)
+    return jsonify(payload), 200
 
 
 @app.route('/api/medical/transcribe_gaps', methods=['POST'])
@@ -21220,6 +21783,8 @@ def api_medical_transcribe_gaps():
             timeout_sec=timeout_sec,
             identify_languages=bool(identify_multiple),
             language_code=language_code,
+            speaker_diarization=False,
+            locale=locale,
         )
 
     suffix = os.path.splitext(s3_key)[1] or '.m4a'

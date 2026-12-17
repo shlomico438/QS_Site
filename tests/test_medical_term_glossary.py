@@ -97,6 +97,39 @@ class MedicalTermGlossaryTests(unittest.TestCase):
         self.assertIn("\u202C", out)
         # Acronym and number stay inside one LTR embedding.
         self.assertRegex(out, r"\u202APIPJ(?:\s*,?\s*)?10\u202C")
+        twice = siteapp._protect_ltr_latin_number_spans(out)
+        self.assertEqual(twice, out)
+        crossed = siteapp._protect_ltr_latin_number_spans(
+            "עם היצרות במפרק DRUJ.\nEMG\nלא צוין."
+        )
+        druj_line, emg_line, rest = crossed.split("\n")
+        self.assertIn("\u202ADRUJ\u202c.", druj_line)
+        self.assertEqual(emg_line, "\u202aEMG\u202c")
+        self.assertEqual(rest, "לא צוין.")
+
+    def test_collapses_repeated_diagnosis_blocks(self):
+        note = (
+            "בבדיקה\n"
+            "אצבע 4.\n\n"
+            "DIAGNOSIS                    : VOLAR PLATE AVULSION FRACTURE,\n"
+            "PIPJ, RIGHT RING DIGIT\n\n"
+            "DIAGNOSIS. VOLAR PLATE AVULSION FRACTURE, PIPJ, RIGHT RING DIGIT\n\n"
+            "**המלצות**\n"
+            "מעקב."
+        )
+        out = siteapp._collapse_duplicate_diagnosis_blocks(note)
+        plain = out.replace("\u202a", "").replace("\u202c", "")
+        self.assertEqual(plain.count("DIAGNOSIS"), 1)
+        self.assertIn("DIAGNOSIS: VOLAR PLATE AVULSION FRACTURE, PIPJ, RIGHT RING DIGIT", plain)
+        self.assertIn("**המלצות**", plain)
+        chief, exam, rec = siteapp._dedupe_diagnosis_blocks_across_fields(
+            "בבדיקה\nDIAGNOSIS: VOLAR PLATE AVULSION FRACTURE, PIPJ, RIGHT RING DIGIT",
+            "DIAGNOSIS. VOLAR PLATE AVULSION FRACTURE, PIPJ, RIGHT RING DIGIT",
+            "**המלצות**\nמעקב.",
+        )
+        self.assertEqual(chief.replace("\u202a", "").replace("\u202c", "").count("DIAGNOSIS"), 1)
+        self.assertNotIn("DIAGNOSIS", exam)
+        self.assertIn("מעקב", rec)
 
     def test_dedupes_inline_avchana_when_diagnosis_block_present(self):
         chief = (
@@ -192,6 +225,35 @@ class MedicalTermGlossaryTests(unittest.TestCase):
         self.assertEqual(convert("קטיעה מלאה."), "קטיעה מלאה.")
         self.assertEqual(convert("אדמומיות בלאה."), "אדמומיות בלוע.")
 
+    def test_fixes_hip_garden_to_pelvis(self):
+        convert = siteapp._apply_medical_term_glossary
+        self.assertEqual(convert("הגן הירך"), "אגן הירך")
+        self.assertEqual(convert("כאב בהגן הירך מימין."), "כאב באגן הירך מימין.")
+        self.assertEqual(convert("הגן הירכיים"), "אגן הירכיים")
+        self.assertEqual(convert("צילום להגן הירכיים."), "צילום לאגן הירכיים.")
+        self.assertEqual(convert("הגן הירכי"), "אגן הירכיים")
+        self.assertEqual(convert("הגן הירכי."), "אגן הירכיים.")
+        self.assertEqual(convert("כאב בהגן הירכי."), "כאב באגן הירכיים.")
+        self.assertEqual(convert("הירך של הגן"), "אגן הירך")
+        self.assertEqual(convert("הירך של הגן ה—"), "אגן הירך ה—")
+        self.assertEqual(convert("הירכי של הגן"), "אגן הירכיים")
+        self.assertEqual(convert("הגן הצוואר"), "אגן הצוואר")
+        self.assertEqual(convert("שבר את הגן ה—"), "שבר את אגן ה—")
+        self.assertEqual(convert("כאב בהגן הצוואר."), "כאב באגן הצוואר.")
+        self.assertEqual(convert("ההגירכי"), "אגן הירכיים")
+        self.assertEqual(convert("ן ההגירכי."), "ן אגן הירכיים.")
+        self.assertEqual(convert("הילד שיחק בגן."), "הילד שיחק בגן.")
+        self.assertEqual(convert("הגן סגור היום."), "הגן סגור היום.")
+        self.assertEqual(convert("בגן הילדים."), "בגן הילדים.")
+        self.assertEqual(convert("אגן הירך תקין."), "אגן הירך תקין.")
+        self.assertEqual(convert("אגן הירכיים תקין."), "אגן הירכיים תקין.")
+        from aws_transcribe_stream import _medical_live_glossary_payload
+        live = _medical_live_glossary_payload({
+            'type': 'partial',
+            'text': 'שבר את הירך של הגן ה— הגן הירכי. ההגירכי.',
+        })
+        self.assertEqual(live['text'], 'שבר את אגן הירך ה— אגן הירכיים. אגן הירכיים.')
+
     def test_where_is_the_pain_phrase(self):
         convert = siteapp._apply_medical_term_glossary
         self.assertEqual(convert("איפה הקב"), "איפה הכאב")
@@ -205,6 +267,54 @@ class MedicalTermGlossaryTests(unittest.TestCase):
         self.assertEqual(convert("שורה\nעם הכאב נמשך"), "שורה\nאם הכאב נמשך")
         self.assertEqual(convert("בא עם המטופל."), "בא עם המטופל.")
         self.assertEqual(convert("הכאב עמוק."), "הכאב עמוק.")
+
+    def test_half_duration_stays_words(self):
+        convert = siteapp._apply_medical_term_glossary
+        self.assertEqual(convert("שבועיים וחצי"), "שבועיים וחצי")
+        self.assertEqual(convert("שבוע וחצי"), "שבוע וחצי")
+        self.assertEqual(convert("יומיים וחצי"), "יומיים וחצי")
+        self.assertEqual(convert("חצי שעה"), "חצי שעה")
+        self.assertEqual(convert("שני שבועות וחצי"), "2 שבועות וחצי")
+        self.assertEqual(convert("שלושה וחצי"), "3.5")
+        self.assertEqual(convert("כשנה וחצי"), "כשנה וחצי")
+        self.assertEqual(convert("לפני כשנה וחצי"), "לפני כשנה וחצי")
+        self.assertEqual(convert("כשבועיים וחצי"), "כשבועיים וחצי")
+        self.assertEqual(convert("כחודש וחצי"), "כחודש וחצי")
+        self.assertEqual(convert("לשנה וחצי"), "לשנה וחצי")
+        self.assertEqual(convert("חצי כשנה"), "חצי כשנה")
+        self.assertEqual(convert("שנים וחצי"), "שנים וחצי")
+        self.assertEqual(convert("שלוש שנים וחצי"), "3 שנים וחצי")
+        self.assertEqual(convert("כדור וחצי"), "כדור וחצי")
+        self.assertEqual(convert("חצי כדור"), "0.5 כדור")
+        self.assertEqual(convert("שניים וחצי"), "2.5")
+
+    def test_oblique_view_is_english(self):
+        convert = siteapp._apply_medical_term_glossary
+        plain = lambda text: convert(text).replace("\u202a", "").replace("\u202c", "")
+        self.assertEqual(
+            plain("הפניה לצילום כף יד שמאל בזווית אובליק"),
+            "הפניה לצילום כף יד שמאל בזווית OBLIQUE",
+        )
+        self.assertEqual(plain("צילום אובליק"), "צילום OBLIQUE")
+        self.assertEqual(plain("באובליק"), "ב-OBLIQUE")
+        self.assertEqual(plain("oblique view"), "OBLIQUE view")
+
+    def test_summary_layout_joint_and_followup_spacing(self):
+        convert = lambda text: siteapp._apply_medical_term_glossary(text, summary_layout=True)
+        plain = lambda text: convert(text).replace("\u202a", "").replace("\u202c", "").replace("\u200f", "")
+        joint = plain("המפרק יציב בבדיקת MCPJ 5")
+        self.assertEqual(joint, "המפרק יציב בבדיקת\nMCPJ 5")
+        self.assertEqual(plain("DIPJ – אצבע 5"), "DIPJ – אצבע 5")
+        spaced = plain("לקבוע תור בעוד  שלושה שבועות")
+        self.assertEqual(spaced, "לקבוע תור בעוד 3 שבועות")
+        broken = plain("לקבוע תור בעוד\nשלושה שבועות")
+        self.assertEqual(broken, "לקבוע תור בעוד 3 שבועות")
+        self.assertEqual(plain("בגיל    19"), "בגיל 19")
+        self.assertEqual(plain("16/12/       2026"), "16/12/2026")
+        self.assertEqual(
+            plain("הפניה ל    MRI\n\nהעצמות ו    MRI"),
+            "הפניה ל MRI\nהעצמות ו MRI",
+        )
 
     def test_glossary_and_numbers_apply_together(self):
         out = siteapp._apply_medical_term_glossary("מינון עשרים וחמש, למרוח משכה.")

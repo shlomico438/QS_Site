@@ -1590,6 +1590,7 @@ class TranscribeStreamBridge:
             )
             self._emit({
                 'type': 'resuming',
+                'engine': 'aws',
                 'reason': str(reason or 'rollover'),
                 'language_code': self.language_code,
                 'sample_rate_hz': self.sample_rate_hz,
@@ -1805,6 +1806,7 @@ class TranscribeStreamBridge:
             )
             self._emit({
                 'type': 'starting' if not self._ever_ready else 'resuming',
+                'engine': 'aws',
                 'language_code': self.language_code,
                 'identify_multiple_languages': self.identify_multiple_languages,
                 'language_options': list(self.language_options),
@@ -1922,6 +1924,32 @@ class TranscribeStreamBridge:
         return result_payload
 
 
+def _medical_live_glossary_text(text) -> str:
+    raw = str(text or '')
+    if not raw:
+        return raw
+    try:
+        from siteapp import _apply_medical_term_glossary
+        return _apply_medical_term_glossary(raw)
+    except Exception:
+        logger.debug('medical live glossary failed', exc_info=True)
+        return raw
+
+
+def _medical_live_glossary_payload(payload):
+    """Correct live medical ASR spellings before the browser shows the partial."""
+    if not isinstance(payload, dict):
+        return payload
+    out = dict(payload)
+    for key in ('text', 'transcript', 'speaker_text', 'speaker_transcript'):
+        if out.get(key):
+            out[key] = _medical_live_glossary_text(out.get(key))
+    partials = out.get('partials')
+    if isinstance(partials, list):
+        out['partials'] = [_medical_live_glossary_text(item) for item in partials]
+    return out
+
+
 _SOCKETIO_BRIDGES: dict = {}
 
 
@@ -2017,6 +2045,8 @@ def register_transcribe_socketio_handlers(socketio) -> None:
     from flask import request
 
     def _emit_to_sid(sid: str, payload: dict, *, from_hub: bool = False) -> None:
+        payload = _medical_live_glossary_payload(payload)
+
         def _do() -> None:
             try:
                 socketio.emit('medical_transcribe_event', payload, room=sid)
@@ -2072,10 +2102,12 @@ def register_transcribe_socketio_handlers(socketio) -> None:
                     medical_is_windows_helper_request,
                     medical_plan_capabilities,
                 )
-                caps = medical_plan_capabilities(
-                    (_medical_account_get(_user_id) or {}).get('subscription_plan')
-                )
-                if caps.get('dictateOnly') and not medical_is_windows_helper_request(cfg):
+                plan = str(
+                    (_medical_account_get(_user_id) or {}).get('subscription_plan') or ''
+                ).strip().lower()
+                caps = medical_plan_capabilities(plan)
+                # Pilot, Professional, and Clinic keep live ASR on the website.
+                if plan == 'starter' and caps.get('dictateOnly') and not medical_is_windows_helper_request(cfg):
                     logger.warning(
                         'transcribe socketio rejected sid=%s reason=dictate_only_helper_required',
                         sid,
@@ -2159,7 +2191,7 @@ def register_transcribe_socketio_handlers(socketio) -> None:
         _yield_hub()
         # Polling POST ack carries the latest transcript on the same HTTP
         # response. Do not emit() here — that wakes the GET and drops the sid.
-        return bridge.latest_audio_ack()
+        return _medical_live_glossary_payload(bridge.latest_audio_ack())
 
     @socketio.on('medical_transcribe_pause')
     def on_medical_transcribe_pause():
@@ -2342,7 +2374,7 @@ def register_transcribe_websocket_routes(app: Flask) -> None:
             return jsonify({'ok': False, 'error': 'empty_audio'}), 400
         bridge.handle_audio(chunk)
         _yield_hub()
-        payload = bridge.latest_audio_ack()
+        payload = _medical_live_glossary_payload(bridge.latest_audio_ack())
         if not payload:
             return jsonify({'ok': True}), 200
         return jsonify(payload), 200

@@ -109,7 +109,13 @@ def medical_plan_capabilities(plan: str) -> dict:
 
 
 def medical_is_windows_helper_request(data: Optional[dict] = None) -> bool:
-    """True for the desktop Overlay (header or explicit client field)."""
+    """True for the desktop Overlay.
+
+    Newer helpers send X-QS-Client or client=windows_helper. Installed helpers
+    omit both on REST backup calls, and .NET HttpClient sends neither Origin
+    nor a browser User-Agent. Browsers send Origin. Extension workers can omit
+    Origin, but they identify as Mozilla/Chrome.
+    """
     try:
         header = str(request.headers.get("X-QS-Client") or "").strip().lower()
     except Exception:
@@ -123,15 +129,29 @@ def medical_is_windows_helper_request(data: Optional[dict] = None) -> bool:
         or payload.get("clientSource")
         or ""
     ).strip().lower()
-    return client == "windows_helper"
+    if client == "windows_helper":
+        return True
+    try:
+        origin = str(request.headers.get("Origin") or "").strip()
+        user_agent = str(request.headers.get("User-Agent") or "")
+    except Exception:
+        return False
+    if origin:
+        return False
+    return "Mozilla/" not in user_agent
 
 
 def medical_web_clinical_denied(
     account: Optional[dict],
     data: Optional[dict] = None,
 ) -> Optional[Tuple[Any, int]]:
-    """Block browser/extension clinical workflow for Dictate only; helper stays open."""
+    """Block browser/extension clinical workflow for Dictate only; helper stays open.
+
+    Pilot (trial), Professional, and Clinic keep the full clinical workflow.
+    """
     plan = str((account or {}).get("subscription_plan") or "").strip().lower()
+    if plan != "starter":
+        return None
     caps = medical_plan_capabilities(plan)
     if caps.get("webClinicalWorkflow"):
         return None

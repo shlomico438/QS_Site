@@ -6,7 +6,7 @@ import wave
 from io import BytesIO
 
 import soniox_transcribe as sx
-from soniox_stream import _join_tokens
+from soniox_stream import SonioxStreamBridge, _join_tokens
 
 
 class SonioxGapTests(unittest.TestCase):
@@ -63,6 +63,78 @@ class SonioxGapTests(unittest.TestCase):
         self.assertEqual(final, 'בסדר.')
         self.assertEqual(live, 'אוקיי')
         self.assertEqual(sx.spoken_text('הכול טוב.<end>'), 'הכול טוב.')
+
+    def test_speaker_turns_group_soniox_labels(self):
+        tokens = [
+            {'text': 'שלום ', 'speaker': '1', 'is_final': True},
+            {'text': 'דוקטור.', 'speaker': '1', 'is_final': True},
+            {'text': 'בוקר טוב.', 'speaker': '2', 'is_final': True},
+            {'text': '<end>', 'speaker': '2', 'is_final': True},
+        ]
+        turns = sx.soniox_speaker_turns(tokens)
+        self.assertEqual([turn['speaker'] for turn in turns], ['SPEAKER_00', 'SPEAKER_01'])
+        self.assertEqual(turns[0]['text'], 'שלום דוקטור.')
+        self.assertEqual(
+            sx.soniox_speaker_transcript(tokens, hebrew=True),
+            'דובר 1: שלום דוקטור.\nדובר 2: בוקר טוב.',
+        )
+
+    def test_tokens_without_speaker_stay_unlabeled(self):
+        self.assertEqual(sx.soniox_speaker_turns([{'text': 'שלום'}]), [])
+        self.assertEqual(sx.soniox_speaker_transcript([{'text': 'שלום'}]), '')
+
+    def test_live_partial_keeps_plain_text_and_speaker_lines(self):
+        sent = []
+        bridge = SonioxStreamBridge(send=sent.append)
+        bridge._alive = True
+        bridge._on_message(
+            '{"tokens":['
+            '{"text":"שלום ","speaker":"1","is_final":true},'
+            '{"text":"מה שלומך","speaker":"2","is_final":false}'
+            ']}'
+        )
+        partial = [item for item in sent if item.get('type') == 'partial'][-1]
+        self.assertEqual(partial['text'], 'שלום מה שלומך')
+        self.assertEqual(partial['speaker_text'], 'דובר 1: שלום\nדובר 2: מה שלומך')
+        bridge._finished.set()
+        finished = bridge.finish()
+        self.assertEqual(finished['transcript'], 'שלום מה שלומך')
+        self.assertEqual(finished['speaker_transcript'], 'דובר 1: שלום\nדובר 2: מה שלומך')
+
+    def test_resume_keeps_earlier_speaker_lines(self):
+        bridge = SonioxStreamBridge(send=lambda _payload: None)
+        bridge._alive = True
+        bridge._prefix = ''
+        bridge._on_message(
+            '{"tokens":[{"text":"שלום","speaker":"1","is_final":true}]}'
+        )
+        bridge._commit_for_resume()
+        bridge._on_message(
+            '{"tokens":[{"text":"בוקר טוב","speaker":"1","is_final":true}]}'
+        )
+        self.assertEqual(bridge._full_text().strip(), 'שלוםבוקר טוב')
+        self.assertEqual(
+            bridge._speaker_text(),
+            'דובר 1: שלום\nדובר 1: בוקר טוב',
+        )
+        self.assertEqual(bridge._on_message('{"error_code":408,"error_message":"Request timeout."}'), 'reconnect')
+
+    def test_restart_keeps_committed_speaker_lines(self):
+        from soniox_stream import _committed_prefixes
+        plain, speaker = _committed_prefixes('דובר 1: שלום\nדובר 2: מה שלומך')
+        self.assertEqual(plain, 'שלום מה שלומך')
+        self.assertEqual(speaker, 'דובר 1: שלום\nדובר 2: מה שלומך')
+        bridge = SonioxStreamBridge(send=lambda _payload: None)
+        bridge._alive = True
+        bridge._prefix, bridge._speaker_prefix = _committed_prefixes(speaker)
+        bridge._on_message(
+            '{"tokens":[{"text":"בוקר טוב","speaker":"1","is_final":true}]}'
+        )
+        self.assertEqual(bridge._full_text().strip(), 'שלום מה שלומךבוקר טוב')
+        self.assertEqual(
+            bridge._speaker_text(),
+            'דובר 1: שלום\nדובר 2: מה שלומך\nדובר 1: בוקר טוב',
+        )
 
 
 if __name__ == '__main__':

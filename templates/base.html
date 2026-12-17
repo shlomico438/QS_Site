@@ -389,7 +389,7 @@
                     {% if not (medical_entry | default(false) or request.path.startswith('/medical') or request.path.startswith('/en/medical')) %}
                     <span id="nav-guest-free-tier" class="nav-guest-free-tier">30 דקות תמלול חינם בכל חודש</span>
                     {% endif %}
-                    <a href="{% if qs_is_en %}/en/legal{% else %}/legal{% endif %}" class="nav-utility-link nav-legal-link" data-i18n="footer_legal">{% if qs_is_en %}Terms &amp; Policy{% else %}תנאים ומדיניות{% endif %}</a>
+                    <a href="{% if medical_entry | default(false) or request.path.startswith('/medical') or request.path.startswith('/en/medical') %}{{ '/en/medical/legal' if qs_is_en else '/medical/legal' }}{% else %}{{ '/en/legal' if qs_is_en else '/legal' }}{% endif %}" class="nav-utility-link nav-legal-link" data-i18n="footer_legal">{% if qs_is_en %}Terms &amp; Policy{% else %}תנאים ומדיניות{% endif %}</a>
                 </div>
                 <div class="navbar-utility-end" id="nav-utility-session">
                     <span id="nav-utility-signed-in-host"></span>
@@ -517,7 +517,7 @@
                 <a href="{{ '/en/reviews' if qs_is_en else '/reviews' }}" data-i18n="nav_reviews">{% if qs_is_en %}Reviews{% else %}ביקורות{% endif %}</a>
                 {% endif %}
                 <a href="{{ '/en/medical/contact' if qs_is_en and (medical_entry | default(false) or request.path.startswith('/medical') or request.path.startswith('/en/medical')) else ('/medical/contact' if (medical_entry | default(false) or request.path.startswith('/medical') or request.path.startswith('/en/medical')) else '/contact') }}" data-i18n="nav_contact">{% if qs_is_en %}Contact{% else %}צור קשר{% endif %}</a>
-                <a href="{% if qs_is_en %}/en/legal{% else %}/legal{% endif %}" data-i18n="footer_legal">{% if qs_is_en %}Terms &amp; Policy{% else %}תנאים ומדיניות{% endif %}</a>
+                <a href="{% if medical_entry | default(false) or request.path.startswith('/medical') or request.path.startswith('/en/medical') %}{{ '/en/medical/legal' if qs_is_en else '/medical/legal' }}{% else %}{{ '/en/legal' if qs_is_en else '/legal' }}{% endif %}" data-i18n="footer_legal">{% if qs_is_en %}Terms &amp; Policy{% else %}תנאים ומדיניות{% endif %}</a>
                 <a href="{% if medical_entry | default(false) or request.path.startswith('/medical') or request.path.startswith('/en/medical') %}{{ '/en/medical/accessibility' if qs_is_en else '/medical/accessibility' }}{% else %}{{ '/en/accessibility' if qs_is_en else '/accessibility' }}{% endif %}" data-i18n="footer_accessibility">{% if qs_is_en %}Accessibility statement{% else %}הצהרת נגישות{% endif %}</a>
             </nav>
             <nav class="site-footer-social" aria-label="{% if qs_is_en %}Social and reviews{% else %}רשתות וביקורות{% endif %}">
@@ -695,12 +695,9 @@
                 var path = String(window.location.pathname || '/');
                 if (path === '/en' || path === '/en/' || path.indexOf('/en/') === 0) {
                     urlLocale = 'en';
-                } else if (path === '/he' || path === '/he/' || path.indexOf('/he/') === 0 || path === '/' || path === '') {
+                } else {
                     urlLocale = 'he';
                 }
-                var params = new URLSearchParams(window.location.search || '');
-                var q = (params.get('lang') || '').toLowerCase();
-                if (!urlLocale && (q === 'he' || q === 'en')) urlLocale = q;
             } catch (e) {}
             var locale = urlLocale || localStorage.getItem('locale') || 'he';
             try { localStorage.setItem('locale', locale); } catch (e) {}

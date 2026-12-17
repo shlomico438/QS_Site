@@ -253,11 +253,7 @@ function qsPopulateMedicalStreamLangSelect(select) {
     };
     let uiLocale = 'he';
     try {
-        uiLocale = String(localStorage.getItem('locale') || document.documentElement.lang || 'he')
-            .toLowerCase()
-            .startsWith('en')
-            ? 'en'
-            : 'he';
+        uiLocale = (typeof qsResolveAppLocale === 'function' ? qsResolveAppLocale() : 'he') === 'en' ? 'en' : 'he';
     } catch (_) {}
     const labelFor = (code) => {
         const row = labels[code];
@@ -745,23 +741,10 @@ function qsBuildMedicalContinueTranscriptForGpt() {
 /** UI locale resolver for dictionary-based translations (same keys, he/en values). */
 function qsResolveAppLocale() {
     try {
-        const params = new URLSearchParams(window.location.search || '');
-        const q = String(params.get('lang') || '').toLowerCase().split('-')[0];
-        if (q === 'en' || q === 'he') return q;
-    } catch (_) {}
-    try {
         const path = String(window.location.pathname || '/').replace(/\/+$/, '') || '/';
         if (path === '/en' || path.startsWith('/en/')) return 'en';
-        if (path === '/he' || path.startsWith('/he/') || path === '/') return 'he';
+        return 'he';
     } catch (_) {}
-    const win = String(window.currentLocale || '').toLowerCase().split('-')[0];
-    const dom = String((document.documentElement && document.documentElement.lang) || '').toLowerCase().split('-')[0];
-    if (win === 'en' || win === 'he') return win;
-    try {
-        const stored = String(localStorage.getItem('locale') || '').toLowerCase().split('-')[0];
-        if (stored === 'en' || stored === 'he') return stored;
-    } catch (_) {}
-    if (dom === 'en' || dom === 'he') return dom;
     return 'he';
 }
 window.qsResolveAppLocale = qsResolveAppLocale;
@@ -2371,8 +2354,7 @@ window.qsMedicalSyncUpdateCardUi = qsMedicalSyncUpdateCardUi;
 function qsMedicalIsDictateOnly(account) {
     const a = account || window.__QS_MEDICAL_ACCOUNT;
     if (!a) return false;
-    if (a.dictateOnly === true) return true;
-    if (a.webClinicalWorkflow === false) return true;
+    // Pilot, Professional, and Clinic keep the web clinic workspace.
     return String(a.subscriptionPlan || '').trim().toLowerCase() === 'starter';
 }
 window.qsMedicalIsDictateOnly = qsMedicalIsDictateOnly;
@@ -8526,6 +8508,25 @@ function qsSpeakerRenameHint() {
     return 'לחץ כדי לשנות את השם';
 }
 
+function qsMedicalSpeakerTextFromStream(payload) {
+    if (!payload || typeof payload !== 'object') return '';
+    const ready = String(payload.speaker_text || payload.speaker_transcript || '').trim();
+    const segments = Array.isArray(payload.segments) ? payload.segments : [];
+    if (!segments.length) return ready;
+    const lines = [];
+    segments.forEach((seg) => {
+        const text = String((seg && seg.text) || '').trim();
+        if (!text) return;
+        const label = typeof formatSpeaker === 'function'
+            ? String(formatSpeaker((seg && seg.speaker) || 'SPEAKER_00') || '').trim()
+            : '';
+        lines.push(label ? `${label}: ${text}` : text);
+    });
+    const built = lines.join('\n').trim();
+    if (ready && built && ready.endsWith(built)) return ready;
+    return built || ready;
+}
+
 const formatSpeaker = (raw) => {
     if (!raw) return "דובר לא ידוע";
     const id = String(raw).trim();
@@ -12603,15 +12604,26 @@ function qsJoinAgeGenderOneLine(text) {
     return String(text || '').replace(/^(בן|בת)[ \t]*\n[ \t]*(\d{1,3})[ \t]*,?[ \t]*$/gm, '$1 $2');
 }
 
+/** One space between words, compact dates, and no blank line between summary rows. */
+function qsTightenMedicalSummarySpacing(text) {
+    let raw = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '');
+    if (!raw) return raw;
+    raw = raw.replace(/(\d{1,2})\s*[./-]\s*(\d{1,2})\s*[./-]\s*(\d{2,4})/g, '$1/$2/$3');
+    return raw
+        .split('\n')
+        .map((line) => line.replace(/[ \t\u00a0]+/g, ' ').trim())
+        .filter(Boolean)
+        .join('\n');
+}
+
 /** Wrap Latin+number spans (PIPJ 10) in LRE…PDF so RTL fields do not show PIP, 10. */
 function qsProtectLtrLatinNumberSpans(text) {
-    const raw = String(text || '');
+    const raw = String(text || '').replace(/[\u200e\u202a-\u202e\u2066-\u2069]/g, '');
     if (!/[\u0590-\u05FF]/.test(raw) || !/[A-Za-z]/.test(raw)) return raw;
     return raw.replace(
-        /[A-Za-z][A-Za-z0-9]*(?:[\s,.;:+/\-]*[A-Za-z0-9]+)*|\d+(?:[./]\d+)?(?:[\s,.;:+/\-]*[A-Za-z][A-Za-z0-9]*)*/g,
+        /[A-Za-z][A-Za-z0-9]*(?:[ \t,.;:+/\-]*[A-Za-z0-9]+)*|\d+(?:[./]\d+)?(?:[ \t,.;:+/\-]*[A-Za-z][A-Za-z0-9]*)*/g,
         (chunk) => {
-            if (!chunk || chunk.includes('\u202A') || chunk.includes('\u200e')) return chunk;
-            if (!/[A-Za-z]/.test(chunk)) return chunk;
+            if (!chunk || chunk.includes('\n') || !/[A-Za-z]/.test(chunk)) return chunk;
             return `\u202A${chunk}\u202C`;
         }
     );
@@ -12673,6 +12685,113 @@ function qsStripDuplicateInlineDiagnosis(text, diagnosisValues, force) {
         .trim();
 }
 
+function qsDiagnosisLinePlain(line) {
+    return String(line || '').replace(/[\u200e\u200f\u202a-\u202e]/g, '').trim();
+}
+
+function qsDiagnosisLabelMatch(line) {
+    return /^\s*:?\s*(?:DIAGNOSIS|DIGNOSIS)\s*[:.]?\s*(.*)$/i.exec(qsDiagnosisLinePlain(line));
+}
+
+function qsDiagnosisBlocks(text) {
+    const lines = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+    const blocks = [];
+    let i = 0;
+    while (i < lines.length) {
+        const match = qsDiagnosisLabelMatch(lines[i]);
+        if (!match) {
+            i += 1;
+            continue;
+        }
+        const start = i;
+        const parts = [];
+        const rest = String(match[1] || '').trim();
+        if (rest) parts.push(rest);
+        i += 1;
+        while (i < lines.length) {
+            const nxt = qsDiagnosisLinePlain(lines[i]);
+            if (!nxt) break;
+            if (qsDiagnosisLabelMatch(nxt)) break;
+            if (/[\u0590-\u05FF]/.test(nxt) || nxt.startsWith('**')) break;
+            parts.push(nxt);
+            i += 1;
+        }
+        blocks.push({ start, end: i, value: parts.join(' ').trim() });
+    }
+    return blocks;
+}
+
+function qsRenderDiagnosisBlock(value) {
+    const body = String(value || '').replace(/\s+/g, ' ').trim().replace(/^[.\s]+|[.\s]+$/g, '');
+    return body ? `DIAGNOSIS: ${body}` : 'DIAGNOSIS:';
+}
+
+function qsCollapseDuplicateDiagnosisBlocks(text) {
+    const raw = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    if (!raw.trim()) return raw;
+    const lines = raw.split('\n');
+    const blocks = qsDiagnosisBlocks(raw);
+    if (!blocks.length) return raw.trim();
+    if (blocks.length === 1) {
+        if (blocks[0].value) lines.splice(blocks[0].start, blocks[0].end - blocks[0].start, qsRenderDiagnosisBlock(blocks[0].value));
+        return lines.join('\n').trim();
+    }
+    const kept = [];
+    const drop = new Set();
+    blocks.forEach((block) => {
+        if (block.value && kept.some((prev) => qsDiagnosisValuesOverlap(block.value, prev))) {
+            for (let idx = block.start; idx < block.end; idx += 1) drop.add(idx);
+            return;
+        }
+        if (block.value) kept.push(block.value);
+        const span = block.end - block.start;
+        lines.splice(block.start, span, qsRenderDiagnosisBlock(block.value), ...Array(Math.max(0, span - 1)).fill(''));
+    });
+    return lines.filter((_, idx) => !drop.has(idx)).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function qsDropDiagnosisBlocksMatching(text, values) {
+    const raw = String(text || '');
+    if (!raw.trim() || !values || !values.length) return raw;
+    const lines = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+    const drop = new Set();
+    qsDiagnosisBlocks(raw).forEach((block) => {
+        if (block.value && values.some((prev) => qsDiagnosisValuesOverlap(block.value, prev))) {
+            for (let idx = block.start; idx < block.end; idx += 1) drop.add(idx);
+        }
+    });
+    if (!drop.size) return raw;
+    return lines.filter((_, idx) => !drop.has(idx)).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function qsDedupeDiagnosisBlocksAcrossFields(fmt) {
+    if (!fmt || typeof fmt !== 'object') return fmt;
+    if (fmt.medical_chief_complaint != null) {
+        fmt.medical_chief_complaint = qsCollapseDuplicateDiagnosisBlocks(fmt.medical_chief_complaint);
+    }
+    if (fmt.medical_examination_transcript != null) {
+        fmt.medical_examination_transcript = qsCollapseDuplicateDiagnosisBlocks(fmt.medical_examination_transcript);
+    }
+    if (fmt.medical_patient_recommendations != null) {
+        fmt.medical_patient_recommendations = qsCollapseDuplicateDiagnosisBlocks(fmt.medical_patient_recommendations);
+    }
+    const chiefVals = qsDiagnosisBlocks(fmt.medical_chief_complaint).map((block) => block.value).filter(Boolean);
+    if (chiefVals.length) {
+        if (fmt.medical_examination_transcript != null) {
+            fmt.medical_examination_transcript = qsDropDiagnosisBlocksMatching(fmt.medical_examination_transcript, chiefVals);
+        }
+        if (fmt.medical_patient_recommendations != null) {
+            fmt.medical_patient_recommendations = qsDropDiagnosisBlocksMatching(fmt.medical_patient_recommendations, chiefVals);
+        }
+    } else {
+        const examVals = qsDiagnosisBlocks(fmt.medical_examination_transcript).map((block) => block.value).filter(Boolean);
+        if (examVals.length && fmt.medical_patient_recommendations != null) {
+            fmt.medical_patient_recommendations = qsDropDiagnosisBlocksMatching(fmt.medical_patient_recommendations, examVals);
+        }
+    }
+    return fmt;
+}
+
 function qsDedupeNarrativeDiagnosisVsBlock(fmt) {
     if (!fmt || typeof fmt !== 'object') return fmt;
     const blob = [
@@ -12695,7 +12814,7 @@ function qsDedupeNarrativeDiagnosisVsBlock(fmt) {
     if (Array.isArray(fmt.key_points)) {
         fmt.key_points = fmt.key_points.map((p) => qsStripDuplicateInlineDiagnosis(p, dxVals, true));
     }
-    return fmt;
+    return qsDedupeDiagnosisBlocksAcrossFields(fmt);
 }
 
 /** Section title alone (optional colon) that may sit above a letterhead date line. */
@@ -12940,7 +13059,7 @@ function qsMedicalSummaryPatientHeadingHtml(esc, fmt) {
     const dateLine = dateDisplay
         ? `<div class="medical-summary-visit-date" contenteditable="false">` +
           `<span class="medical-summary-visit-date-label">${esc(dateLabel)}:</span> ` +
-          `<span class="medical-summary-visit-date-value">${esc(dateDisplay)}</span>` +
+          `<span class="medical-summary-visit-date-value" dir="ltr">${esc(dateDisplay)}</span>` +
           `</div>`
         : '';
     const idLine = idNumber
@@ -13841,6 +13960,7 @@ function _medicalSummaryFieldBody(text, sectionKey) {
     }
     t = qsStripLeadingPatientIdentityHeader(harvested.text);
     t = qsProtectLtrLatinNumberSpans(qsNormalizeDiagnosisLabelColon(qsJoinAgeGenderOneLine(t)));
+    t = qsTightenMedicalSummarySpacing(t);
     if (sectionKey === 'exam') t = _stripLeadingMedicalExamLegacyPrefix(t);
     return t;
 }
@@ -17794,14 +17914,16 @@ window.downloadFile = async function(type, bypassUser = null, options = {}) {
                     };
                     if (window._medicalPersonalTemplateActive) {
                         const headings = Array.isArray(window._medicalTemplateHeadings) ? window._medicalTemplateHeadings : [];
-                        const note = _qsApplyDoctorTemplateHeadings(
-                            [payload.mc, payload.me, payload.mr].filter((part) => {
-                                const t = String(part || '').trim().replace(/\.+$/u, '').trim();
-                                return t && t !== 'לא צוין' && t.toLowerCase() !== 'not specified';
-                            }).join('\n\n'),
-                            headings
+                        const note = qsCollapseDuplicateDiagnosisBlocks(
+                            _qsApplyDoctorTemplateHeadings(
+                                [payload.mc, payload.me, payload.mr].filter((part) => {
+                                    const t = String(part || '').trim().replace(/\.+$/u, '').trim();
+                                    return t && t !== 'לא צוין' && t.toLowerCase() !== 'not specified';
+                                }).join('\n'),
+                                headings
+                            )
                         );
-                        return withPatient(note);
+                        return withPatient(qsTightenMedicalSummarySpacing(note));
                     }
                     const lines = [];
                     lines.push(`${_medicalSummarySectionLabel('chief')}:`);
@@ -24071,6 +24193,15 @@ document.addEventListener('DOMContentLoaded', () => {
         // AWS rewrites earlier words; that is a replacement, not a second transcript.
         // Never join with blank lines — that spawned duplicate live boxes.
         if (kept.startsWith(next)) return kept;
+        // A restarted Soniox session can send only the speech after the restart.
+        // Keep the longer live transcript and append that new tail.
+        if (
+            kept.length >= next.length + 40
+            && !next.includes(kept.slice(0, Math.min(32, kept.length)))
+        ) {
+            if (kept.endsWith(next) || kept.includes(`\n${next}`) || kept.includes(` ${next}`)) return kept;
+            return `${kept}\n${next}`.trim();
+        }
         if (next.length >= 24) return next;
         return kept;
     }
@@ -24672,7 +24803,7 @@ document.addEventListener('DOMContentLoaded', () => {
             accessToken: '',
             guestTry: false,
             committedTranscript: transcriptPrefix,
-            onPartial: (t) => {
+            onPartial: (t, msg) => {
                 // Server already prefixes committed text after reconnect. Do not
                 // prepend it again here — that duplicated the live transcript.
                 renderMedicalLiveStreamTranscript(t);
@@ -24883,6 +25014,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (pcm) gapBody.pcm_base64 = pcm;
             // File/offline recovery: Soniox (same as Windows helper / live website).
             gapBody.engine = 'soniox';
+            gapBody.speaker_diarization = false;
             console.info('[medical] gap fill request', {
                 pcmBytes: pcm ? Math.floor(pcm.length * 3 / 4) : 0,
                 gaps: unfilled.length,
@@ -24906,15 +25038,17 @@ document.addEventListener('DOMContentLoaded', () => {
                 throw new Error(data.message || data.error || `HTTP ${res.status}`);
             }
             const stitched = String(data.transcript || '').trim();
+            const shown = stitched;
             console.info('[medical] gap fill response', {
                 ok: !!data.ok,
-                chars: stitched.length,
+                chars: shown.length,
+                speakers: false,
                 statuses: (data.gaps || []).map((g) => g && g.status),
             });
-            if (stitched) {
+            if (shown) {
                 qsApplyMedicalGapStitchedTranscript(stitched, data.gaps || unfilled);
                 if (!pending.streamResult) pending.streamResult = {};
-                pending.streamResult.transcript = stitched;
+                pending.streamResult.transcript = shown;
                 pending.streamResult.gaps = data.gaps || unfilled;
             } else {
                 qsMarkMedicalGapsFailed(unfilled);
@@ -32552,7 +32686,7 @@ function _medicalSummarySubheadCopyHtml(title, esc, isFirst) {
 function _formatMedicalSummaryBodyHtml(text, esc, emptyFallback, opts) {
     const options = opts && typeof opts === 'object' ? opts : {};
     const skipFirstIfMatches = String(options.skipFirstHeadingIfMatches || '').trim().toLowerCase();
-    const raw = String(text || '').replace(/\r\n/g, '\n');
+    const raw = qsTightenMedicalSummarySpacing(String(text || '').replace(/\r\n/g, '\n'));
     if (!raw.trim()) return esc(emptyFallback || '');
     const lines = raw.split('\n');
     const parts = [];
@@ -32571,7 +32705,9 @@ function _formatMedicalSummaryBodyHtml(text, esc, emptyFallback, opts) {
         parts.push(
             (() => {
                 const plain = String(chunk || '').replace(/[\u200e\u200f\u202a-\u202e]/g, '');
-                const dir = /^\s*:?\s*DIAGNOSIS\b/i.test(plain) ? 'ltr' : 'auto';
+                const locale = String(typeof qsResolveAppLocale === 'function' ? qsResolveAppLocale() : (window.currentLocale || 'he')).toLowerCase();
+                const hebrewSummary = locale.startsWith('he') || locale.startsWith('ar');
+                const dir = /^\s*:?\s*DIAGNOSIS\b/i.test(plain) ? 'ltr' : (hebrewSummary ? 'rtl' : 'ltr');
                 return `<textarea class="medical-summary-body-text qs-medical-summary-field" spellcheck="true" rows="1" dir="${dir}">${esc(chunk)}</textarea>`;
             })()
         );
@@ -33529,7 +33665,9 @@ function renderTranscriptFromCues(cues) {
             const rec = _medicalSummaryFieldBody(fmtNamed.medical_patient_recommendations, 'rec');
             const personalHeadings = Array.isArray(window._medicalTemplateHeadings) ? window._medicalTemplateHeadings : [];
             const personalNote = window._medicalPersonalTemplateActive
-                ? _qsApplyDoctorTemplateHeadings([chief, exam, rec].filter(Boolean).join('\n\n'), personalHeadings)
+                ? qsCollapseDuplicateDiagnosisBlocks(
+                    _qsApplyDoctorTemplateHeadings([chief, exam, rec].filter(Boolean).join('\n'), personalHeadings)
+                )
                 : '';
             const chiefLabel = _medicalSummarySectionLabel('chief');
             const examLabel = _medicalSummarySectionLabel('exam');
@@ -33577,7 +33715,7 @@ function renderTranscriptFromCues(cues) {
             const overview = String(fmtNamed.overview || '').trim();
             const points = Array.isArray(fmtNamed.key_points) ? fmtNamed.key_points.map((p) => String(p || '').trim()).filter(Boolean) : [];
             const pointsHtml = points.length
-                ? `<textarea id="medical-summary-points" class="medical-summary-body-text qs-medical-summary-field" spellcheck="true" rows="1" dir="auto">${esc(points.join('\n'))}</textarea>`
+                ? `<textarea id="medical-summary-points" class="medical-summary-body-text qs-medical-summary-field" spellcheck="true" rows="1" dir="${summaryDirection}">${esc(points.join('\n'))}</textarea>`
                 : `<div id="medical-summary-empty" style="color:#6b7280;">${esc(emptyMsg)}</div>`;
             const overviewLabel = _medicalText('medical_summary_overview', 'Overview');
             const keyPointsLabel = _medicalText('medical_summary_key_points', 'Key points');
@@ -33585,7 +33723,7 @@ function renderTranscriptFromCues(cues) {
             <div id="medical-summary-content" style="direction:${summaryDirection}; text-align:${summaryAlign}; line-height:1.72;" contenteditable="false">
                 ${patientHeadHtml}
                 ${_medicalSummarySectionHeadHtml(overviewLabel, 'overview', esc)}
-                <div id="medical-summary-overview" data-medical-section="overview"><textarea class="medical-summary-body-text qs-medical-summary-field" spellcheck="true" rows="1" dir="auto">${esc(overview || emptyMsg)}</textarea></div>
+                <div id="medical-summary-overview" data-medical-section="overview"><textarea class="medical-summary-body-text qs-medical-summary-field" spellcheck="true" rows="1" dir="${summaryDirection}">${esc(overview || emptyMsg)}</textarea></div>
                 ${_medicalSummarySectionHeadHtml(keyPointsLabel, 'points', esc)}
                 <div id="medical-summary-points-wrap" data-medical-section="points">${pointsHtml}</div>
             </div>

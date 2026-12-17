@@ -9480,6 +9480,11 @@ html[lang="en"] .medical-summary-section-title {
 .medical-summary-visit-date-value {
   font-weight: 400;
 }
+.medical-summary-visit-date-value,
+.medical-summary-patient-id-value {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
 .medical-summary-visit-date,
 .medical-summary-patient-id {
   margin-top: 4px;
@@ -9581,7 +9586,9 @@ textarea.medical-summary-body-text.qs-medical-summary-field {
   color: inherit;
   font: inherit;
   line-height: 1.72;
-  text-align: start;
+  text-align: right;
+  direction: rtl;
+  unicode-bidi: isolate;
   white-space: pre-wrap;
   cursor: text;
   pointer-events: auto;
@@ -9591,6 +9598,11 @@ textarea.medical-summary-body-text.qs-medical-summary-field {
 textarea.medical-summary-body-text.qs-medical-summary-field:focus {
   outline: none;
   background: #f8fafc;
+}
+textarea.medical-summary-body-text.qs-medical-summary-field[dir="ltr"] {
+  direction: ltr;
+  text-align: left;
+  unicode-bidi: isolate;
 }
 #transcript-window.qs-medical-summary-editable,
 #transcript-window.qs-medical-summary-editable textarea.qs-medical-summary-field {
@@ -10321,6 +10333,9 @@ textarea:focus:not(:focus-visible) {
 }
 .legal-statement li {
     margin-bottom: 0.45rem;
+}
+.legal-statement a {
+    color: #1d4ed8;
 }
 .a11y-statement h1 {
     margin: 0 0 8px;

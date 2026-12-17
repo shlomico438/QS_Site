@@ -8,14 +8,43 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
+import time
 
-from soniox_transcribe import soniox_api_key, spoken_text
+from soniox_transcribe import (
+    soniox_api_key,
+    soniox_speaker_transcript,
+    soniox_speaker_turns,
+    spoken_text,
+)
 
 logger = logging.getLogger(__name__)
 
 SONIOX_WS_URL = 'wss://stt-rt.soniox.com/transcribe-websocket'
 SONIOX_RT_MODEL = 'stt-rt-v6'
+# Soniox closes a live stream after 20s with no client message. Ping earlier than that.
+SONIOX_PING_SEC = 5.0
+SONIOX_RECONNECT_LIMIT = 4
+
+
+_SPEAKER_LINE_RE = re.compile(r'^(?:דובר|Speaker)\s+\S+\s*:\s*(.*)$', re.IGNORECASE)
+
+
+def _committed_prefixes(committed: str) -> tuple[str, str]:
+    """Split a visible live transcript into plain prefix and speaker prefix."""
+    raw = str(committed or '').strip()
+    if not raw:
+        return '', ''
+    plain_lines = []
+    for line in raw.splitlines():
+        piece = line.strip()
+        if not piece:
+            continue
+        match = _SPEAKER_LINE_RE.match(piece)
+        plain_lines.append((match.group(1) if match else piece).strip())
+    plain = ' '.join(part for part in plain_lines if part).strip()
+    return plain or raw, raw
 
 
 def _join_tokens(tokens) -> tuple[str, str]:
@@ -43,6 +72,17 @@ class SonioxStreamBridge:
         self._prefix = ''
         self._final_text = ''
         self._live_tail = ''
+        self._final_tokens = []
+        self._live_tokens = []
+        self._speaker_hebrew = True
+        self._speaker_prefix = ''
+        self._key = ''
+        self._hints = ['he']
+        self._identify = False
+        self._reconnects = 0
+        self._last_rx = 0.0
+        self._ping_sent_at = 0.0
+        self._ping_id = 0
         self._pending = bytearray()
         self._ws = None
         self._send_lock = threading.Lock()
@@ -67,7 +107,16 @@ class SonioxStreamBridge:
         except (TypeError, ValueError):
             rate = 16000
         self._sample_rate = 16000 if rate != 16000 else rate
-        self._prefix = str(cfg.get('committed_transcript') or cfg.get('transcript_prefix') or '').strip()
+        committed = str(cfg.get('committed_transcript') or cfg.get('transcript_prefix') or '').strip()
+        if committed:
+            try:
+                from siteapp import _apply_medical_term_glossary
+                committed = _apply_medical_term_glossary(committed)
+            except Exception:
+                logger.debug('soniox committed glossary failed', exc_info=True)
+        self._prefix, self._speaker_prefix = _committed_prefixes(committed)
+        if committed:
+            logger.info('soniox live %s: seeded committed_len=%d', self._log_label, len(committed))
         key = soniox_api_key()
         if not key:
             self._fail('soniox_not_configured', 'SONIOX_API_KEY is not set')
@@ -82,6 +131,10 @@ class SonioxStreamBridge:
             hints = ['he', 'en']
         else:
             hints = ['en'] if lang.lower().startswith('en') else ['he']
+        self._speaker_hebrew = not lang.lower().startswith('en')
+        self._key = key
+        self._hints = list(hints)
+        self._identify = identify
         self._emit({
             'type': 'starting',
             'engine': 'soniox',
@@ -91,7 +144,7 @@ class SonioxStreamBridge:
         })
         from aws_transcribe_stream import _start_real_os_thread
         try:
-            _start_real_os_thread(lambda: self._run(key, hints, identify), 'soniox-live')
+            _start_real_os_thread(self._run, 'soniox-live')
         except Exception:
             logger.exception('soniox live thread failed to start')
             self._fail('soniox_connect_failed', 'Could not start the Soniox live session')
@@ -125,6 +178,7 @@ class SonioxStreamBridge:
             self._end_stream(self._ws)
         self._finished.wait(4.0)
         text = self._full_text().strip()
+        speaker_text = self._speaker_text()
         if self._error and not text:
             return {
                 'type': 'error',
@@ -133,7 +187,7 @@ class SonioxStreamBridge:
                 'source': 'live',
                 'transcript': '',
             }
-        return {
+        payload = {
             'type': 'transcript',
             'transcript': text,
             'text': text,
@@ -141,22 +195,58 @@ class SonioxStreamBridge:
             'source': 'live',
             'error': None,
         }
+        if speaker_text:
+            payload['speaker_transcript'] = speaker_text
+            payload['speaker_text'] = speaker_text
+            payload['segments'] = self._speaker_segments()
+        return payload
 
     def latest_audio_ack(self):
         text = self._full_text().strip()
         if not text:
             return None
-        return {
+        payload = {
             'type': 'partial',
             'text': text,
             'transcript': text,
             'engine': 'soniox',
             'source': 'live',
         }
+        speaker_text = self._speaker_text()
+        if speaker_text:
+            payload['speaker_text'] = speaker_text
+            payload['segments'] = self._speaker_segments()
+        return payload
 
     def _full_text(self) -> str:
         parts = [self._prefix, self._final_text, self._live_tail]
         return ''.join(part for part in parts if part)
+
+    def _speaker_segments(self) -> list:
+        return soniox_speaker_turns(list(self._final_tokens) + list(self._live_tokens))
+
+    def _speaker_text(self) -> str:
+        labeled = soniox_speaker_transcript(
+            list(self._final_tokens) + list(self._live_tokens),
+            hebrew=self._speaker_hebrew,
+        )
+        parts = [str(self._speaker_prefix or '').strip(), labeled]
+        return '\n'.join(part for part in parts if part)
+
+    def _commit_for_resume(self) -> None:
+        """Keep the text already shown, then start the next Soniox socket clean."""
+        plain = self._full_text().strip()
+        speaker = self._speaker_text()
+        if plain:
+            self._prefix = plain
+        if speaker:
+            self._speaker_prefix = speaker
+        self._final_text = ''
+        self._live_tail = ''
+        self._final_tokens = []
+        self._live_tokens = []
+        self._last_partial_text = ''
+        self._ready = False
 
     def _emit(self, payload: dict) -> None:
         if not self._alive and payload.get('type') not in ('error', 'transcript'):
@@ -197,6 +287,7 @@ class SonioxStreamBridge:
             self._last_audio_peak = peak
 
     def _send_audio(self, data: bytes) -> None:
+        dropped = None
         with self._send_lock:
             ws = self._ws
             if ws is None:
@@ -205,7 +296,15 @@ class SonioxStreamBridge:
             try:
                 ws.send(data, opcode=2)
             except Exception:
-                self._fail('soniox_send_failed', 'The live Soniox connection dropped')
+                logger.warning('soniox live %s: audio send failed', self._log_label)
+                self._ready = False
+                dropped = ws
+                self._ws = None
+        if dropped is not None:
+            try:
+                dropped.close()
+            except Exception:
+                pass
 
     def _close_ws(self) -> None:
         with self._send_lock:
@@ -218,53 +317,115 @@ class SonioxStreamBridge:
         except Exception:
             pass
 
-    def _run(self, key: str, hints: list, identify: bool = False) -> None:
+    def _run(self) -> None:
         try:
-            import websocket
+            import websocket  # noqa: F401
         except Exception:
             self._fail('soniox_client_missing', 'The websocket client is not installed')
+            self._finished.set()
             return
+        resumed = False
+        try:
+            while self._alive and not self._stop.is_set():
+                if not self._open_session(resumed):
+                    if self._stop.is_set() or not self._alive:
+                        break
+                    if not self._schedule_reconnect('soniox_connect_failed'):
+                        return
+                    resumed = True
+                    continue
+                self._read_loop(self._ws)
+                self._ready = False
+                self._close_ws()
+                if self._stop.is_set() or not self._alive:
+                    break
+                if not self._schedule_reconnect('soniox_disconnected'):
+                    return
+                resumed = True
+        finally:
+            self._finished.set()
+            self._close_ws()
+
+    def _open_session(self, resumed: bool) -> bool:
+        import websocket
         try:
             ws = websocket.create_connection(
                 SONIOX_WS_URL,
-                header=['Authorization: Bearer ' + key],
+                header=['Authorization: Bearer ' + self._key],
                 timeout=5,
             )
         except Exception:
             logger.warning('soniox websocket connect failed', exc_info=True)
-            self._fail('soniox_connect_failed', 'Could not open the Soniox live session')
-            return
+            return False
         self._ws = ws
         start = {
             'model': SONIOX_RT_MODEL,
             'audio_format': 'pcm_s16le',
             'sample_rate': self._sample_rate,
             'num_channels': 1,
-            'language_hints': list(hints or ['he']),
-            'enable_language_identification': bool(identify),
+            'language_hints': list(self._hints or ['he']),
+            'enable_language_identification': bool(self._identify),
             'enable_endpoint_detection': True,
+            'enable_speaker_diarization': False,
         }
         try:
             with self._send_lock:
                 ws.send(json.dumps(start))
         except Exception:
-            self._fail('soniox_connect_failed', 'Could not start the Soniox live session')
+            logger.warning('soniox start message failed', exc_info=True)
             self._close_ws()
-            return
+            return False
         self._ready = True
-        self._emit({'type': 'ready', 'engine': 'soniox', 'source': 'live'})
+        self._last_rx = time.monotonic()
+        self._ping_sent_at = 0.0
+        self._emit({
+            'type': 'ready',
+            'engine': 'soniox',
+            'source': 'live',
+            'resumed': bool(resumed),
+        })
         if self._pending:
             pending = bytes(self._pending)
             self._pending.clear()
             self._send_audio(pending)
-        try:
-            self._read_loop(ws)
-        finally:
-            self._finished.set()
-            self._close_ws()
+        return True
+
+    def _schedule_reconnect(self, reason: str) -> bool:
+        self._reconnects += 1
+        if self._reconnects > SONIOX_RECONNECT_LIMIT:
+            self._fail(reason, 'The live Soniox connection closed')
+            return False
+        self._commit_for_resume()
+        logger.warning(
+            'soniox live %s: %s, reconnecting (%s/%s)',
+            self._log_label,
+            reason,
+            self._reconnects,
+            SONIOX_RECONNECT_LIMIT,
+        )
+        self._emit({
+            'type': 'resuming',
+            'engine': 'soniox',
+            'source': 'live',
+            'reason': reason,
+        })
+        time.sleep(min(0.4 * self._reconnects, 1.5))
+        return self._alive and not self._stop.is_set()
 
     def _read_loop(self, ws) -> None:
+        last_ping = time.monotonic()
         while self._alive and not self._stop.is_set():
+            now = time.monotonic()
+            if now - last_ping >= SONIOX_PING_SEC:
+                self._ping(ws)
+                last_ping = now
+            if (
+                self._ping_sent_at
+                and now - self._ping_sent_at >= SONIOX_PING_SEC
+                and now - self._last_rx >= SONIOX_PING_SEC
+            ):
+                logger.warning('soniox live %s: no reply after ping', self._log_label)
+                return
             try:
                 message = ws.recv()
             except Exception as exc:
@@ -272,32 +433,42 @@ class SonioxStreamBridge:
                     break
                 name = type(exc).__name__
                 if 'Timeout' in name:
-                    self._ping(ws)
                     continue
-                self._fail('soniox_disconnected', 'The live Soniox connection closed')
+                logger.warning('soniox live %s: socket closed (%s)', self._log_label, name)
                 return
             if message is None:
-                break
+                return
+            self._last_rx = time.monotonic()
+            self._ping_sent_at = 0.0
+            self._reconnects = 0
             if isinstance(message, (bytes, bytearray)):
                 continue
-            self._on_message(str(message))
-        self._end_stream(ws)
-        deadline_spins = 0
-        while deadline_spins < 8:
-            try:
-                message = ws.recv()
-            except Exception:
+            outcome = self._on_message(str(message))
+            if outcome == 'reconnect':
+                return
+            if outcome:
                 break
-            if isinstance(message, str) and self._on_message(message):
-                break
-            deadline_spins += 1
+        if self._stop.is_set() or not self._alive:
+            self._end_stream(ws)
+            deadline_spins = 0
+            while deadline_spins < 8:
+                try:
+                    message = ws.recv()
+                except Exception:
+                    break
+                if isinstance(message, str) and self._on_message(message):
+                    break
+                deadline_spins += 1
 
     def _ping(self, ws) -> None:
+        self._ping_id += 1
         with self._send_lock:
             try:
-                ws.send(json.dumps({'type': 'ping', 'id': 1}))
+                ws.send(json.dumps({'type': 'ping', 'id': self._ping_id}))
+                if not self._ping_sent_at:
+                    self._ping_sent_at = time.monotonic()
             except Exception:
-                pass
+                logger.warning('soniox live %s: ping failed', self._log_label)
 
     def _end_stream(self, ws) -> None:
         with self._send_lock:
@@ -306,7 +477,7 @@ class SonioxStreamBridge:
             except Exception:
                 pass
 
-    def _on_message(self, raw: str) -> bool:
+    def _on_message(self, raw: str):
         try:
             data = json.loads(raw)
         except Exception:
@@ -314,24 +485,43 @@ class SonioxStreamBridge:
         if not isinstance(data, dict):
             return False
         if data.get('error_code') or data.get('error_message'):
+            code = str(data.get('error_code') or '')
+            message = str(data.get('error_message') or '')
+            if code in ('408', 'request_timeout') or 'timeout' in message.lower():
+                logger.warning('soniox live %s: idle timeout, reconnecting', self._log_label)
+                return 'reconnect'
             self._fail('soniox_error', 'Soniox rejected the live session')
             return True
         kind = str(data.get('type') or '')
         if kind in ('pong', 'ping'):
             return False
-        final_piece, live_tail = _join_tokens(data.get('tokens') or [])
+        tokens = data.get('tokens') or []
+        final_piece, live_tail = _join_tokens(tokens)
         if final_piece:
             self._final_text += final_piece
         if 'tokens' in data:
             self._live_tail = live_tail
+            for token in tokens:
+                if isinstance(token, dict) and token.get('is_final'):
+                    self._final_tokens.append(token)
+            self._live_tokens = [
+                token for token in tokens
+                if isinstance(token, dict) and not token.get('is_final')
+            ]
         text = self._full_text().strip()
-        if text and text != self._last_partial_text:
-            self._last_partial_text = text
-            self._emit({
+        speaker_text = self._speaker_text()
+        signature = text + '\n' + speaker_text
+        if text and signature != self._last_partial_text:
+            self._last_partial_text = signature
+            payload = {
                 'type': 'partial',
                 'text': text,
                 'transcript': text,
                 'engine': 'soniox',
                 'source': 'live',
-            })
+            }
+            if speaker_text:
+                payload['speaker_text'] = speaker_text
+                payload['segments'] = self._speaker_segments()
+            self._emit(payload)
         return bool(data.get('finished'))

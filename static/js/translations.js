@@ -1484,24 +1484,9 @@ window.translations = {
 
 function resolveLocale() {
     try {
-        const params = new URLSearchParams(window.location.search || '');
-        const q = String(params.get('lang') || '').toLowerCase().split('-')[0];
-        if (window.translations[q]) return q;
-    } catch (_) {}
-    try {
         const path = String(window.location.pathname || '/').replace(/\/+$/, '') || '/';
         if (path === '/en' || path.startsWith('/en/')) return 'en';
-        if (path === '/he' || path.startsWith('/he/')) return 'he';
-        // Do not treat bare "/" as Hebrew: OAuth/magic-link often lands on Site URL "/"
-        // and must not overwrite a stored English preference.
-    } catch (_) {}
-    try {
-        const stored = String(localStorage.getItem('locale') || '').toLowerCase().split('-')[0];
-        if (window.translations[stored]) return stored;
-    } catch (_) {}
-    try {
-        const htmlLang = String(document.documentElement.lang || '').toLowerCase().split('-')[0];
-        if (window.translations[htmlLang]) return htmlLang;
+        return 'he';
     } catch (_) {}
     return 'he';
 }
@@ -1553,6 +1538,10 @@ window.setLocale = async function(code) {
                 '/en/medical/contact': { he: '/medical/contact', en: '/en/medical/contact' },
                 '/medical/accessibility': { he: '/medical/accessibility', en: '/en/medical/accessibility' },
                 '/en/medical/accessibility': { he: '/medical/accessibility', en: '/en/medical/accessibility' },
+                '/medical/legal': { he: '/medical/legal', en: '/en/medical/legal' },
+                '/en/medical/legal': { he: '/medical/legal', en: '/en/medical/legal' },
+                '/medical/legal/data-processing': { he: '/medical/legal/data-processing', en: '/en/medical/legal/data-processing' },
+                '/en/medical/legal/data-processing': { he: '/medical/legal/data-processing', en: '/en/medical/legal/data-processing' },
                 '/accessibility': { he: '/accessibility', en: '/en/accessibility' },
                 '/en/accessibility': { he: '/accessibility', en: '/en/accessibility' },
                 '/medical/accuracy': { he: '/medical/accuracy', en: '/medical/accuracy' },

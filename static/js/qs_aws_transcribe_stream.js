@@ -176,6 +176,7 @@ export class MedicalAwsTranscribeStream {
         this._mutedGain = null;
         this._feedPaused = false;
         this._finalTranscript = '';
+        this._speakerTranscript = '';
         this._partials = [];
         this._partialUpdates = 0;
         this._ready = false;
@@ -215,6 +216,7 @@ export class MedicalAwsTranscribeStream {
         this._lastQuietAt = Date.now();
         this._partialsSinceReady = 0;
         this._restartingAfterStall = false;
+        this._sonioxRestarts = 0;
         this._stallRestartAt = 0;
         this._chunksSentAtStallRestart = 0;
         // HTTP audio is only for Engine.IO polling, where the long-poll GET
@@ -225,6 +227,9 @@ export class MedicalAwsTranscribeStream {
         this._httpAudioFailed = false;
         this._httpAudioBusy = false;
         this._httpAudioQueue = [];
+        this._httpAudioAbort = null;
+        this._httpAudioFailLogged = false;
+        this._httpAudioGen = 0;
         this._gaps = [];
         this._openGap = null;
         this._gapSeq = 0;
@@ -423,13 +428,13 @@ export class MedicalAwsTranscribeStream {
             return;
         }
         if (msg.type === 'starting') {
-            console.info('[transcribe-stream] server starting aws', msg.region ? `region=${msg.region}` : '');
+            console.info('[transcribe-stream] server starting', msg.engine || this._liveEngine(), msg.region ? `region=${msg.region}` : '');
             this._armTransport();
             this._emitStatus('starting');
             return;
         }
         if (msg.type === 'resuming') {
-            console.info('[transcribe-stream] server resuming aws', msg.region ? `region=${msg.region}` : '');
+            console.info('[transcribe-stream] server resuming', msg.engine || this._liveEngine(), msg.region ? `region=${msg.region}` : '');
             this._armTransport();
             this._emitStatus('resuming');
             return;
@@ -448,6 +453,29 @@ export class MedicalAwsTranscribeStream {
             const err = String(msg.error || msg.message || 'transcribe_stream_error');
             const region = msg.region ? ` (region=${msg.region})` : '';
             console.error('[transcribe-stream] server error', err + region);
+            const recoverable = /soniox_disconnected|soniox_connect_failed/.test(err);
+            if (
+                recoverable
+                && this._sessionWanted
+                && this._hadLiveSession
+                && !this._feedPaused
+                && this._sonioxRestarts < 4
+            ) {
+                this._sonioxRestarts += 1;
+                this._ready = false;
+                this._transportArmed = false;
+                this._snapshotCommittedText();
+                this._beginGapIfNeeded();
+                this._emitStatus('resuming');
+                console.warn(
+                    '[transcribe-stream] Soniox dropped; restarting live session',
+                    this._sonioxRestarts
+                );
+                try { this._emitStartConfig(); } catch (e) {
+                    console.warn('[transcribe-stream] Soniox restart failed', e);
+                }
+                return;
+            }
             this._rejectStart(new Error(err));
             return;
         }
@@ -469,31 +497,37 @@ export class MedicalAwsTranscribeStream {
         }
         if (msg.type === 'partial') {
             const t = String(msg.text || '').trim();
-            if (t) {
+            const labeled = String(msg.speaker_text || msg.speaker_transcript || '').trim();
+            const shown = labeled || t;
+            if (shown) {
                 this._serverGotAudio = true;
                 this._stallTransportCycles = 0;
-                if (t === this._lastPartialText) return;
+                if (shown === this._lastPartialText) return;
                 this._partialsSinceReady += 1;
+                this._sonioxRestarts = 0;
                 this._lastPartialAt = Date.now();
                 this._restartingAfterStall = false;
                 this._armStarvationWatch();
-                this._lastPartialText = t;
+                this._lastPartialText = shown;
+                if (labeled) this._speakerTranscript = labeled;
                 this._partialUpdates += 1;
                 if (!this._loggedPartial) {
                     this._loggedPartial = true;
                     const via = msg.via ? ` via ${msg.via}` : '';
                     console.info('[transcribe-stream] first partial received' + via);
                 } else if (this._partialUpdates <= 5 || this._partialUpdates % 10 === 0) {
-                    console.info('[transcribe-stream] partial update:', this._partialUpdates, 'chars:', t.length);
+                    console.info('[transcribe-stream] partial update:', this._partialUpdates, 'chars:', shown.length);
                 }
-                this._partials.push(t);
-                if (this.onPartial) this.onPartial(t);
+                this._partials.push(shown);
+                if (this.onPartial) this.onPartial(shown, msg);
             }
             return;
         }
         if (msg.type === 'transcript') {
             const incoming = String(msg.transcript || '').trim();
+            const labeled = String(msg.speaker_transcript || msg.speaker_text || '').trim();
             if (incoming) this._finalTranscript = incoming;
+            if (labeled) this._speakerTranscript = labeled;
             if (Array.isArray(msg.partials) && msg.partials.length) {
                 this._partials = msg.partials.map((p) => String(p || '')).filter(Boolean);
             }
@@ -512,7 +546,8 @@ export class MedicalAwsTranscribeStream {
                 this._stopResolve = null;
                 this._stopReject = null;
                 resolve({
-                    transcript: this._finalTranscript,
+                    transcript: this._speakerTranscript || this._finalTranscript,
+                    speaker_transcript: this._speakerTranscript || '',
                     partials: this._partials.slice(),
                     warning: msg.error ? String(msg.error) : null,
                 });
@@ -715,6 +750,7 @@ export class MedicalAwsTranscribeStream {
             // Force pre-ready buffering until the new bridge is ready (avoid dropped PCM).
             this._transportArmed = false;
             this._clearPollingBatch();
+            this._resetHttpAudio();
             this._snapshotCommittedText();
             this._beginGapIfNeeded();
             this._emitStatus('resuming');
@@ -726,6 +762,7 @@ export class MedicalAwsTranscribeStream {
             if (this._restartingAfterReconnect) return;
             this._restartingAfterReconnect = true;
             this._httpAudioFailed = false;
+            this._resetHttpAudio();
             this._serverGotAudio = false;
             this._clearStarvationWatch();
             console.info(
@@ -780,6 +817,16 @@ export class MedicalAwsTranscribeStream {
         this._emitAudioWithAck(merged);
     }
 
+    _resetHttpAudio() {
+        this._httpAudioGen += 1;
+        if (this._httpAudioAbort) {
+            try { this._httpAudioAbort.abort(); } catch (_) {}
+            this._httpAudioAbort = null;
+        }
+        this._httpAudioBusy = false;
+        this._httpAudioQueue = [];
+    }
+
     _useHttpAudio() {
         return !!(
             this._httpAudio
@@ -813,7 +860,10 @@ export class MedicalAwsTranscribeStream {
             offset += part.byteLength;
         }
         this._httpAudioBusy = true;
-        void this._postAudioHttp(merged).finally(() => {
+        const gen = this._httpAudioGen;
+        const posted = this._postAudioHttp(merged);
+        void Promise.resolve(posted).finally(() => {
+            if (gen !== this._httpAudioGen) return;
             this._httpAudioBusy = false;
             this._pumpHttpAudio();
         });
@@ -841,6 +891,11 @@ export class MedicalAwsTranscribeStream {
             this._httpAudioLogged = true;
             console.info('[transcribe-stream] audio POST /api/medical_transcribe_audio (transcript on same response)');
         }
+        const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+        this._httpAudioAbort = ctrl;
+        const timer = setTimeout(() => {
+            try { if (ctrl) ctrl.abort(); } catch (_) {}
+        }, 8000);
         try {
             const body = payload instanceof Uint8Array
                 ? payload
@@ -853,6 +908,7 @@ export class MedicalAwsTranscribeStream {
                     cache: 'no-store',
                     headers: { 'Content-Type': 'application/octet-stream' },
                     body,
+                    signal: ctrl ? ctrl.signal : undefined,
                 }
             );
             if (res.status === 409) {
@@ -860,10 +916,25 @@ export class MedicalAwsTranscribeStream {
                 this._emitAudioWithAck(payload);
                 return;
             }
-            if (!res.ok) return;
+            if (!res.ok) {
+                if (!this._httpAudioFailLogged) {
+                    this._httpAudioFailLogged = true;
+                    console.warn('[transcribe-stream] audio POST failed', res.status);
+                }
+                return;
+            }
             const ack = await res.json().catch(() => null);
             if (ack && ack.type) this._handleServerMessage(ack);
-        } catch (_) {}
+        } catch (err) {
+            if (err && err.name === 'AbortError') return;
+            if (!this._httpAudioFailLogged) {
+                this._httpAudioFailLogged = true;
+                console.warn('[transcribe-stream] audio POST failed', err);
+            }
+        } finally {
+            clearTimeout(timer);
+            if (this._httpAudioAbort === ctrl) this._httpAudioAbort = null;
+        }
     }
 
     _emitAudioPayload(payload) {
@@ -1412,9 +1483,22 @@ export class MedicalAwsTranscribeStream {
             this._armStarvationWatch();
             return;
         }
+        if (this.isLive() && hiddenLong && this._liveEngine() === 'soniox') {
+            console.info(
+                '[transcribe-stream] tab foreground: keeping live soniox session',
+                'hiddenMs=',
+                hiddenMs,
+                'transport=',
+                qsSocketTransportName(sock) || 'unknown'
+            );
+            this._armStarvationWatch();
+            return;
+        }
         if (this.isLive() && hiddenLong) {
             console.info(
-                '[transcribe-stream] tab foreground: hidden long; re-issuing aws start',
+                '[transcribe-stream] tab foreground: hidden long; re-issuing',
+                this._liveEngine(),
+                'start',
                 'hiddenMs=',
                 hiddenMs,
                 'transport=',
@@ -1433,7 +1517,7 @@ export class MedicalAwsTranscribeStream {
             return;
         }
         if (!sock.connected) {
-            console.info('[transcribe-stream] tab foreground: socket down; AWS will restart on reconnect');
+            console.info('[transcribe-stream] tab foreground: socket down; live stream will restart on reconnect');
             this._emitStatus('resuming');
             return;
         }
@@ -1444,7 +1528,9 @@ export class MedicalAwsTranscribeStream {
         }
         if (!this._hadLiveSession || !this._ready) {
             console.info(
-                '[transcribe-stream] tab foreground: re-issuing aws start on existing socket',
+                '[transcribe-stream] tab foreground: re-issuing',
+                this._liveEngine(),
+                'start on existing socket',
                 'hiddenMs=',
                 hiddenMs
             );
@@ -1492,10 +1578,13 @@ export class MedicalAwsTranscribeStream {
 
     _resolveStopWithLocalFallback(timeoutMs = 12000) {
         const partials = this._partials.slice();
-        const localTranscript = String(this._finalTranscript || '').trim()
+        const speakerTranscript = String(this._speakerTranscript || '').trim();
+        const localTranscript = speakerTranscript
+            || String(this._finalTranscript || '').trim()
             || (partials.length ? String(partials[partials.length - 1] || '').trim() : '');
         return {
             transcript: localTranscript,
+            speaker_transcript: speakerTranscript,
             partials,
             warning: 'stop_response_timeout',
         };
@@ -1503,9 +1592,11 @@ export class MedicalAwsTranscribeStream {
 
     _localStopTranscript() {
         const partials = this._partials.slice();
-        const localTranscript = String(this._finalTranscript || '').trim()
+        const speakerTranscript = String(this._speakerTranscript || '').trim();
+        const localTranscript = speakerTranscript
+            || String(this._finalTranscript || '').trim()
             || (partials.length ? String(partials[partials.length - 1] || '').trim() : '');
-        return { transcript: localTranscript, partials };
+        return { transcript: localTranscript, speaker_transcript: speakerTranscript, partials };
     }
 
     async stop(options = {}) {
@@ -1584,7 +1675,11 @@ export class MedicalAwsTranscribeStream {
 
         if (!this._ws || this._ws.readyState === WebSocket.CLOSED) {
             await this._closeAudioContext();
-            return this._attachGaps({ transcript: this._finalTranscript, partials: this._partials.slice() });
+            return this._attachGaps({
+                transcript: this._speakerTranscript || this._finalTranscript,
+                speaker_transcript: this._speakerTranscript || '',
+                partials: this._partials.slice(),
+            });
         }
 
         const resultPromise = new Promise((resolve, reject) => {

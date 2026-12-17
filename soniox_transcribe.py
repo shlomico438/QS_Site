@@ -28,6 +28,76 @@ def spoken_text(value) -> str:
     return _SPECIAL_TOKEN.sub('', str(value or ''))
 
 
+def normalize_soniox_speaker(value) -> str:
+    """Soniox speaker ids are 1-based strings. Map them onto SPEAKER_00 labels."""
+    raw = str(value or '').strip()
+    if not raw:
+        return ''
+    if raw.upper().startswith('SPEAKER_'):
+        return raw.upper()
+    if raw.isdigit():
+        number = int(raw)
+        if number <= 0:
+            return 'SPEAKER_00'
+        return f'SPEAKER_{number - 1:02d}'
+    return raw
+
+
+def soniox_speaker_turns(tokens) -> list:
+    """Group consecutive tokens that share a Soniox speaker label."""
+    turns = []
+    saw_speaker = False
+    for token in tokens or []:
+        if not isinstance(token, dict):
+            continue
+        piece = spoken_text(token.get('text'))
+        if not piece:
+            continue
+        speaker = normalize_soniox_speaker(token.get('speaker'))
+        if speaker:
+            saw_speaker = True
+        elif turns:
+            speaker = turns[-1]['speaker']
+        else:
+            speaker = 'SPEAKER_00'
+        if turns and turns[-1]['speaker'] == speaker:
+            turns[-1]['text'] += piece
+            if token.get('end_ms') is not None:
+                turns[-1]['end_ms'] = token.get('end_ms')
+        else:
+            turns.append({
+                'speaker': speaker,
+                'text': piece,
+                'start_ms': token.get('start_ms'),
+                'end_ms': token.get('end_ms'),
+            })
+    if not saw_speaker:
+        return []
+    cleaned = []
+    for turn in turns:
+        text = str(turn.get('text') or '').strip()
+        if not text:
+            continue
+        cleaned.append({
+            'speaker': turn['speaker'],
+            'text': text,
+            'start_ms': turn.get('start_ms'),
+            'end_ms': turn.get('end_ms'),
+        })
+    return cleaned
+
+
+def soniox_speaker_transcript(tokens, *, hebrew: bool = True) -> str:
+    lines = []
+    for turn in soniox_speaker_turns(tokens):
+        speaker = str(turn.get('speaker') or '')
+        match = re.match(r'SPEAKER_(\d+)$', speaker)
+        number = int(match.group(1)) + 1 if match else speaker
+        label = f'דובר {number}' if hebrew else f'Speaker {number}'
+        lines.append(f'{label}: {turn["text"]}')
+    return '\n'.join(lines)
+
+
 class SonioxError(Exception):
     def __init__(self, code: str, message: str = ''):
         self.code = code
@@ -107,6 +177,7 @@ def transcribe_bytes(
     timeout_sec: float = 160,
     language_hints: list | None = None,
     identify_language: bool = True,
+    enable_speaker_diarization: bool = False,
 ) -> dict:
     """Upload, wait, return text, then delete the Soniox file and job."""
     key = soniox_api_key()
@@ -138,6 +209,7 @@ def transcribe_bytes(
                 'file_id': file_id,
                 'language_hints': list(language_hints or ['he', 'en']),
                 'enable_language_identification': bool(identify_language),
+                'enable_speaker_diarization': bool(enable_speaker_diarization),
                 'client_reference_id': str(client_reference_id or '')[:128],
             },
             timeout=30,
@@ -176,9 +248,11 @@ def transcribe_bytes(
         if transcript.status_code >= 400:
             raise SonioxError('soniox_transcribe_failed', 'Soniox did not return the transcript')
         payload = transcript.json() or {}
+        tokens = payload.get('tokens') or []
         return {
             'text': spoken_text(payload.get('text')).strip(),
-            'tokens': payload.get('tokens') or [],
+            'tokens': tokens,
+            'segments': soniox_speaker_turns(tokens) if enable_speaker_diarization else [],
             'source': 'file',
             'engine': 'soniox',
         }

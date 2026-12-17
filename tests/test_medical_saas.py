@@ -207,6 +207,8 @@ def test_trial_account_public_exposes_period_usage():
     assert public["usageSeconds"] == 90 * 60
     assert public["usageHours"] == 1.5
     assert public["remainingHours"] == 28.5
+    assert public["dictateOnly"] is False
+    assert public["webClinicalWorkflow"] is True
 
 
 def test_expired_trial_still_flags_medical_user():
@@ -275,7 +277,9 @@ def test_dictate_only_plan_is_helper_not_web_clinic():
     assert pro["webClinicalWorkflow"] is True
 
     trial = medical_plan_capabilities("trial")
+    assert trial["dictateOnly"] is False
     assert trial["webClinicalWorkflow"] is True
+    assert trial["clinicalSummaryApi"] is True
 
 
 def test_dictate_only_account_public_exposes_capabilities():
@@ -355,3 +359,74 @@ def test_medical_timestamps_equal_tolerates_format():
         "2026-11-12 11:42:25.850066+00",
         "2026-11-13 11:42:25.850066+00",
     )
+
+
+def test_dictate_only_accepts_installed_windows_helper_without_client_header():
+    """Installed helpers omit Origin, User-Agent, and X-QS-Client on backup upload."""
+    from flask import Flask
+
+    from medical_saas import medical_is_windows_helper_request, medical_web_clinical_denied
+
+    app = Flask(__name__)
+    starter = {"subscription_plan": "starter"}
+    professional = {"subscription_plan": "professional"}
+
+    with app.test_request_context(
+        "/api/sign-s3",
+        method="POST",
+        headers={"Origin": "https://www.getquickscribe.com", "User-Agent": "Mozilla/5.0"},
+    ):
+        assert medical_is_windows_helper_request({"isMedical": True}) is False
+        denied = medical_web_clinical_denied(starter, {"isMedical": True})
+        assert denied is not None
+        assert denied[1] == 403
+        assert denied[0].get_json()["error"] == "dictate_only_helper_required"
+        assert medical_web_clinical_denied(professional, {"isMedical": True}) is None
+
+    with app.test_request_context(
+        "/api/sign-s3",
+        method="POST",
+        headers={"User-Agent": "Mozilla/5.0 Chrome/120.0.0.0"},
+    ):
+        # Chrome extension workers can omit Origin.
+        assert medical_is_windows_helper_request({"isMedical": True}) is False
+        denied = medical_web_clinical_denied(starter, {"isMedical": True})
+        assert denied is not None
+        assert denied[1] == 403
+
+    with app.test_request_context("/api/sign-s3", method="POST", headers={}):
+        assert medical_is_windows_helper_request({"isMedical": True, "language": "he"}) is True
+        assert medical_web_clinical_denied(starter, {"isMedical": True}) is None
+
+    with app.test_request_context(
+        "/api/sign-s3",
+        method="POST",
+        headers={"X-QS-Client": "windows_helper", "Origin": "https://www.getquickscribe.com"},
+    ):
+        assert medical_is_windows_helper_request({}) is True
+
+    with app.test_request_context(
+        "/socket.io/",
+        headers={"Origin": "https://www.getquickscribe.com", "User-Agent": "Mozilla/5.0"},
+    ):
+        assert medical_is_windows_helper_request({"client": "windows_helper"}) is True
+
+
+def test_pilot_clinical_workflow_is_not_helper_gated():
+    from flask import Flask
+
+    from medical_saas import medical_web_clinical_denied
+
+    app = Flask(__name__)
+    pilot = {"subscription_plan": "trial"}
+    professional = {"subscription_plan": "professional"}
+    clinic = {"subscription_plan": "clinic"}
+    with app.test_request_context(
+        "/api/sign-s3",
+        method="POST",
+        headers={"Origin": "https://www.getquickscribe.com", "User-Agent": "Mozilla/5.0"},
+    ):
+        assert medical_web_clinical_denied(pilot, {"isMedical": True}) is None
+        assert medical_web_clinical_denied(professional, {"isMedical": True}) is None
+        assert medical_web_clinical_denied(clinic, {"isMedical": True}) is None
+        assert medical_web_clinical_denied({"subscription_plan": ""}, {"isMedical": True}) is None
