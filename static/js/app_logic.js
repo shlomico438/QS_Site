@@ -7039,6 +7039,8 @@ async function qsSupabaseAccessToken() {
         || url.indexOf('/api/delete-uploaded-input') >= 0
         || url.indexOf('/api/save_job_result') >= 0
         || url.indexOf('/api/charge_job_credits') >= 0
+        || url.indexOf('/api/format_transcript_summary') >= 0
+        || url.indexOf('/api/export_docx') >= 0
     );
     window.fetch = async function (input, init) {
         try {
@@ -7058,7 +7060,13 @@ async function qsSupabaseAccessToken() {
 })();
 
 async function qsMedicalJsonHeaders() {
-    const token = await qsSupabaseAccessToken();
+    let token = await qsSupabaseAccessToken();
+    if (!token) {
+        try {
+            const { data } = await supabase.auth.refreshSession();
+            token = (data && data.session && data.session.access_token) || '';
+        } catch (_) {}
+    }
     if (!token) throw new Error('medical_auth_required');
     return {
         'Content-Type': 'application/json',
@@ -13785,6 +13793,31 @@ const _STRAY_TEMPLATE_HEADINGS = _FOREIGN_PERSONAL_TEMPLATE_HEADINGS.concat([
     'הנדון', 'ברקע', 'המלצות', 'רגישות', 'תרופות', 'לסיכום', 'בבדיקה', 'פתיחה', 'רקע', 'שלי',
 ]);
 
+function _qsLineIsSlashCombinedHeading(probe, stray) {
+    const text = String(probe || '').replace(/\*/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!text.includes('/')) return false;
+    if (/\d/.test(text)) return false;
+    if (text.length > 48) return false;
+    const parts = text.split(/\s*\/\s*/)
+        .map((p) => p.replace(/^[\s:：\-–—*]+|[\s:：\-–—*]+$/g, ''))
+        .filter(Boolean);
+    if (parts.length < 2) return false;
+    const headingNorms = new Set(
+        _FOREIGN_PERSONAL_TEMPLATE_HEADINGS.concat(_STRAY_TEMPLATE_HEADINGS)
+            .map((h) => _normalizePersonalTemplateHeading(h))
+            .filter(Boolean)
+    );
+    if (stray) {
+        for (const h of stray) headingNorms.add(_normalizePersonalTemplateHeading(h) || h);
+    }
+    return parts.every((part) => {
+        const n = _normalizePersonalTemplateHeading(part);
+        if (!n) return false;
+        if (headingNorms.has(n)) return true;
+        return n.length <= 24 && n.split(/\s+/).length <= 3;
+    });
+}
+
 function _qsMatchDoctorHeadingLine(probe, headings) {
     const text = String(probe || '').replace(/\*/g, ' ').replace(/\s+/g, ' ').trim();
     if (!text || text.includes('/')) return null;
@@ -13908,7 +13941,7 @@ function _qsApplyDoctorTemplateHeadings(text, headings) {
             continue;
         }
         const norm = _normalizePersonalTemplateHeading(probe);
-        if (probe.includes('/') || (norm && stray.has(norm))) continue;
+        if (_qsLineIsSlashCombinedHeading(probe, stray) || (norm && stray.has(norm))) continue;
         if (current) buckets[current].push(raw.replace(/\s+$/u, ''));
         else preamble.push(raw.replace(/\s+$/u, ''));
     }
@@ -16864,6 +16897,33 @@ async function tryRecoverSegmentsForExport() {
     return Array.isArray(window.currentSegments) && window.currentSegments.length > 0;
 }
 
+function qsEnsureMedicalExportSegments() {
+    if (typeof isMedicalModeEnabled !== 'function' || !isMedicalModeEnabled()) return;
+    if (Array.isArray(window.currentSegments) && window.currentSegments.length) return;
+    let text = '';
+    try {
+        if (typeof qsCollectMedicalTranscriptBoxTexts === 'function') {
+            const boxes = qsCollectMedicalTranscriptBoxTexts() || [];
+            if (boxes.length) text = boxes.join('\n\n').trim();
+        }
+    } catch (_) {}
+    if (!text) text = String(window._medicalLiveStreamText || '').trim();
+    const fmt = (window.currentFormattedDoc && typeof window.currentFormattedDoc === 'object')
+        ? window.currentFormattedDoc
+        : {};
+    if (!text) text = String(fmt.clean_transcript || '').trim();
+    if (!text) {
+        text = [
+            fmt.medical_chief_complaint,
+            fmt.medical_examination_transcript,
+            fmt.medical_patient_recommendations,
+        ].map((part) => String(part || '').trim()).filter(Boolean).join('\n');
+    }
+    if (text) {
+        window.currentSegments = [{ start: 0, end: 1, text }];
+    }
+}
+
 async function _serverForceRtlDocx(blob, filename) {
     try {
         const fd = new FormData();
@@ -17255,49 +17315,59 @@ function getExportBaseNameNoExt() {
 
 function qsLoadScriptOnce(src, isReady) {
     return new Promise((resolve, reject) => {
+        const marker = String(src || '');
+        const fail = (err) => reject(err instanceof Error ? err : new Error(`Failed to load ${marker}`));
         try {
             if (typeof isReady === 'function' && isReady()) {
                 resolve();
                 return;
             }
         } catch (_) {}
-        const marker = String(src || '');
-        const existing = document.querySelector(`script[data-qs-export-src="${marker.replace(/"/g, '')}"]`);
+        let existing = document.querySelector(`script[data-qs-export-src="${marker.replace(/"/g, '')}"]`);
+        if (existing && existing.dataset.qsExportFailed === '1') {
+            try { existing.remove(); } catch (_) {}
+            existing = null;
+        }
+        const finish = (ok, err) => {
+            try { clearTimeout(timer); } catch (_) {}
+            if (ok) resolve();
+            else fail(err);
+        };
+        const timer = setTimeout(() => finish(false, new Error(`Timed out loading ${marker}`)), 8000);
         if (existing) {
             if (typeof isReady === 'function' && isReady()) {
-                resolve();
+                finish(true);
                 return;
             }
-            existing.addEventListener('load', () => resolve(), { once: true });
-            existing.addEventListener('error', () => reject(new Error(`Failed to load ${marker}`)), { once: true });
+            existing.addEventListener('load', () => finish(true), { once: true });
+            existing.addEventListener('error', () => {
+                try { existing.dataset.qsExportFailed = '1'; } catch (_) {}
+                finish(false, new Error(`Failed to load ${marker}`));
+            }, { once: true });
             return;
         }
         const s = document.createElement('script');
         s.src = marker;
         s.async = true;
         s.dataset.qsExportSrc = marker;
-        s.onload = () => resolve();
-        s.onerror = () => reject(new Error(`Failed to load ${marker}`));
+        s.onload = () => finish(true);
+        s.onerror = () => {
+            s.dataset.qsExportFailed = '1';
+            finish(false, new Error(`Failed to load ${marker}`));
+        };
         document.head.appendChild(s);
     });
 }
 
-/** Load FileSaver + docx on first export so they stay off the homepage critical path. */
+/** Load FileSaver on first export. DOCX is built on the server — do not wait on unpkg `docx`. */
 async function qsEnsureExportLibs() {
     const saveReady = () => typeof window.saveAs === 'function';
-    const docxReady = () => typeof window.docx !== 'undefined';
-    if (saveReady() && docxReady()) return true;
+    if (saveReady()) return true;
     if (window._qsExportLibsPromise) return window._qsExportLibsPromise;
-    window._qsExportLibsPromise = Promise.all([
-        qsLoadScriptOnce(
-            'https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js',
-            saveReady
-        ),
-        qsLoadScriptOnce(
-            'https://unpkg.com/docx@7.1.0/build/index.js',
-            docxReady
-        ),
-    ]).then(() => {
+    window._qsExportLibsPromise = qsLoadScriptOnce(
+        'https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js',
+        saveReady
+    ).then(() => {
         if (!saveReady()) throw new Error('FileSaver library not loaded.');
         return true;
     }).catch((err) => {
@@ -17309,6 +17379,10 @@ async function qsEnsureExportLibs() {
 window.qsEnsureExportLibs = qsEnsureExportLibs;
 
 window.downloadFile = async function(type, bypassUser = null, options = {}) {
+    if (window._qsDownloadFileInFlight) return;
+    window._qsDownloadFileInFlight = true;
+    const unlockTimer = setTimeout(() => { window._qsDownloadFileInFlight = false; }, 60000);
+    try {
     const baseName = getExportBaseNameNoExt() || 'transcript';
     await commitActiveWordTokenEditIfAny();
 
@@ -17785,8 +17859,9 @@ window.downloadFile = async function(type, bypassUser = null, options = {}) {
         window.toggleModal(true); // Open the sign-in modal
         return; // <--- CRITICAL: This stops the function here so the file doesn't download
     }
+    if (!Array.isArray(window.currentSegments)) window.currentSegments = [];
     if (
-        (!Array.isArray(window.currentSegments) || window.currentSegments.length === 0) &&
+        window.currentSegments.length === 0 &&
         Array.isArray(window.currentWords) &&
         Array.isArray(window.currentCaptions) &&
         window.currentWords.length > 0 &&
@@ -17799,6 +17874,8 @@ window.downloadFile = async function(type, bypassUser = null, options = {}) {
     if (!window.currentSegments.length) {
         await tryRecoverSegmentsForExport();
     }
+    try { qsEnsureMedicalExportSegments(); } catch (_) {}
+    if (!Array.isArray(window.currentSegments)) window.currentSegments = [];
     if (!window.currentSegments.length) {
         if (typeof showStatus === 'function') showStatus("No transcript available to export.", true);
         return;
@@ -18149,6 +18226,17 @@ window.downloadFile = async function(type, bypassUser = null, options = {}) {
             content += `${ts(seg.start)} --> ${ts(seg.end)}\n${seg.text.trim()}\n\n`;
         });
         await deliverBlobToUser(new Blob([content], {type: "text/plain;charset=utf-8"}), `${baseName}.${type}`, "text/plain;charset=utf-8");
+    }
+    } finally {
+        try { clearTimeout(unlockTimer); } catch (_) {}
+        window._qsDownloadFileInFlight = false;
+        try {
+            if (typeof qsScheduleTranscriptToolbarEnsure === 'function') {
+                qsScheduleTranscriptToolbarEnsure('export_finished', { force: true });
+            } else if (typeof setTranscriptActionButtonsVisible === 'function') {
+                setTranscriptActionButtonsVisible(true);
+            }
+        } catch (_) {}
     }
 };
 

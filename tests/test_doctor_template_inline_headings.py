@@ -156,6 +156,46 @@ class DoctorTemplateInlineHeadingsTest(unittest.TestCase):
         self.assertTrue(exam_out.strip())
         self.assertTrue(rec_out.strip())
 
+    def test_prior_visit_date_is_kept_without_background_heading(self):
+        """Exam/recs-only templates must not drop dictated follow-up dates (22/06)."""
+        headings = ["בבדיקה", "המלצות"]
+        chief = (
+            "ברקע\n"
+            "בהמשך לביקור קודם מ-22/06/2025\n"
+            "אבחנה קודמת: פציעה בכתף שמאל.\n"
+            "בבדיקה\n"
+            "כתף שמאל רגישה.\n"
+            "המלצות\n"
+            "מעקב בעוד 3 שבועות."
+        )
+        letter, _, _ = siteapp._enforce_doctor_template_headings(chief, "", "", headings)
+        self.assertIn("22/06/2025", letter)
+        self.assertIn("פציעה בכתף שמאל", letter)
+        self.assertIn("כתף שמאל רגישה", letter)
+        self.assertNotIn("\nברקע\n", "\n" + letter.replace("*", "") + "\n")
+
+    def test_vitals_and_strength_slashes_are_kept(self):
+        headings = ["בבדיקה", "המלצות"]
+        chief = "בבדיקה\nלחץ דם 120/80\nכוח 5/5\nהמלצות\nמעקב."
+        letter, _, _ = siteapp._enforce_doctor_template_headings(chief, "", "", headings)
+        self.assertIn("120/80", letter)
+        self.assertIn("5/5", letter)
+
+    def test_combined_slash_heading_still_dropped(self):
+        headings = ["בבדיקה", "המלצות"]
+        chief = "רגישות/תרופות\nבבדיקה\nבטן רכה.\nהמלצות\nמעקב."
+        letter, _, _ = siteapp._enforce_doctor_template_headings(chief, "", "", headings)
+        self.assertNotIn("רגישות/תרופות", letter)
+        self.assertIn("בטן רכה", letter)
+
+    def test_personal_rules_keep_dictated_prior_visit_history(self):
+        rules = siteapp._PERSONAL_TEMPLATE_RUNTIME_RULES
+        self.assertIn("בהמשך לביקור קודם", rules)
+        self.assertIn("previous injuries", rules)
+        self.assertIn("TRAINING EXAMPLES", rules)
+        prompt = siteapp._default_medical_task2_prompt_summary_only()
+        self.assertIn("בהמשך לביקור קודם", prompt)
+
 
 if __name__ == "__main__":
     unittest.main()

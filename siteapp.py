@@ -960,6 +960,8 @@ _GPT_MEDICAL_WRITTEN_STYLE_NOTE = (
     "\"…תחתונה, אז אני שלחתי אותך למיון…\". "
     "Likewise omit אז ככה, אוקיי, נו, כאילו, בעצם, and similar fillers unless they are a required direct quote. "
     "Never change facts, findings, numbers, or instructions. "
+    "Keep dictated follow-up to a previous visit, prior visit dates, previous diagnoses, and previous injuries "
+    "when they appear in this transcript. Do not omit that history as old or as another encounter. "
     "Keep every dictated number wherever it appears (doses, grades, ages, durations, vitals, labs, "
     "imaging measurements, EMG/NCS values)—with its label/laterality/units. Do not summarize numbers away.\n\n"
 )
@@ -1013,9 +1015,16 @@ def _render_medical_task2_prompt_text(prompt_text, output_lang_label, lang_hint)
 _PERSONAL_TEMPLATE_RUNTIME_RULES = (
     "\nHARD RULES for this doctor's personal template (override any conflicting example text above):\n"
     "- Reproduce STRUCTURE only: section headings, order, bullet/checklist labels, and signature layout.\n"
-    "- Fill visit-specific clinical content ONLY from the CURRENT encounter transcript.\n"
+    "- Fill visit-specific clinical content ONLY from this recording's transcript. "
+    "That includes everything spoken today: reason for visit, follow-up to a previous visit "
+    "(בהמשך לביקור קודם), prior visit dates, previous diagnoses, previous injuries, and interval history. "
+    "Do not skip a dictated history block because it refers to an earlier date or an earlier injury.\n"
     "- NEVER copy another patient's identity, measurements, medications, phone numbers, hospital names, "
-    "or that patient's findings into a new visit.\n"
+    "or that patient's findings from TRAINING EXAMPLES or a different patient. "
+    "This patient's own past history, as dictated in this transcript, must be kept.\n"
+    "- If the training letter has no history heading (ברקע / הנדון / HPI), still write that spoken "
+    "follow-up/prior diagnosis/injury as opening facts before the first heading. "
+    "Do not invent a heading that is not in the letter, and do not drop the facts.\n"
     "- When this prompt defines a CASE block, use that case's stock diagnosis label, counseling sentence, "
     "and preoperative checklist only if the current visit is that case and the decision in the transcript "
     "matches that close. Do not apply one case's stock close to a different case.\n"
@@ -1295,6 +1304,8 @@ def _default_medical_task2_prompt_single_shot():
         f"{_GPT_MEDICAL_WRITTEN_STYLE_NOTE}"
         "chief_complaint — \"תלונה עיקרית\": chart-style narrative (reason for visit, patient-reported concerns, context)—"
         "third person / המטופל, not direct address to the patient. "
+        "If the doctor stated follow-up to a previous visit, that visit's date, prior diagnosis, or prior injury, "
+        "keep that history in this field. Do not skip בהמשך לביקור קודם or similar. "
         "Summary of the visit without the physical examination section, not a verbatim transcript. If unclear, say so.\n\n"
         "examination_transcript — \"ממצאים\": examination narrative, findings, and related decisions—in substance "
         "and sequence—written for the protocol: neutral / passive / third person, not clinician→patient second person "
@@ -1312,6 +1323,8 @@ def _default_medical_task2_prompt_summary_only():
         f"{_GPT_MEDICAL_WRITTEN_STYLE_NOTE}"
         "chief_complaint — \"תלונה עיקרית\": concise chart-style narrative (reason for visit, patient-reported "
         "concerns, context)—third person / המטופל where natural, not bedside \"אתה מתלונן\". "
+        "If the doctor stated follow-up to a previous visit, that visit's date, prior diagnosis, or prior injury, "
+        "keep that history here. Do not skip בהמשך לביקור קודם or similar. "
         "Not the physical examination block. If unclear, say so.\n\n"
         "examination_transcript — \"ממצאים\": capture examination narrative, findings, and exam-related decisions "
         "in substance and sequence, but phrase them as chart/protocol documentation—not as bedside address to the patient "
@@ -14810,6 +14823,39 @@ _STRAY_TEMPLATE_HEADINGS = _FOREIGN_PERSONAL_TEMPLATE_HEADINGS + (
 )
 
 
+def _line_is_slash_combined_heading(probe, stray=None):
+    """True only for short combined labels like רגישות/תרופות — never dates or measurements.
+
+    Task 2 writes dates as 16/12/2026. Dropping every line that contains ``/`` was
+    deleting prior-visit dates, vitals (120/80), strength grades (5/5), and disc levels.
+    """
+    text = re.sub(r"\s+", " ", str(probe or "").replace("*", " ")).strip()
+    if "/" not in text:
+        return False
+    if re.search(r"\d", text):
+        return False
+    if len(text) > 48:
+        return False
+    parts = [p.strip(" :-–—*") for p in re.split(r"\s*/\s*", text) if p.strip(" :-–—*")]
+    if len(parts) < 2:
+        return False
+    heading_norms = {
+        _normalize_template_heading(h)
+        for h in list(stray or []) + list(_STRAY_TEMPLATE_HEADINGS) + list(_FOREIGN_PERSONAL_TEMPLATE_HEADINGS)
+        if _normalize_template_heading(h)
+    }
+
+    def _headingish(part):
+        n = _normalize_template_heading(part)
+        if not n:
+            return False
+        if n in heading_norms:
+            return True
+        return len(n) <= 24 and len(n.split()) <= 3
+
+    return all(_headingish(p) for p in parts)
+
+
 # Administrative header lines in some personal letters (name / ID / consult type).
 # These are NOT clinical section headings and must not drive template bucketing.
 _ADMIN_TEMPLATE_HEADING_NORMS = frozenset({
@@ -15414,7 +15460,7 @@ def _enforce_doctor_template_headings(chief, exam, rec, headings, bullets=None):
                 buckets[current].append(rest)
             continue
         norm = _normalize_template_heading(probe)
-        if "/" in probe or (norm and norm in stray):
+        if _line_is_slash_combined_heading(probe, stray) or (norm and norm in stray):
             continue
         if current:
             buckets[current].append(raw.rstrip())
@@ -16444,7 +16490,10 @@ def _format_unified_transcript_openai(
                 "היסטוריה, תרופות ובדיקה נוירולוגית, אלרגיה, הערכה ותוכנית, המלצות והמשך, המלצות למטופל, ממצאים, "
                 "הנדון, ברקע, המלצות, Chief Complaint, HPI, History of Present Illness, Neurological Examination, Assessment, or Plan "
                 "unless that exact word is one of the training headings listed above.\n"
-                "Fill the body only from the current transcript.\n"
+                "Fill the body from this recording only. Keep every clinical fact that was dictated today, "
+                "including follow-up to a previous visit, prior visit dates, previous diagnoses, and previous injuries. "
+                "If the training letter has no history heading, still write that history as opening facts "
+                "before the first heading — do not omit it and do not invent ברקע / הנדון.\n"
             )
         elif (neuro or ortho):
             if neuro:
