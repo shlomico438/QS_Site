@@ -72,6 +72,18 @@ class SharedMedicalPipelineTests(unittest.TestCase):
         self.assertIn("gpt_format_sec", payload)
         shared.assert_called_once()
 
+    def test_continue_visit_stacks_dates_instead_of_rewriting(self):
+        block = siteapp._medical_prior_formatted_prompt_block({
+            "medical_chief_complaint": "ביקור ראשון",
+            "medical_examination_transcript": "בבדיקה",
+            "medical_patient_recommendations": "מעקב",
+        })
+        self.assertIn("one under the other", block)
+        self.assertIn("17/12/2026", block)
+        self.assertIn("חזר עם CD", block)
+        self.assertIn("Do not fold those facts back into the earlier date", block)
+        self.assertNotIn("Revise and update the existing visit", block)
+
 
 class MedicalClientApiTests(unittest.TestCase):
     def _allowed(self, data):

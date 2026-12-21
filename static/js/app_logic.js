@@ -589,7 +589,7 @@ function qsShowMedicalContinueVisitBanner() {
         const Tfn = typeof window.t === 'function' ? window.t : (k, fb) => fb || k;
         el.textContent = Tfn(
             'medical_continue_visit_banner',
-            'המשך ביקור — הסיכום הקודם יישמר ויתעדכן אחרי ההקלטה החדשה.'
+            'המשך ביקור — הביקור הקודם נשאר כפי שהוא, וההקלטה החדשה מתווספת מתחתיו בתאריך נפרד.'
         );
         el.hidden = false;
         el.style.display = '';
@@ -724,9 +724,9 @@ function qsBuildMedicalContinueTranscriptForGpt() {
 
     if (prior && neu) {
         return (
-            '--- PRIOR VISIT TRANSCRIPT ---\n'
+            '--- PRIOR VISIT (keep first, under its own date; do not mix the new results into these sentences) ---\n'
             + prior
-            + '\n\n--- CONTINUATION (new recording; integrate ALL new findings into clinical impression/assessment AND recommendations) ---\n'
+            + '\n\n--- CONTINUATION (next lines: the new date alone, then only the new findings, such as returned with a CD) ---\n'
             + neu
         );
     }
@@ -11795,7 +11795,7 @@ async function initOpenInAppImpl(jobIdStr) {
                 showStatus(
                     Tfn(
                         'medical_continue_visit_banner',
-                        'המשך ביקור — הסיכום הקודם יישמר ויתעדכן אחרי ההקלטה החדשה.'
+                        'המשך ביקור — הביקור הקודם נשאר כפי שהוא, וההקלטה החדשה מתווספת מתחתיו בתאריך נפרד.'
                     ),
                     false,
                     { duration: 7000 }
