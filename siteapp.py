@@ -43,6 +43,15 @@ from email.message import EmailMessage
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 
 from email_risk_check import assess_email_risk, log_email_risk_event
+from medical_phi import (
+    client_safe_metadata,
+    explicit_phi_key_configured,
+    metadata_has_plaintext_phi,
+    open_patient_fields,
+    phi_crypto_ready,
+    public_medical_display_name,
+    seal_medical_metadata,
+)
 
 
 # --- CONFIGURATION ---
@@ -11360,6 +11369,8 @@ def recording_rename(file_id):
             return jsonify({"error": "Recording not found"}), 404
 
         metadata = rows[0].get('metadata') if isinstance(rows[0].get('metadata'), dict) else {}
+        input_key = str(rows[0].get('input_s3_key') or '')
+        is_medical_row = _is_medical_s3_key(input_key)
         patient_name = str(data.get('patient_name') or data.get('patientName') or '').strip()
         has_patient_id_key = ('patient_id_number' in data) or ('patientIdNumber' in data)
         patient_id_raw = data.get('patient_id_number') if 'patient_id_number' in data else data.get('patientIdNumber')
@@ -11369,40 +11380,214 @@ def recording_rename(file_id):
         visit_date = _normalize_medical_visit_date(visit_date_raw) if has_visit_date_key else None
         if not new_name and patient_id_number is None and visit_date is None:
             return jsonify({"error": "new_name, patient_id_number, or visit_date required"}), 400
-        if new_name:
-            metadata['display_name'] = new_name
-            has_patient_meta = bool(str(metadata.get('patient_name') or '').strip())
-            is_medical_row = _is_medical_s3_key(str(rows[0].get('input_s3_key') or ''))
-            if patient_name:
-                metadata['patient_name'] = patient_name[:120]
-            elif has_patient_meta or is_medical_row:
-                # Keep Personal Area / medical list labels in sync with rename.
-                metadata['patient_name'] = new_name[:120]
-        if patient_id_number is not None:
-            if patient_id_number:
-                metadata['patient_id_number'] = patient_id_number
-            else:
-                metadata.pop('patient_id_number', None)
-        if visit_date is not None:
-            if visit_date:
-                metadata['visit_date'] = visit_date
-            else:
-                metadata.pop('visit_date', None)
+        if is_medical_row:
+            if not phi_crypto_ready():
+                return jsonify({"error": "Patient identifier encryption is not configured"}), 503
+            opened = open_patient_fields(metadata)
+            next_name = patient_name or new_name or opened.get("patient_name") or ""
+            metadata = seal_medical_metadata(
+                metadata,
+                patient_name=next_name,
+                patient_id_number=patient_id_number,
+                visit_date=visit_date,
+                clear_id=(has_patient_id_key and not patient_id_number),
+            )
+        else:
+            if new_name:
+                metadata['display_name'] = new_name
+                has_patient_meta = bool(str(metadata.get('patient_name') or '').strip())
+                if patient_name:
+                    metadata['patient_name'] = patient_name[:120]
+                elif has_patient_meta:
+                    metadata['patient_name'] = new_name[:120]
+            if patient_id_number is not None:
+                if patient_id_number:
+                    metadata['patient_id_number'] = patient_id_number
+                else:
+                    metadata.pop('patient_id_number', None)
+            if visit_date is not None:
+                if visit_date:
+                    metadata['visit_date'] = visit_date
+                else:
+                    metadata.pop('visit_date', None)
         patch_url = f"{supabase_url}/rest/v1/jobs?id=eq.{q_file}&user_id=eq.{q_user}"
         payload = {"metadata": metadata, "updated_at": datetime.utcnow().isoformat() + "Z"}
         r_patch = requests.patch(patch_url, headers={**headers, "Prefer": "return=representation"}, json=payload, timeout=12)
         if r_patch.status_code not in (200, 204):
             return jsonify({"error": r_patch.text or f"HTTP {r_patch.status_code}"}), r_patch.status_code
 
+        opened = open_patient_fields(metadata) if is_medical_row else {}
         return jsonify({
             "ok": True,
             "file_id": file_id,
-            "file_name": new_name or str(metadata.get('display_name') or metadata.get('patient_name') or ''),
-            "patient_id_number": metadata.get('patient_id_number') or '',
+            "file_name": (
+                opened.get("patient_name")
+                or new_name
+                or str(metadata.get('display_name') or '')
+            ),
+            "patient_id_number": (
+                opened.get("patient_id_number")
+                if is_medical_row
+                else (metadata.get('patient_id_number') or '')
+            ),
             "visit_date": metadata.get('visit_date') or '',
         }), 200
     except Exception as e:
         logging.exception("recording_rename failed")
+        return jsonify({"error": str(e)}), 500
+
+
+def _jobs_row_is_medical(row):
+    if not isinstance(row, dict):
+        return False
+    if _is_medical_s3_key(str(row.get('input_s3_key') or '')):
+        return True
+    md = row.get('metadata') if isinstance(row.get('metadata'), dict) else {}
+    return bool(
+        str(md.get('patient_name_enc') or '').strip()
+        or str(md.get('patient_id_number_enc') or '').strip()
+        or str(md.get('patient_name') or '').strip()
+        or str(md.get('patient_id_number') or '').strip()
+    )
+
+
+def _maybe_seal_medical_job_row(row, *, persist=False):
+    """Return a jobs row with medical metadata sealed when leftover plaintext remains."""
+    if not isinstance(row, dict) or not _jobs_row_is_medical(row):
+        return row
+    md = row.get('metadata') if isinstance(row.get('metadata'), dict) else {}
+    if not metadata_has_plaintext_phi(md):
+        # Still normalize display_name away from a decrypted patient name.
+        opened = open_patient_fields(md)
+        display = str(md.get('display_name') or '').strip()
+        original = str(md.get('original_filename') or '').strip()
+        name = opened.get('patient_name') or ''
+        if not (name and (display == name or original == name)):
+            return row
+    if not phi_crypto_ready():
+        return row
+    sealed = seal_medical_metadata(md)
+    out = dict(row)
+    out['metadata'] = sealed
+    if persist and explicit_phi_key_configured() and row.get('id'):
+        try:
+            supabase_url, service_key, headers = _supabase_rest_config()
+            from urllib.parse import quote
+            patch_url = f"{supabase_url}/rest/v1/jobs?id=eq.{quote(str(row['id']), safe='')}"
+            payload = {"metadata": sealed, "updated_at": datetime.utcnow().isoformat() + "Z"}
+            r_patch = _supabase_http_request(
+                'PATCH',
+                patch_url,
+                json=payload,
+                headers={**headers, "Prefer": "return=minimal"},
+                timeout=12,
+            )
+            if r_patch.status_code not in (200, 204):
+                logging.warning(
+                    "medical PHI lazy seal failed job=%s status=%s",
+                    str(row.get('id'))[:12],
+                    r_patch.status_code,
+                )
+        except Exception:
+            logging.exception("medical PHI lazy seal failed job=%s", str(row.get('id'))[:12])
+    return out
+
+
+def _client_job_payload(row):
+    medical = _jobs_row_is_medical(row)
+    md = row.get('metadata') if isinstance(row.get('metadata'), dict) else {}
+    return {
+        "id": row.get("id"),
+        "created_at": row.get("created_at"),
+        "input_s3_key": row.get("input_s3_key"),
+        "result_s3_key": row.get("result_s3_key"),
+        "runpod_job_id": row.get("runpod_job_id"),
+        "status": row.get("status"),
+        "metadata": client_safe_metadata(md, medical=medical),
+    }
+
+
+def _list_jobs_for_user(user_id, select="id,created_at,input_s3_key,result_s3_key,runpod_job_id,metadata,status"):
+    supabase_url, _service_key, headers = _supabase_rest_config()
+    from urllib.parse import quote
+    uid = quote(str(user_id), safe='')
+    rows = []
+    offset = 0
+    page = 1000
+    while True:
+        url = (
+            f"{supabase_url}/rest/v1/jobs?user_id=eq.{uid}"
+            f"&select={select}&order=created_at.desc&limit={page}&offset={offset}"
+        )
+        r = _supabase_http_request('GET', url, headers=headers, timeout=20)
+        if r.status_code != 200:
+            raise RuntimeError(r.text or f"jobs list HTTP {r.status_code}")
+        chunk = r.json() if r.content else []
+        if not isinstance(chunk, list):
+            break
+        rows.extend([row for row in chunk if isinstance(row, dict)])
+        if len(chunk) < page:
+            break
+        offset += page
+        if offset > 20000:
+            break
+    return rows
+
+
+def _get_owned_job_row(user_id, file_id):
+    supabase_url, _service_key, headers = _supabase_rest_config()
+    from urllib.parse import quote
+    q_user = quote(str(user_id), safe='')
+    q_file = quote(str(file_id), safe='')
+    select = "id,created_at,input_s3_key,result_s3_key,runpod_job_id,metadata,status"
+    for field in ("id", "runpod_job_id"):
+        url = (
+            f"{supabase_url}/rest/v1/jobs?{field}=eq.{q_file}&user_id=eq.{q_user}"
+            f"&select={select}&limit=1"
+        )
+        r = _supabase_http_request('GET', url, headers=headers, timeout=12)
+        if r.status_code != 200:
+            continue
+        rows = r.json() if r.content else []
+        if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+            return rows[0]
+    return None
+
+
+@app.route('/api/medical/recordings', methods=['GET'])
+def medical_recordings_list():
+    """Personal-area list with patient name/ID decrypted in memory for the owner."""
+    try:
+        user_id, auth_error = _bearer_user_or_error()
+        if auth_error:
+            return auth_error
+        rows = _list_jobs_for_user(user_id)
+        jobs = []
+        for row in rows:
+            sealed = _maybe_seal_medical_job_row(row, persist=True)
+            jobs.append(_client_job_payload(sealed))
+        return jsonify({"ok": True, "jobs": jobs}), 200
+    except Exception as e:
+        logging.exception("medical_recordings_list failed")
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/medical/recordings/<file_id>', methods=['GET'])
+def medical_recording_detail(file_id):
+    """One owned recording with patient name/ID decrypted in memory."""
+    try:
+        user_id, auth_error = _bearer_user_or_error()
+        if auth_error:
+            return auth_error
+        if not file_id:
+            return jsonify({"error": "file_id required"}), 400
+        row = _get_owned_job_row(user_id, file_id)
+        if not row:
+            return jsonify({"error": "Recording not found"}), 404
+        sealed = _maybe_seal_medical_job_row(row, persist=True)
+        return jsonify({"ok": True, "job": _client_job_payload(sealed)}), 200
+    except Exception as e:
+        logging.exception("medical_recording_detail failed")
         return jsonify({"error": str(e)}), 500
 
 
@@ -11589,6 +11774,7 @@ _QS_RATE_RULES = (
     ('/api/wrap_transcript_text', 20, 60),
     ('/api/medical/complete_stream_transcription', 20, 60),
     ('/api/medical/transcribe_gaps', 20, 60),
+    ('/api/medical/recordings', 60, 60),
     ('/api/runpod_scale', 10, 60),
 )
 
@@ -13140,7 +13326,7 @@ def _merge_job_qs_trigger(runpod_job_id, merge_qs_trigger, update_job_status=Non
     do not write them to jobs.status: Postgres uses an enum (e.g. processing/completed) that rejects those strings.
     """
     try:
-        row = _get_job_row_by_runpod_job_id(runpod_job_id, select="id,metadata,status")
+        row = _get_job_row_by_runpod_job_id(runpod_job_id, select="id,metadata,status,input_s3_key")
         if not row or not row.get("id"):
             # Expected for anonymous / pre-claim jobs — do not warn on every preprocess tick.
             jid = str(runpod_job_id or "")
@@ -13160,6 +13346,8 @@ def _merge_job_qs_trigger(runpod_job_id, merge_qs_trigger, update_job_status=Non
         if update_job_status is not None:
             qt["trigger_status"] = update_job_status
         md[_QS_TRIGGER_META_KEY] = qt
+        if _is_medical_s3_key(str(row.get("input_s3_key") or "")) and metadata_has_plaintext_phi(md) and phi_crypto_ready():
+            md = seal_medical_metadata(md)
         supabase_url = (os.environ.get("SUPABASE_URL") or "").rstrip("/")
         service_key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
         headers = {**_supabase_service_headers(service_key), "Prefer": "return=representation"}
@@ -13481,14 +13669,21 @@ def _jobs_ensure_medical_row(
     pn = str(patient_name or '').strip()
     pid = str(patient_id_number or '').strip()
     vd = str(visit_date or '').strip()
-    if pn:
-        md['patient_name'] = pn
-        md.setdefault('display_name', pn)
-        md.setdefault('original_filename', pn)
-    if pid:
-        md['patient_id_number'] = pid
     if vd:
         md['visit_date'] = vd
+    if phi_crypto_ready():
+        md = seal_medical_metadata(
+            md,
+            patient_name=pn or None,
+            patient_id_number=pid or None,
+            visit_date=vd or None,
+        )
+    else:
+        logging.error("medical jobs row skipped plaintext patient fields; encryption key missing")
+        md['display_name'] = public_medical_display_name(vd)
+        md['original_filename'] = md['display_name']
+        for leak in ('patient_name', 'patientName', 'patient_id_number', 'patientIdNumber', 'national_id'):
+            md.pop(leak, None)
 
     now = datetime.utcnow().isoformat() + 'Z'
     patch = {

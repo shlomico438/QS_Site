@@ -7038,6 +7038,7 @@ async function qsSupabaseAccessToken() {
         || url.indexOf('/api/sign-s3') >= 0
         || url.indexOf('/api/delete-uploaded-input') >= 0
         || url.indexOf('/api/save_job_result') >= 0
+        || url.indexOf('/api/medical/recordings') >= 0
         || url.indexOf('/api/charge_job_credits') >= 0
         || url.indexOf('/api/format_transcript_summary') >= 0
         || url.indexOf('/api/export_docx') >= 0
@@ -10574,11 +10575,60 @@ async function initPersonalPage() {
     }
 
     wrap.style.display = 'block';
-    const { data: jobs, error } = await supabase
-        .from('jobs')
-        .select('id, created_at, input_s3_key, result_s3_key, runpod_job_id, metadata, status')
-        .eq('user_id', user.id)
-        .order('created_at', { ascending: false });
+    const loadPersonalJobs = async () => {
+        const preferMedical = (
+            (typeof qsShouldPreferMedicalAppShell === 'function' && qsShouldPreferMedicalAppShell())
+            || (typeof isMedicalModeEnabled === 'function' && isMedicalModeEnabled())
+        );
+        const fromSupabase = async () => {
+            const { data, error } = await supabase
+                .from('jobs')
+                .select('id, created_at, input_s3_key, result_s3_key, runpod_job_id, metadata, status')
+                .eq('user_id', user.id)
+                .order('created_at', { ascending: false });
+            return { jobs: data, error };
+        };
+        const fromMedicalApi = async () => {
+            const headers = (typeof qsMedicalJsonHeaders === 'function')
+                ? await qsMedicalJsonHeaders()
+                : { 'Content-Type': 'application/json' };
+            const rr = await fetch('/api/medical/recordings', { headers });
+            const out = await rr.json().catch(() => ({}));
+            if (!rr.ok) {
+                const err = new Error(out.error || `HTTP ${rr.status}`);
+                err.status = rr.status;
+                throw err;
+            }
+            return { jobs: Array.isArray(out.jobs) ? out.jobs : [], error: null };
+        };
+        if (preferMedical) return fromMedicalApi();
+        const listed = await fromSupabase();
+        const rows = Array.isArray(listed.jobs) ? listed.jobs : [];
+        const hasMedical = rows.some((job) => {
+            const key = String((job && job.input_s3_key) || '');
+            return (
+                (typeof isMedicalLayoutS3Key === 'function' && isMedicalLayoutS3Key(key))
+                || (typeof isMedicalLayoutRawAudioKey === 'function' && isMedicalLayoutRawAudioKey(key))
+            );
+        });
+        if (hasMedical) {
+            try {
+                return await fromMedicalApi();
+            } catch (_) {
+                return listed;
+            }
+        }
+        return listed;
+    };
+    let jobs = [];
+    let error = null;
+    try {
+        const listed = await loadPersonalJobs();
+        jobs = listed.jobs;
+        error = listed.error;
+    } catch (loadErr) {
+        error = loadErr;
+    }
 
     if (error) {
         if (emptyMsg) {
@@ -11076,7 +11126,9 @@ async function initPersonalPage() {
                         });
                         const out = await rr.json().catch(() => ({}));
                         if (!rr.ok) throw new Error(out.error || `HTTP ${rr.status}`);
-                        file.file_name = next;
+                        file.file_name = String(out.file_name || next).trim() || next;
+                        if (out.patient_id_number) file.patient_id_number = String(out.patient_id_number);
+                        file._base_name = file.file_name;
                         renamingId = null;
                         renameDraft = '';
                         const q = String(searchInput.value || '').trim().toLowerCase();
@@ -11323,6 +11375,22 @@ async function initOpenInAppImpl(jobIdStr) {
         if (typeof showStatus === 'function') showStatus('Could not load file.', true);
         return;
     }
+    try {
+        const clinicalOpen = (
+            (typeof isMedicalLayoutS3Key === 'function' && isMedicalLayoutS3Key(job.input_s3_key))
+            || (typeof isMedicalLayoutRawAudioKey === 'function' && isMedicalLayoutRawAudioKey(job.input_s3_key))
+        );
+        if (clinicalOpen && job.id) {
+            const headers = (typeof qsMedicalJsonHeaders === 'function')
+                ? await qsMedicalJsonHeaders()
+                : { 'Content-Type': 'application/json' };
+            const rr = await fetch(`/api/medical/recordings/${encodeURIComponent(job.id)}`, { headers });
+            const out = await rr.json().catch(() => ({}));
+            if (rr.ok && out && out.job && out.job.metadata && typeof out.job.metadata === 'object') {
+                job.metadata = out.job.metadata;
+            }
+        }
+    } catch (_) {}
     const resolvedJobId = job.id;
     // Clinical job on Core (or any non-/medical path) → bounce into medical shell so boot keeps HIPAA mode.
     try {
@@ -13234,11 +13302,17 @@ async function createJobOnUpload({ jobId, s3Key, displayName, patientName, patie
     const visitDate = (typeof isMedicalModeEnabled === 'function' && isMedicalModeEnabled())
         ? qsNormalizeMedicalVisitDate(qsReadMedicalVisitDate())
         : '';
-    const niceName = String(
-        displayName
+    const isMedicalJobEarly = !!(
+        (typeof isMedicalModeEnabled === 'function' && isMedicalModeEnabled())
         || patient
-        || qsRecordingDisplayNameFromUpload()
-        || ''
+        || patientId
+        || visitDate
+    );
+    const medicalPublicLabel = visitDate || 'ביקור';
+    const niceName = String(
+        isMedicalJobEarly
+            ? medicalPublicLabel
+            : (displayName || qsRecordingDisplayNameFromUpload() || '')
     ).trim();
     const durationSec = (
         (typeof qsRecallMediaDurationSec === 'function' ? qsRecallMediaDurationSec(jobId) : 0)
@@ -13268,8 +13342,8 @@ async function createJobOnUpload({ jobId, s3Key, displayName, patientName, patie
         metadata: {
             job_id: jobId,
             ...(niceName ? { display_name: niceName, original_filename: niceName } : {}),
-            ...(patient ? { patient_name: patient } : {}),
-            ...(patientId ? { patient_id_number: patientId } : {}),
+            ...(!isMedicalJob && patient ? { patient_name: patient } : {}),
+            ...(!isMedicalJob && patientId ? { patient_id_number: patientId } : {}),
             ...(visitDate ? { visit_date: visitDate } : {}),
             ...(micLabel ? { mic_label: micLabel, mic_type: micLabel } : {}),
             ...(micDeviceId ? { mic_device_id: micDeviceId } : {}),
@@ -13295,6 +13369,7 @@ async function createJobOnUpload({ jobId, s3Key, displayName, patientName, patie
                 localStorage.setItem('lastJobDbId', existing.id);
                 if (typeof isMedicalModeEnabled === 'function' && isMedicalModeEnabled()) {
                     qsBindMedicalSessionJobDbId(existing.id);
+                    try { void qsSyncMedicalPatientNameToCurrentJob(patient, patientId, visitDate); } catch (_) {}
                 }
                 const identityPatch = { updated_at: new Date().toISOString() };
                 if (user_name && !existing.user_name) identityPatch.user_name = user_name;
@@ -13336,6 +13411,7 @@ async function createJobOnUpload({ jobId, s3Key, displayName, patientName, patie
         localStorage.setItem('lastJobDbId', data.id);
         if (typeof isMedicalModeEnabled === 'function' && isMedicalModeEnabled()) {
             qsBindMedicalSessionJobDbId(data.id);
+            try { void qsSyncMedicalPatientNameToCurrentJob(patient, patientId, visitDate); } catch (_) {}
         }
         return data.id;
     }
@@ -13495,7 +13571,17 @@ async function ensureJobRecordOnExport(opts) {
     const info = getAuthUserDisplayInfo(user);
     const user_name = info.displayName === 'Account' ? null : info.displayName;
     const user_email = info.email || null;
-    const niceName = qsRecordingDisplayNameFromUpload();
+    const medicalExport = (
+        (typeof isMedicalModeEnabled === 'function' && isMedicalModeEnabled())
+        || (typeof isMedicalLayoutS3Key === 'function' && isMedicalLayoutS3Key(s3Key))
+        || (typeof isMedicalLayoutRawAudioKey === 'function' && isMedicalLayoutRawAudioKey(s3Key))
+    );
+    const visitDateExport = medicalExport && typeof qsReadMedicalVisitDate === 'function'
+        ? qsNormalizeMedicalVisitDate(qsReadMedicalVisitDate())
+        : '';
+    const niceName = medicalExport
+        ? (visitDateExport || 'ביקור')
+        : qsRecordingDisplayNameFromUpload();
     const durationSec = (
         (typeof qsRecallMediaDurationSec === 'function' ? qsRecallMediaDurationSec(jobId) : 0)
         || Number(window.__QS_UPLOAD_MEDIA_DURATION_SEC)
@@ -13512,6 +13598,7 @@ async function ensureJobRecordOnExport(opts) {
         metadata: {
             job_id: jobId || null,
             ...(niceName ? { display_name: niceName, original_filename: niceName } : {}),
+            ...(visitDateExport ? { visit_date: visitDateExport } : {}),
             ...(Number.isFinite(durationSec) && durationSec > 0
                 ? { file_duration_sec: durationSec, credit_file_duration_sec: durationSec }
                 : {}),
@@ -24069,6 +24156,11 @@ document.addEventListener('DOMContentLoaded', () => {
                     if (session.s3Key && !keys.includes(session.s3Key)) keys.push(session.s3Key);
                     md.continuation_audio_keys = keys;
                     md.continued_at = new Date().toISOString();
+                    ['patient_name', 'patientName', 'patient_id_number', 'patientIdNumber', 'national_id']
+                        .forEach((k) => { try { delete md[k]; } catch (_) {} });
+                    const visitLabel = String(md.visit_date || md.patient_visit_date || '').trim() || 'ביקור';
+                    md.display_name = visitLabel;
+                    md.original_filename = visitLabel;
                     try {
                         const micInfo = typeof qsReadMedicalMicInfoForJob === 'function'
                             ? qsReadMedicalMicInfoForJob()
