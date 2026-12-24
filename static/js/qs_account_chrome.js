@@ -70,6 +70,7 @@
                     <option value="physician" data-i18n="medical_specialty_physician">${T('medical_specialty_physician', 'Family medicine')}</option>
                     <option value="neurology" data-i18n="medical_specialty_neurology">${T('medical_specialty_neurology', 'Neurology')}</option>
                     <option value="orthopedics" data-i18n="medical_specialty_orthopedics">${T('medical_specialty_orthopedics', 'Orthopedics')}</option>
+                    <option value="hematology" data-i18n="medical_specialty_hematology">${T('medical_specialty_hematology', 'Hematology')}</option>
                     <option value="psychologist" data-i18n="medical_specialty_psychologist">${T('medical_specialty_psychologist', 'Psychology')}</option>
                     <option value="occupational_therapist" data-i18n="medical_specialty_occupational_therapist">${T('medical_specialty_occupational_therapist', 'Occupational therapy')}</option>
                     <option value="physiotherapist" data-i18n="medical_specialty_physiotherapist">${T('medical_specialty_physiotherapist', 'Physiotherapy')}</option>

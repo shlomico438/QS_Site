@@ -32675,6 +32675,11 @@ function qsNormalizeMedicalSpecialtyValue(specialty) {
         orthopaedist: 'orthopedics',
         'אורתופדיה': 'orthopedics',
         'אורתופד': 'orthopedics',
+        hematologist: 'hematology',
+        haematology: 'hematology',
+        haematologist: 'hematology',
+        'המטולוגיה': 'hematology',
+        'המטולוג': 'hematology',
         psychology: 'psychologist',
         'פסיכולוגיה': 'psychologist',
     };
