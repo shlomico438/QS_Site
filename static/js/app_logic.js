@@ -3483,6 +3483,90 @@ window.qsMedicalEndpointIsCold = function qsMedicalEndpointIsCold() {
     return st === 'off' || st === 'scaled_out' || !st;
 };
 
+function qsMedicalPatientConsentMetadata() {
+    const consent = window._medicalPatientConsent;
+    if (!consent || consent.consented !== true || !consent.timestamp) return {};
+    return {
+        patient_recording_consent: true,
+        patient_recording_consent_at: String(consent.timestamp),
+    };
+}
+
+function qsConfirmMedicalPatientRecordingConsent(options = {}) {
+    return new Promise((resolve) => {
+        const modal = document.getElementById('medical-record-consent-modal');
+        const panel = modal ? modal.querySelector('.medical-record-consent') : null;
+        const agree = document.getElementById('medical-record-consent-agree');
+        const startBtn = document.getElementById('medical-record-consent-start');
+        const cancelBtn = document.getElementById('medical-record-consent-cancel');
+        const onConfirm = typeof options.onConfirm === 'function' ? options.onConfirm : null;
+        const trigger = options.trigger || document.getElementById('medical-record-btn');
+        if (!modal || !agree || !startBtn) {
+            resolve(null);
+            return;
+        }
+        const isEn = String(window.currentLocale || document.documentElement.lang || 'he')
+            .toLowerCase()
+            .startsWith('en');
+        if (panel) panel.setAttribute('dir', isEn ? 'ltr' : 'rtl');
+        agree.checked = false;
+        startBtn.disabled = true;
+        let starting = false;
+        const syncStart = () => {
+            startBtn.disabled = !agree.checked || starting;
+        };
+        const cleanup = (result) => {
+            agree.removeEventListener('change', syncStart);
+            startBtn.removeEventListener('click', onStart);
+            if (cancelBtn) cancelBtn.removeEventListener('click', onCancel);
+            modal.removeEventListener('click', onBackdrop);
+            if (typeof window.qsA11yCloseDialog === 'function') {
+                window.qsA11yCloseDialog(modal);
+            } else {
+                modal.style.display = 'none';
+                modal.setAttribute('aria-hidden', 'true');
+                modal.hidden = true;
+                if (trigger && typeof trigger.focus === 'function') {
+                    try { trigger.focus(); } catch (_) {}
+                }
+            }
+            resolve(result);
+        };
+        const onStart = () => {
+            if (!agree.checked || starting) return;
+            starting = true;
+            startBtn.disabled = true;
+            const payload = { consented: true, timestamp: new Date().toISOString() };
+            try { if (onConfirm) onConfirm(payload); } catch (_) {}
+            cleanup(payload);
+        };
+        const onCancel = () => {
+            if (starting) return;
+            cleanup(null);
+        };
+        const onBackdrop = (e) => {
+            if (starting) return;
+            if (e.target === modal) cleanup(null);
+        };
+        agree.addEventListener('change', syncStart);
+        startBtn.addEventListener('click', onStart);
+        if (cancelBtn) cancelBtn.addEventListener('click', onCancel);
+        modal.addEventListener('click', onBackdrop);
+        if (typeof window.qsA11yOpenDialog === 'function') {
+            window.qsA11yOpenDialog(modal, {
+                returnFocus: trigger || null,
+                focusSelector: '#medical-record-consent-agree',
+                onEscape: onCancel,
+            });
+        } else {
+            modal.style.display = 'flex';
+            modal.setAttribute('aria-hidden', 'false');
+            modal.hidden = false;
+            try { agree.focus(); } catch (_) {}
+        }
+    });
+}
+
 function qsShowMedicalWakeChoiceModal() {
     return new Promise((resolve) => {
         const modal = document.getElementById('medical-wake-choice-modal');
@@ -13561,6 +13645,9 @@ async function createJobOnUpload({ jobId, s3Key, displayName, patientName, patie
             ...(isMedicalJob ? { kind: 'recording' } : {}),
             ...(micLabel ? { mic_label: micLabel, mic_type: micLabel } : {}),
             ...(micDeviceId ? { mic_device_id: micDeviceId } : {}),
+            ...(isMedicalJob && typeof qsMedicalPatientConsentMetadata === 'function'
+                ? qsMedicalPatientConsentMetadata()
+                : {}),
             ...(Number.isFinite(durationSec) && durationSec > 0
                 ? { file_duration_sec: durationSec, credit_file_duration_sec: durationSec }
                 : {}),
@@ -24411,6 +24498,9 @@ document.addEventListener('DOMContentLoaded', () => {
                             md.mic_type = micLabel;
                         }
                         if (micDeviceId) md.mic_device_id = micDeviceId;
+                        if (typeof qsMedicalPatientConsentMetadata === 'function') {
+                            Object.assign(md, qsMedicalPatientConsentMetadata());
+                        }
                     } catch (_) {}
                     await supabase
                         .from('jobs')
@@ -27341,6 +27431,15 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         window._medicalRecordingToggleBusy = true;
         try {
+            if (isMedicalModeEnabled()) {
+                const consent = await qsConfirmMedicalPatientRecordingConsent({
+                    trigger: medicalRecordBtn,
+                    onConfirm: (meta) => {
+                        window._medicalPatientConsent = meta;
+                    },
+                });
+                if (!consent || consent.consented !== true) return;
+            }
             await startMedicalRecording();
         } catch (e) {
             const msg = String((e && e.message) || e);

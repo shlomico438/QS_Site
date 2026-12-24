@@ -4033,6 +4033,155 @@ body.qs-app-busy #regular-start-modal .regular-asr-lang-wrap {
   background: #1e3a8a;
 }
 
+.medical-confirm-modal.medical-record-consent {
+  width: min(92vw, 540px);
+  padding: 28px 28px 24px;
+  border: 1px solid #e8eef2;
+  border-radius: 22px;
+  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.16);
+  text-align: center;
+  direction: rtl;
+}
+
+.medical-confirm-modal.medical-record-consent[dir="ltr"] {
+  direction: ltr;
+}
+
+.medical-record-consent-header {
+  display: grid;
+  grid-template-columns: 42px 1fr 42px;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 16px;
+}
+
+.medical-record-consent-mic {
+  grid-column: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: #e7f7f4;
+  color: #0f766e;
+}
+
+.medical-record-consent h3 {
+  grid-column: 2;
+  margin: 0;
+  font-size: 1.28rem;
+  font-weight: 800;
+  line-height: 1.35;
+  color: #0f172a;
+  text-align: center;
+}
+
+.medical-record-consent #medical-record-consent-message {
+  margin: 0 0 18px;
+  color: #64748b;
+  font-size: 0.98rem;
+  line-height: 1.65;
+  text-align: center;
+}
+
+.medical-confirm-modal.medical-record-consent p.medical-record-consent-policy {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #f8fafc;
+  color: #64748b;
+  font-size: 0.86rem;
+  line-height: 1.45;
+  text-align: center;
+}
+
+.medical-record-consent-lock {
+  display: inline-flex;
+  color: #94a3b8;
+  flex: 0 0 auto;
+}
+
+.medical-record-consent-check {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  margin: 0 0 20px;
+  padding: 14px 16px;
+  border: 1.5px solid #d7e3df;
+  border-radius: 12px;
+  background: #f8fafc;
+  color: #0f172a;
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.45;
+  text-align: start;
+  cursor: pointer;
+}
+
+.medical-record-consent-check:has(input:checked) {
+  border-color: #0f766e;
+  background: #f0fdfa;
+}
+
+.medical-record-consent-check input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  flex: 0 0 auto;
+  accent-color: #0f766e;
+}
+
+.medical-record-consent .medical-confirm-modal-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.medical-record-consent .medical-confirm-btn.primary {
+  flex: 1 1 auto;
+  min-block-size: 48px;
+  padding-block: 12px;
+  padding-inline: 18px;
+  border-radius: 12px;
+  background: #0f766e;
+  color: #ffffff;
+  font-size: 1.02rem;
+  font-weight: 700;
+}
+
+.medical-record-consent .medical-confirm-btn.primary:disabled {
+  background: #e2e8f0;
+  color: #64748b;
+  cursor: not-allowed;
+}
+
+.medical-record-consent-cancel {
+  flex: 0 0 auto;
+  border: none;
+  background: transparent;
+  color: #64748b;
+  font-size: 0.95rem;
+  font-weight: 600;
+  padding-block: 10px;
+  padding-inline: 8px;
+  cursor: pointer;
+}
+
+.medical-record-consent-check:focus-within,
+.medical-record-consent-check input:focus-visible,
+.medical-record-consent .medical-confirm-btn:focus-visible,
+.medical-record-consent-cancel:focus-visible {
+  outline: var(--focus-ring-outline);
+  outline-offset: var(--focus-ring-offset);
+}
+
 .medical-confirm-modal.medical-helper-gate {
   width: min(94vw, 560px);
   max-height: min(88vh, 760px);

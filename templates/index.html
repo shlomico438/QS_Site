@@ -422,6 +422,31 @@ try {
         </div>
 
         {% if medical_entry %}
+        <div id="medical-record-consent-modal" class="medical-confirm-modal-backdrop" style="display:none;" hidden aria-hidden="true">
+            <div class="medical-confirm-modal medical-record-consent" dir="{% if qs_is_en %}ltr{% else %}rtl{% endif %}" role="dialog" aria-modal="true" aria-labelledby="medical-record-consent-title" aria-describedby="medical-record-consent-message medical-record-consent-policy">
+                <div class="medical-record-consent-header">
+                    <span class="medical-record-consent-mic" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M6.5 11.5a5.5 5.5 0 0 0 11 0"></path><path d="M12 17v3"></path><path d="M9 20h6"></path></svg>
+                    </span>
+                    <h3 id="medical-record-consent-title" data-i18n="medical_record_consent_title">{% if qs_is_en %}Recording consent before the visit{% else %}אישור הקלטה לפני תחילת הביקור{% endif %}</h3>
+                </div>
+                <p id="medical-record-consent-message" data-i18n="medical_record_consent_message">{% if qs_is_en %}The visit recording is used only to prepare a summary. Inform the patient and get consent before starting; if they refuse, do not record.{% else %}הקלטת הביקור משמשת להפקת סיכום בלבד. יש לעדכן את המטופל ולקבל את הסכמתו לפני ההתחלה; אם סירב, אין להקליט.{% endif %}</p>
+                <p id="medical-record-consent-policy" class="medical-record-consent-policy">
+                    <span class="medical-record-consent-lock" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3"></path></svg>
+                    </span>
+                    <span data-i18n="medical_record_consent_policy">{% if qs_is_en %}Voice recordings are deleted within 72 hours after processing ends.{% else %}הקלטות קוליות נמחקות בתוך 72 שעות מסיום העיבוד.{% endif %}</span>
+                </p>
+                <label class="medical-record-consent-check" for="medical-record-consent-agree">
+                    <input type="checkbox" id="medical-record-consent-agree" aria-describedby="medical-record-consent-policy">
+                    <span data-i18n="medical_record_consent_agree">{% if qs_is_en %}I informed the patient and they agreed to the recording.{% else %}הודעתי למטופל והוא הסכים להקלטה.{% endif %}</span>
+                </label>
+                <div class="medical-confirm-modal-actions">
+                    <button type="button" id="medical-record-consent-start" class="medical-confirm-btn primary" data-i18n="medical_record_consent_start" disabled>{% if qs_is_en %}Start recording{% else %}התחלת הקלטה{% endif %}</button>
+                    <button type="button" id="medical-record-consent-cancel" class="medical-record-consent-cancel" data-i18n="cancel">{% if qs_is_en %}Cancel{% else %}ביטול{% endif %}</button>
+                </div>
+            </div>
+        </div>
         <div id="medical-delete-confirm-modal" class="medical-confirm-modal-backdrop" style="display:none;" hidden aria-hidden="true">
             <div class="medical-confirm-modal" role="alertdialog" aria-modal="true" aria-labelledby="medical-delete-confirm-title" aria-describedby="medical-delete-confirm-message">
                 <h3 id="medical-delete-confirm-title" data-i18n="medical_delete_recording_title">מחיקת הקלטה</h3>
