@@ -42,6 +42,31 @@ class MedicalUserCoreRedirectTests(unittest.TestCase):
         resp = client.get("/en/products", follow_redirects=False)
         self.assertNotEqual(resp.status_code, 302)
 
+    def test_regular_personal_redirects_to_medical_personal(self):
+        import siteapp
+
+        client = siteapp.app.test_client()
+        client.set_cookie("qs_medical_user", "1")
+        resp = client.get("/personal", follow_redirects=False)
+        self.assertEqual(resp.status_code, 302)
+        self.assertTrue(str(resp.headers.get("Location") or "").endswith("/medical/personal"))
+
+    def test_english_personal_redirects_to_en_medical_personal(self):
+        import siteapp
+
+        client = siteapp.app.test_client()
+        client.set_cookie("qs_medical_user", "1")
+        resp = client.get("/en/personal", follow_redirects=False)
+        self.assertEqual(resp.status_code, 302)
+        self.assertIn("/en/medical/personal", str(resp.headers.get("Location") or ""))
+
+    def test_regular_personal_stays_without_cookie(self):
+        import siteapp
+
+        client = siteapp.app.test_client()
+        resp = client.get("/personal", follow_redirects=False)
+        self.assertEqual(resp.status_code, 200)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -889,6 +889,10 @@ header.site-header.navbar {
     white-space: nowrap !important;
     text-align: center !important;
 }
+.site-header .nav-item[hidden],
+.site-header .nav-cta-btn[hidden] {
+    display: none !important;
+}
 .site-header .navbar-main-actions {
     justify-content: flex-end !important;
     gap: 14px !important;
@@ -8272,6 +8276,8 @@ html[dir="rtl"] .upload-status {
     }
 }
 
+}
+
 /* iOS Safari: layout chrome + 100vh/100% often exceeds the *visible* viewport, so the page
    gains a tiny bit of scroll and the transcript controls-bar sits just below the fold.
    Clamp the shell to the small viewport height and tighten medical vertical spacing. */
@@ -8393,6 +8399,12 @@ html[dir="rtl"] .upload-status {
   }
   .personal-area-header-row h1 {
     margin-bottom: 0;
+  }
+  .personal-area-header-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
   .personal-close-btn {
     display: inline-flex;
@@ -8598,7 +8610,6 @@ html[dir="rtl"] .upload-status {
     position: relative;
     display: inline-block;
   }
- }
 
 /* Personal area mobile: keep table usable without breaking layout */
 @media (max-width: 900px) {
@@ -10368,4 +10379,98 @@ textarea:focus:not(:focus-visible) {
     clip: rect(0, 0, 0, 0) !important;
     white-space: nowrap !important;
     border: 0 !important;
+}
+
+.patient-history-lead {
+    color: var(--text-secondary);
+    margin: 0 0 18px;
+}
+.patient-history-search {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    margin-bottom: 16px;
+}
+.patient-history-search label {
+    font-weight: 600;
+    color: var(--text-primary);
+}
+.patient-history-search .personal-search-input {
+    max-width: 220px;
+}
+.patient-history-search-btn {
+    border: 0;
+    border-radius: 999px;
+    background: #0f766e;
+    color: #fff;
+    font-weight: 650;
+    padding: 10px 16px;
+    cursor: pointer;
+}
+.patient-history-status {
+    color: var(--text-secondary);
+}
+.patient-history-patient {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+    color: var(--text-primary);
+}
+.patient-history-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.patient-history-item {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    text-align: start;
+    border: 1px solid var(--border-soft);
+    background: var(--bg-surface);
+    border-radius: 12px;
+    padding: 12px 14px;
+    cursor: pointer;
+}
+.patient-history-item:hover,
+.patient-history-item.is-active {
+    border-color: #0f766e;
+}
+.patient-history-item-kind {
+    color: var(--text-secondary);
+    font-size: 0.85rem;
+}
+.patient-history-detail {
+    margin-top: 22px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-soft);
+    border-radius: 16px;
+    padding: 16px 18px 20px;
+}
+.patient-history-detail-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    align-items: center;
+    margin-bottom: 12px;
+}
+.patient-history-detail h2,
+.patient-history-detail h3 {
+    margin: 0 0 8px;
+}
+.patient-history-block {
+    white-space: pre-wrap;
+    background: var(--bg-page);
+    border-radius: 12px;
+    padding: 12px;
+    margin-bottom: 14px;
+    color: var(--text-primary);
+}
+.patient-history-transcript {
+    font-family: inherit;
+    max-height: 420px;
+    overflow: auto;
 }

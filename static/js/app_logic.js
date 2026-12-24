@@ -389,6 +389,7 @@ function _qsIsMedicalAdjacentPath(pathname) {
         p === '/personal' || p === '/history'
         || p === '/en/personal' || p === '/en/history'
         || p.endsWith('/personal') || p.endsWith('/history')
+        || p === '/medical/patients' || p === '/en/medical/patients'
     );
 }
 
@@ -7039,6 +7040,7 @@ async function qsSupabaseAccessToken() {
         || url.indexOf('/api/delete-uploaded-input') >= 0
         || url.indexOf('/api/save_job_result') >= 0
         || url.indexOf('/api/medical/recordings') >= 0
+        || url.indexOf('/api/medical/patient-history') >= 0
         || url.indexOf('/api/charge_job_credits') >= 0
         || url.indexOf('/api/format_transcript_summary') >= 0
         || url.indexOf('/api/export_docx') >= 0
@@ -9607,9 +9609,28 @@ function qsSyncNavWorkspaceCta(isSignedIn) {
         if (isSignedIn) {
             el.style.display = '';
             el.hidden = false;
-            el.href = '/personal';
+            el.href = (typeof qsPersonalAreaPath === 'function') ? qsPersonalAreaPath() : '/personal';
             el.setAttribute('data-i18n', 'nav_personal');
             el.textContent = T('nav_personal');
+        } else {
+            el.style.display = 'none';
+            el.hidden = true;
+        }
+    });
+    const historyDesktop = document.getElementById('nav-patient-history-cta');
+    const historyMobile = document.getElementById('nav-patient-history-mobile');
+    const showHistory = !!(isSignedIn && typeof qsShouldPreferMedicalAppShell === 'function' && qsShouldPreferMedicalAppShell());
+    const historyHref = (String(window.currentLocale || document.documentElement.lang || 'he').toLowerCase().startsWith('en'))
+        ? '/en/medical/patients'
+        : '/medical/patients';
+    [historyDesktop, historyMobile].forEach((el) => {
+        if (!el) return;
+        if (showHistory) {
+            el.style.display = '';
+            el.hidden = false;
+            el.href = historyHref;
+            el.setAttribute('data-i18n', 'nav_patient_history');
+            el.textContent = T('nav_patient_history');
         } else {
             el.style.display = 'none';
             el.hidden = true;
@@ -10566,6 +10587,15 @@ async function initPersonalPage() {
             closeBtn.href = (typeof qsNavLogoTargetPath === 'function' ? qsNavLogoTargetPath() : '/') || '/';
         }
     }
+    const historyLink = document.getElementById('personal-patient-history-link');
+    if (historyLink) {
+        const showHistory = (typeof qsIsMedicalPersonalPath === 'function' && qsIsMedicalPersonalPath())
+            || (typeof qsShouldPreferMedicalAppShell === 'function' && qsShouldPreferMedicalAppShell());
+        historyLink.hidden = !showHistory;
+        historyLink.style.display = showHistory ? '' : 'none';
+        const isEn = String(window.currentLocale || document.documentElement.lang || 'he').toLowerCase().startsWith('en');
+        historyLink.href = isEn ? '/en/medical/patients' : '/medical/patients';
+    }
 
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) {
@@ -10575,11 +10605,8 @@ async function initPersonalPage() {
     }
 
     wrap.style.display = 'block';
+    const onMedicalPersonal = typeof qsIsMedicalPersonalPath === 'function' && qsIsMedicalPersonalPath();
     const loadPersonalJobs = async () => {
-        const preferMedical = (
-            (typeof qsShouldPreferMedicalAppShell === 'function' && qsShouldPreferMedicalAppShell())
-            || (typeof isMedicalModeEnabled === 'function' && isMedicalModeEnabled())
-        );
         const fromSupabase = async () => {
             const { data, error } = await supabase
                 .from('jobs')
@@ -10601,23 +10628,20 @@ async function initPersonalPage() {
             }
             return { jobs: Array.isArray(out.jobs) ? out.jobs : [], error: null };
         };
-        if (preferMedical) return fromMedicalApi();
-        const listed = await fromSupabase();
-        const rows = Array.isArray(listed.jobs) ? listed.jobs : [];
-        const hasMedical = rows.some((job) => {
+        const isMedicalJob = (job) => {
             const key = String((job && job.input_s3_key) || '');
             return (
                 (typeof isMedicalLayoutS3Key === 'function' && isMedicalLayoutS3Key(key))
                 || (typeof isMedicalLayoutRawAudioKey === 'function' && isMedicalLayoutRawAudioKey(key))
             );
-        });
-        if (hasMedical) {
-            try {
-                return await fromMedicalApi();
-            } catch (_) {
-                return listed;
-            }
+        };
+        if (onMedicalPersonal) {
+            const listed = await fromMedicalApi();
+            listed.jobs = (Array.isArray(listed.jobs) ? listed.jobs : []).filter(isMedicalJob);
+            return listed;
         }
+        const listed = await fromSupabase();
+        listed.jobs = (Array.isArray(listed.jobs) ? listed.jobs : []).filter((job) => !isMedicalJob(job));
         return listed;
     };
     let jobs = [];
@@ -11306,6 +11330,195 @@ function clearOpenJobStandardSummaryHost() {
 
 /** In-flight de-dupe so DOMContentLoaded + SIGNED_IN don't double-fetch the same job. */
 const _qsOpenInAppLocks = new Map();
+
+function qsPatientHistoryPath() {
+    const isEn = String(window.currentLocale || document.documentElement.lang || 'he').toLowerCase().startsWith('en');
+    return isEn ? '/en/medical/patients' : '/medical/patients';
+}
+
+function qsMedicalPersonalPath() {
+    const isEn = String(window.currentLocale || document.documentElement.lang || 'he').toLowerCase().startsWith('en');
+    return isEn ? '/en/medical/personal' : '/medical/personal';
+}
+
+function qsIsMedicalPersonalPath(pathname) {
+    const p = String(pathname != null ? pathname : ((window.location && window.location.pathname) || '/'))
+        .replace(/\/+$/, '') || '/';
+    return p === '/medical/personal' || p === '/en/medical/personal';
+}
+
+function qsPersonalAreaPath() {
+    if (typeof qsShouldPreferMedicalAppShell === 'function' && qsShouldPreferMedicalAppShell()) {
+        return qsMedicalPersonalPath();
+    }
+    const path = String((window.location && window.location.pathname) || '');
+    if (path === '/en/personal' || path.startsWith('/en/')) return '/en/personal';
+    return '/personal';
+}
+window.qsMedicalPersonalPath = qsMedicalPersonalPath;
+window.qsIsMedicalPersonalPath = qsIsMedicalPersonalPath;
+window.qsPersonalAreaPath = qsPersonalAreaPath;
+
+function qsFormatPatientHistoryDate(raw) {
+    const iso = String(raw || '').trim();
+    const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (m) return `${m[3]}/${m[2]}/${m[1]}`;
+    return iso;
+}
+
+async function initMedicalPatientHistoryPage() {
+    const guestMsg = document.getElementById('patient-history-guest-msg');
+    const wrap = document.getElementById('patient-history-wrap');
+    const form = document.getElementById('patient-history-form');
+    const idInput = document.getElementById('patient-history-id');
+    const statusEl = document.getElementById('patient-history-status');
+    const resultEl = document.getElementById('patient-history-result');
+    const listEl = document.getElementById('patient-history-list');
+    const nameEl = document.getElementById('patient-history-name');
+    const idLabelEl = document.getElementById('patient-history-id-label');
+    const detailEl = document.getElementById('patient-history-detail');
+    const detailTitle = document.getElementById('patient-history-detail-title');
+    const summaryEl = document.getElementById('patient-history-summary');
+    const transcriptEl = document.getElementById('patient-history-transcript');
+    const openApp = document.getElementById('patient-history-open-app');
+    const closeBtn = document.getElementById('patient-history-close-btn');
+    if (!wrap || !form || !idInput || !listEl) return;
+    if (closeBtn) closeBtn.href = '/medical';
+
+    const t = (key, fallback) => ((typeof window.t === 'function' ? window.t(key) : '') || fallback);
+    const setStatus = (text, show) => {
+        if (!statusEl) return;
+        statusEl.hidden = !show;
+        statusEl.textContent = text || '';
+    };
+
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) {
+        if (guestMsg) guestMsg.style.display = 'block';
+        return;
+    }
+    wrap.style.display = 'block';
+
+    const renderSummary = (summary) => {
+        const parts = [];
+        const chief = String((summary && summary.chief_complaint) || '').trim();
+        const exam = String((summary && summary.examination) || '').trim();
+        const rec = String((summary && summary.recommendations) || '').trim();
+        if (chief) parts.push(chief);
+        if (exam) parts.push(exam);
+        if (rec) parts.push(rec);
+        return parts.join('\n\n') || t('patient_history_no_summary', 'אין סיכום שמור לביקור זה.');
+    };
+
+    const openDetail = async (jobId, btn) => {
+        listEl.querySelectorAll('.patient-history-item').forEach((el) => el.classList.remove('is-active'));
+        if (btn) btn.classList.add('is-active');
+        if (detailEl) detailEl.hidden = false;
+        if (detailTitle) detailTitle.textContent = t('patient_history_title', 'היסטוריית מטופל');
+        if (summaryEl) summaryEl.textContent = '';
+        if (transcriptEl) transcriptEl.textContent = '';
+        try {
+            const headers = await qsMedicalJsonHeaders();
+            const rr = await fetch(`/api/medical/patient-history/${encodeURIComponent(jobId)}`, { headers });
+            const out = await rr.json().catch(() => ({}));
+            if (!rr.ok) throw new Error(out.error || `HTTP ${rr.status}`);
+            const job = out.job || {};
+            const kindLabel = job.kind === 'document'
+                ? t('patient_history_document', 'מסמך')
+                : t('patient_history_recording', 'הקלטה');
+            if (detailTitle) {
+                detailTitle.textContent = `${qsFormatPatientHistoryDate(job.event_date)} · ${kindLabel}`;
+            }
+            if (openApp) {
+                openApp.href = (typeof qsOpenJobInAppUrl === 'function')
+                    ? qsOpenJobInAppUrl(job.id, job.input_s3_key || '')
+                    : ('/medical?open=' + encodeURIComponent(job.id));
+                openApp.hidden = job.kind === 'document';
+            }
+            if (job.kind === 'document' && !job.transcript && !(job.summary && (job.summary.chief_complaint || job.summary.examination))) {
+                if (summaryEl) summaryEl.textContent = t('patient_history_document_later', 'מסמך זה ייפתח כאן לאחר שיתווסף להיסטוריה.');
+                if (transcriptEl) transcriptEl.textContent = '';
+                return;
+            }
+            if (summaryEl) summaryEl.textContent = renderSummary(job.summary || {});
+            if (transcriptEl) {
+                transcriptEl.textContent = String(job.transcript || '').trim()
+                    || t('patient_history_no_transcript', 'אין תמליל שמור לביקור זה.');
+            }
+        } catch (err) {
+            if (summaryEl) summaryEl.textContent = (err && err.message) || t('could_not_load_list', 'Could not load list.');
+        }
+    };
+
+    const runSearch = async (rawId) => {
+        const patientId = (typeof qsNormalizeMedicalPatientIdNumber === 'function')
+            ? qsNormalizeMedicalPatientIdNumber(rawId)
+            : String(rawId || '').replace(/\D+/g, '').slice(0, 20);
+        if (detailEl) detailEl.hidden = true;
+        if (resultEl) resultEl.hidden = true;
+        listEl.innerHTML = '';
+        if (!patientId) {
+            setStatus(t('patient_history_need_id', 'הזינו ת.ז. לחיפוש.'), true);
+            return;
+        }
+        setStatus('', false);
+        try {
+            const headers = await qsMedicalJsonHeaders();
+            const rr = await fetch(`/api/medical/patient-history?patient_id_number=${encodeURIComponent(patientId)}`, { headers });
+            const out = await rr.json().catch(() => ({}));
+            if (!rr.ok) throw new Error(out.error || `HTTP ${rr.status}`);
+            const jobs = Array.isArray(out.jobs) ? out.jobs : [];
+            if (resultEl) resultEl.hidden = false;
+            if (nameEl) nameEl.textContent = String(out.patient_name || '').trim();
+            if (idLabelEl) {
+                const idHeading = t('medical_summary_patient_id_heading', 'ת.ז.');
+                idLabelEl.textContent = `${idHeading}: ${patientId}`;
+            }
+            if (!jobs.length) {
+                setStatus(t('patient_history_empty', 'לא נמצאו ביקורים או מסמכים למטופל זה.'), true);
+                return;
+            }
+            jobs.forEach((job) => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'patient-history-item';
+                btn.setAttribute('role', 'listitem');
+                const kindLabel = job.kind === 'document'
+                    ? t('patient_history_document', 'מסמך')
+                    : t('patient_history_recording', 'הקלטה');
+                btn.innerHTML = `
+                    <span>${escapeHtml(qsFormatPatientHistoryDate(job.event_date || job.visit_date || job.created_at))}</span>
+                    <span class="patient-history-item-kind">${escapeHtml(kindLabel)}</span>
+                `;
+                btn.addEventListener('click', () => { void openDetail(job.id, btn); });
+                listEl.appendChild(btn);
+            });
+        } catch (err) {
+            setStatus((err && err.message) || t('could_not_load_list', 'Could not load list.'), true);
+        }
+    };
+
+    form.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const id = String(idInput.value || '').trim();
+        try {
+            const url = new URL(window.location.href);
+            if (id) url.searchParams.set('id', id);
+            else url.searchParams.delete('id');
+            window.history.replaceState({}, '', url.pathname + url.search);
+        } catch (_) {}
+        void runSearch(id);
+    });
+
+    try {
+        const params = new URLSearchParams(window.location.search || '');
+        const preset = String(params.get('id') || '').trim();
+        if (preset) {
+            idInput.value = preset;
+            await runSearch(preset);
+        }
+    } catch (_) {}
+}
 
 /** Load a job in the app when user clicks "Open in app" (/?open=jobId). Loads file URL + transcript JSON. */
 async function initOpenInApp(jobId) {
@@ -13345,6 +13558,7 @@ async function createJobOnUpload({ jobId, s3Key, displayName, patientName, patie
             ...(!isMedicalJob && patient ? { patient_name: patient } : {}),
             ...(!isMedicalJob && patientId ? { patient_id_number: patientId } : {}),
             ...(visitDate ? { visit_date: visitDate } : {}),
+            ...(isMedicalJob ? { kind: 'recording' } : {}),
             ...(micLabel ? { mic_label: micLabel, mic_type: micLabel } : {}),
             ...(micDeviceId ? { mic_device_id: micDeviceId } : {}),
             ...(Number.isFinite(durationSec) && durationSec > 0
@@ -18487,6 +18701,17 @@ if (toggleAuthBtn) {
 document.addEventListener('DOMContentLoaded', async () => {
     window.__qsSimulationMode = false;
     window.__qsGptDisabled = false;
+    try {
+        const bootPersonalPath = String(window.location.pathname || '').replace(/\/+$/, '') || '/';
+        if (
+            (bootPersonalPath === '/personal' || bootPersonalPath === '/en/personal')
+            && typeof qsShouldPreferMedicalAppShell === 'function'
+            && qsShouldPreferMedicalAppShell()
+        ) {
+            window.location.replace(qsMedicalPersonalPath());
+            return;
+        }
+    } catch (_) {}
     try { qsCaptureReferralFromUrl(); } catch (_) {}
     // Guest→register return: leave init/SEO immediately so restore feels instant.
     try {
@@ -18578,9 +18803,23 @@ document.addEventListener('DOMContentLoaded', async () => {
         initHistoryPage();
     }
 
-    // Personal area (איזור אישי): table view with dropdown actions
-    if (typeof window.location !== 'undefined' && (window.location.pathname === '/personal' || window.location.pathname.endsWith('/personal'))) {
-        initPersonalPage();
+    // Personal area: regular /personal, medical /medical/personal
+    if (typeof window.location !== 'undefined') {
+        const personalPath = String(window.location.pathname || '').replace(/\/+$/, '') || '/';
+        const onRegularPersonal = personalPath === '/personal' || personalPath === '/en/personal';
+        const onMedicalPersonal = personalPath === '/medical/personal' || personalPath === '/en/medical/personal';
+        if (onRegularPersonal && typeof qsShouldPreferMedicalAppShell === 'function' && qsShouldPreferMedicalAppShell()) {
+            window.location.replace(qsMedicalPersonalPath());
+        } else if (onRegularPersonal || onMedicalPersonal) {
+            initPersonalPage();
+        }
+    }
+
+    if (typeof window.location !== 'undefined') {
+        const historyPath = String(window.location.pathname || '').replace(/\/+$/, '') || '/';
+        if (historyPath === '/medical/patients' || historyPath === '/en/medical/patients') {
+            initMedicalPatientHistoryPage();
+        }
     }
 
     const transcriptWindow = document.getElementById('transcript-window');
@@ -28146,7 +28385,7 @@ document.addEventListener('DOMContentLoaded', () => {
             isMedicalHomeHref = typeof qsIsMedicalAppPath === 'function' && qsIsMedicalAppPath(url.pathname);
             wantsResumeDraft = url.searchParams.get('resume_draft') === '1';
         } catch (_) {}
-        if (href === '/personal' || isDraftReturn || isMedicalHomeHref) {
+        if (href === '/personal' || href === '/en/personal' || href === '/medical/personal' || href === '/en/medical/personal' || isDraftReturn || isMedicalHomeHref) {
             if (isDraftReturn || wantsResumeDraft) {
                 try { qsClearMedicalSkipDraftSave(); } catch (_) {}
                 try { qsArmMedicalDraftResume(); } catch (_) {}

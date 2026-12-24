@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+
+{% block page_title %}{% if qs_is_en %}Personal area | QuickScribe Medical{% else %}איזור אישי | QuickScribe Medical{% endif %}{% endblock %}
+
+{% block content %}
+<div class="content-page personal-area-page medical-personal-area-page">
+    <div class="personal-area-header-row">
+        <h1 data-i18n="medical_personal_area_title">הביקורים שלי</h1>
+        <div class="personal-area-header-actions">
+            <a id="personal-patient-history-link" class="personal-close-btn" href="/medical/patients" data-i18n="nav_patient_history">היסטוריית מטופל</a>
+            <a id="personal-close-btn" class="personal-close-btn" href="/medical" data-i18n="personal_close_window">סגור וחזור לתמלול</a>
+        </div>
+    </div>
+    <p id="personal-guest-msg" style="display: none; color: #6b7280;" data-i18n="medical_personal_guest">התחברו כדי לראות את הביקורים שלכם.</p>
+
+    <div id="personal-library-wrap" class="personal-library-wrap" style="display: none;">
+        <div class="personal-search-wrap">
+            <input
+                id="personal-search-input"
+                class="personal-search-input"
+                type="search"
+                placeholder="🔍 חיפוש לפי שם או ת.ז."
+                aria-label="Search visits"
+                data-i18n-placeholder="medical_personal_search_placeholder"
+            >
+        </div>
+        <div id="personal-bulk-bar" class="personal-bulk-bar" hidden>
+            <label class="personal-bulk-select-all">
+                <input type="checkbox" id="personal-select-all" aria-label="Select all recordings">
+                <span>Select all</span>
+            </label>
+            <span id="personal-bulk-count" class="personal-bulk-count" aria-live="polite"></span>
+            <button type="button" id="personal-bulk-delete-btn" class="personal-bulk-delete-btn" disabled>Delete selected</button>
+        </div>
+        <p id="personal-empty-msg" class="personal-empty-msg" style="display: none;" data-i18n="medical_personal_empty">אין עדיין ביקורים. הקליטו ביקור במסך הרפואי.</p>
+        <div id="personal-recordings-list" class="personal-recordings-list" role="list"></div>
+    </div>
+</div>
+{% endblock %}

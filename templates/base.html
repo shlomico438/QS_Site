@@ -4,6 +4,20 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script>
+      (function () {
+        try {
+          var p = String(location.pathname || '').replace(/\/+$/, '') || '/';
+          if (p !== '/personal' && p !== '/en/personal') return;
+          var medical = false;
+          try { medical = String(localStorage.getItem('qs_medical_mode') || '').trim() === '1'; } catch (e1) {}
+          try { if (!medical && String(localStorage.getItem('qs_medical_user') || '').trim() === '1') medical = true; } catch (e2) {}
+          try { if (!medical && /(?:^|;\s*)qs_medical_user=1(?:;|$)/.test(String(document.cookie || ''))) medical = true; } catch (e3) {}
+          if (!medical) return;
+          location.replace(p === '/en/personal' ? '/en/medical/personal' : '/medical/personal');
+        } catch (e) {}
+      })();
+    </script>
     {# Mute console.log/info/debug/warn on production. Enable from DevTools: qsConsole(true) #}
     <script>
       (function () {
@@ -439,7 +453,8 @@
                 </nav>
 
                 <div class="navbar-main-actions">
-                    <a href="/personal" class="nav-cta-btn" id="nav-dashboard-cta" data-i18n="nav_personal" hidden style="display:none;">Personal Area</a>
+                    <a href="/medical/patients" class="nav-cta-btn" id="nav-patient-history-cta" data-i18n="nav_patient_history" hidden style="display:none;">Patient history</a>
+                    <a href="{% if medical_entry | default(false) or _nav_on_medical_path %}{{ '/en/medical/personal' if qs_is_en else '/medical/personal' }}{% else %}{{ '/en/personal' if qs_is_en else '/personal' }}{% endif %}" class="nav-cta-btn" id="nav-dashboard-cta" data-i18n="nav_personal" hidden style="display:none;">Personal Area</a>
                     <button type="button" class="hamburger-menu" id="hamburger-menu" data-i18n-aria-label="nav_open_menu_aria" aria-label="{% if qs_is_en %}Open menu{% else %}פתח תפריט{% endif %}" aria-expanded="false" aria-controls="nav-menu-mobile">
                         <span aria-hidden="true"></span>
                         <span aria-hidden="true"></span>
@@ -464,7 +479,8 @@
                 <a href="{{ nav_about_href }}" class="nav-item nav-about-link" data-i18n="nav_about">{% if qs_is_en %}About Us{% else %}אודות{% endif %}</a>
                 <a href="{{ nav_blog_href }}" class="nav-item nav-blog-link" data-i18n="nav_blog">{% if qs_is_en %}Blog{% else %}בלוג{% endif %}</a>
                 <a href="{{ nav_contact_href }}" class="nav-item nav-contact-link" data-i18n="nav_contact">{% if qs_is_en %}Contact{% else %}צור קשר{% endif %}</a>
-                <a href="/personal" class="nav-item nav-cta-btn nav-cta-btn--mobile" id="nav-new-session-btn" data-i18n="nav_personal" hidden style="display:none;">Personal Area</a>
+                <a href="/medical/patients" class="nav-item nav-cta-btn nav-cta-btn--mobile" id="nav-patient-history-mobile" data-i18n="nav_patient_history" hidden style="display:none;">Patient history</a>
+                <a href="{% if medical_entry | default(false) or request.path.startswith('/medical') or request.path.startswith('/en/medical') %}{{ '/en/medical/personal' if qs_is_en else '/medical/personal' }}{% else %}{{ '/en/personal' if qs_is_en else '/personal' }}{% endif %}" class="nav-item nav-cta-btn nav-cta-btn--mobile" id="nav-new-session-btn" data-i18n="nav_personal" hidden style="display:none;">Personal Area</a>
                 {% if not (medical_entry | default(false) or request.path.startswith('/medical') or request.path.startswith('/en/medical')) %}
                 <span id="nav-guest-free-tier-mobile" class="nav-guest-free-tier nav-guest-free-tier--mobile">30 דקות תמלול חינם בכל חודש</span>
                 {% endif %}

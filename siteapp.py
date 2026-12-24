@@ -5294,6 +5294,24 @@ def _redirect_medical_user_off_core_home():
 
 
 @app.before_request
+def _redirect_medical_user_off_regular_personal():
+    """Doctors locked to Medical use /medical/personal, not the regular /personal shell."""
+    if request.method not in ('GET', 'HEAD'):
+        return None
+    path = request.path or '/'
+    if path not in ('/personal', '/personal/', '/en/personal', '/en/personal/'):
+        return None
+    flag = str(request.cookies.get('qs_medical_user') or '').strip().lower()
+    if flag not in ('1', 'true', 'yes'):
+        return None
+    dest = '/en/medical/personal' if path.startswith('/en/') else '/medical/personal'
+    qs = request.query_string.decode('utf-8', errors='ignore')
+    resp = redirect(dest + (('?' + qs) if qs else ''), code=302)
+    resp.headers['Cache-Control'] = 'private, no-store'
+    return resp
+
+
+@app.before_request
 def enforce_https_on_proxy():
     """Force HTTPS behind reverse proxies (e.g. Koyeb) via X-Forwarded-Proto."""
     # Allow explicit opt-out for local/dev debugging.
@@ -11493,6 +11511,62 @@ def _maybe_seal_medical_job_row(row, *, persist=False):
     return out
 
 
+_JOBS_KIND_COLUMN = {"ok": None, "at": 0.0}
+
+
+def _jobs_kind_column_available():
+    """True when public.jobs.kind exists. Recheck misses so a later migration is picked up."""
+    now = time.time()
+    cached = _JOBS_KIND_COLUMN.get("ok")
+    if cached is True:
+        return True
+    if cached is False and (now - float(_JOBS_KIND_COLUMN.get("at") or 0)) < 30:
+        return False
+    try:
+        supabase_url, _service_key, headers = _supabase_rest_config()
+        r = _supabase_http_request(
+            'GET',
+            f"{supabase_url}/rest/v1/jobs?select=kind&limit=1",
+            headers=headers,
+            timeout=8,
+        )
+        ok = r.status_code == 200
+    except Exception:
+        ok = False
+    _JOBS_KIND_COLUMN["ok"] = ok
+    _JOBS_KIND_COLUMN["at"] = now
+    if not ok:
+        logging.warning("jobs.kind column missing; run migrations/add_jobs_kind.sql")
+    return ok
+
+
+def _job_kind(row):
+    raw = str((row or {}).get("kind") or "").strip().lower()
+    if raw in ("recording", "document"):
+        return raw
+    md = row.get("metadata") if isinstance((row or {}).get("metadata"), dict) else {}
+    raw = str(md.get("kind") or "").strip().lower()
+    if raw in ("recording", "document"):
+        return raw
+    return "recording"
+
+
+def _job_event_date(row):
+    md = row.get("metadata") if isinstance((row or {}).get("metadata"), dict) else {}
+    visit = _normalize_medical_visit_date(md.get("visit_date") or md.get("patient_visit_date") or "")
+    if visit:
+        return visit
+    created = str((row or {}).get("created_at") or "").strip()
+    return created[:10] if len(created) >= 10 else created
+
+
+def _jobs_history_select():
+    cols = "id,created_at,input_s3_key,result_s3_key,runpod_job_id,metadata,status"
+    if _jobs_kind_column_available():
+        cols += ",kind"
+    return cols
+
+
 def _client_job_payload(row):
     medical = _jobs_row_is_medical(row)
     md = row.get('metadata') if isinstance(row.get('metadata'), dict) else {}
@@ -11503,11 +11577,15 @@ def _client_job_payload(row):
         "result_s3_key": row.get("result_s3_key"),
         "runpod_job_id": row.get("runpod_job_id"),
         "status": row.get("status"),
+        "kind": _job_kind(row),
+        "event_date": _job_event_date(row),
         "metadata": client_safe_metadata(md, medical=medical),
     }
 
 
-def _list_jobs_for_user(user_id, select="id,created_at,input_s3_key,result_s3_key,runpod_job_id,metadata,status"):
+def _list_jobs_for_user(user_id, select=None):
+    if not select:
+        select = _jobs_history_select()
     supabase_url, _service_key, headers = _supabase_rest_config()
     from urllib.parse import quote
     uid = quote(str(user_id), safe='')
@@ -11539,7 +11617,7 @@ def _get_owned_job_row(user_id, file_id):
     from urllib.parse import quote
     q_user = quote(str(user_id), safe='')
     q_file = quote(str(file_id), safe='')
-    select = "id,created_at,input_s3_key,result_s3_key,runpod_job_id,metadata,status"
+    select = _jobs_history_select()
     for field in ("id", "runpod_job_id"):
         url = (
             f"{supabase_url}/rest/v1/jobs?{field}=eq.{q_file}&user_id=eq.{q_user}"
@@ -11588,6 +11666,194 @@ def medical_recording_detail(file_id):
         return jsonify({"ok": True, "job": _client_job_payload(sealed)}), 200
     except Exception as e:
         logging.exception("medical_recording_detail failed")
+        return jsonify({"error": str(e)}), 500
+
+
+def _require_medical_doctor_or_error():
+    user_id, auth_error = _bearer_user_or_error()
+    if auth_error:
+        return None, auth_error
+    try:
+        from medical_saas import _medical_account_get
+        account = _medical_account_get(user_id)
+    except Exception:
+        logging.exception("medical account lookup failed user=%s", str(user_id)[:8])
+        return None, (jsonify({"error": "Could not verify medical account"}), 500)
+    if not account:
+        return None, (jsonify({"error": "Medical account required"}), 403)
+    return user_id, None
+
+
+def _normalize_patient_history_id(raw):
+    return re.sub(r"\D+", "", str(raw or ""))[:20]
+
+
+def _formatted_block_from_payload(payload):
+    if not isinstance(payload, dict):
+        return {}
+    nested = payload.get("formatted")
+    if isinstance(nested, dict):
+        return nested
+    if any(payload.get(k) for k in (
+        "clean_transcript", "overview", "medical_chief_complaint",
+        "medical_examination_transcript", "medical_patient_recommendations",
+    )):
+        return payload
+    for key in ("result", "output", "data", "transcript"):
+        inner = payload.get(key)
+        got = _formatted_block_from_payload(inner) if isinstance(inner, dict) else {}
+        if got:
+            return got
+    return {}
+
+
+def _transcript_text_from_payload(payload):
+    formatted = _formatted_block_from_payload(payload)
+    clean = str(formatted.get("clean_transcript") or "").strip()
+    if clean:
+        return clean
+    if not isinstance(payload, dict):
+        return ""
+    segments = payload.get("segments")
+    if not isinstance(segments, list):
+        nested = payload.get("result") if isinstance(payload.get("result"), dict) else {}
+        segments = nested.get("segments") if isinstance(nested, dict) else None
+    if not isinstance(segments, list):
+        return str(payload.get("text") or payload.get("transcript") or "").strip()
+    lines = []
+    for seg in segments:
+        if isinstance(seg, dict):
+            text = str(seg.get("text") or "").strip()
+        else:
+            text = str(seg or "").strip()
+        if text:
+            lines.append(text)
+    return "\n".join(lines).strip()
+
+
+def _summary_sections_from_payload(payload):
+    formatted = _formatted_block_from_payload(payload)
+    sections = {
+        "chief_complaint": str(formatted.get("medical_chief_complaint") or formatted.get("overview") or "").strip(),
+        "examination": str(formatted.get("medical_examination_transcript") or "").strip(),
+        "recommendations": str(formatted.get("medical_patient_recommendations") or "").strip(),
+    }
+    if not sections["examination"] and isinstance(formatted.get("key_points"), list):
+        sections["examination"] = "\n".join(str(x).strip() for x in formatted.get("key_points") if str(x).strip())
+    return sections
+
+
+def _load_job_clinical_payloads(user_id, row):
+    input_key = str((row or {}).get("input_s3_key") or "").strip()
+    result_key = str((row or {}).get("result_s3_key") or "").strip()
+    md = row.get("metadata") if isinstance((row or {}).get("metadata"), dict) else {}
+    if not result_key:
+        result_key = str(md.get("result_s3_key") or md.get("resultS3Key") or "").strip()
+    transcript = None
+    summary = None
+    keys = []
+    if result_key:
+        keys.append(result_key)
+    if input_key:
+        derived = _derive_output_key_base(user_id, input_key, is_medical=True) + ".json"
+        if derived not in keys:
+            keys.append(derived)
+        summary_key = _derive_summary_key_base(user_id, input_key, is_medical=True) + ".json"
+    else:
+        summary_key = ""
+    for key in keys:
+        transcript = _get_json_object_from_s3_key(key, user_id=user_id)
+        if transcript:
+            break
+    if summary_key:
+        summary = _get_json_object_from_s3_key(summary_key, user_id=user_id)
+    if not summary and transcript:
+        summary = transcript
+    return transcript, summary
+
+
+def _patient_history_item(row):
+    payload = _client_job_payload(row)
+    md = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+    return {
+        "id": payload.get("id"),
+        "kind": payload.get("kind") or "recording",
+        "event_date": payload.get("event_date") or "",
+        "created_at": payload.get("created_at"),
+        "status": payload.get("status"),
+        "patient_name": md.get("patient_name") or "",
+        "patient_id_number": md.get("patient_id_number") or "",
+        "visit_date": md.get("visit_date") or "",
+        "input_s3_key": payload.get("input_s3_key"),
+        "has_transcript": bool(payload.get("result_s3_key") or md.get("result_s3_key")),
+    }
+
+
+@app.route('/api/medical/patient-history', methods=['GET'])
+def medical_patient_history():
+    """List one doctor's jobs for a patient ID, newest event_date first."""
+    try:
+        user_id, auth_error = _require_medical_doctor_or_error()
+        if auth_error:
+            return auth_error
+        patient_id = _normalize_patient_history_id(
+            request.args.get("patient_id_number") or request.args.get("id") or ""
+        )
+        if not patient_id:
+            return jsonify({"error": "patient_id_number required"}), 400
+        rows = _list_jobs_for_user(user_id)
+        items = []
+        patient_name = ""
+        for row in rows:
+            if not _jobs_row_is_medical(row) and _job_kind(row) != "document":
+                continue
+            sealed = _maybe_seal_medical_job_row(row, persist=True)
+            opened = open_patient_fields(
+                sealed.get("metadata") if isinstance(sealed.get("metadata"), dict) else {}
+            )
+            if _normalize_patient_history_id(opened.get("patient_id_number")) != patient_id:
+                continue
+            if not patient_name:
+                patient_name = opened.get("patient_name") or ""
+            items.append(_patient_history_item(sealed))
+        items.sort(
+            key=lambda item: (
+                str(item.get("event_date") or ""),
+                str(item.get("created_at") or ""),
+            ),
+            reverse=True,
+        )
+        return jsonify({
+            "ok": True,
+            "patient_id_number": patient_id,
+            "patient_name": patient_name,
+            "jobs": items,
+        }), 200
+    except Exception as e:
+        logging.exception("medical_patient_history failed")
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/medical/patient-history/<file_id>', methods=['GET'])
+def medical_patient_history_detail(file_id):
+    """Return one owned history item with summary and transcript for the doctor."""
+    try:
+        user_id, auth_error = _require_medical_doctor_or_error()
+        if auth_error:
+            return auth_error
+        if not file_id:
+            return jsonify({"error": "file_id required"}), 400
+        row = _get_owned_job_row(user_id, file_id)
+        if not row:
+            return jsonify({"error": "Not found"}), 404
+        sealed = _maybe_seal_medical_job_row(row, persist=True)
+        item = _patient_history_item(sealed)
+        transcript_payload, summary_payload = _load_job_clinical_payloads(user_id, sealed)
+        item["transcript"] = _transcript_text_from_payload(transcript_payload)
+        item["summary"] = _summary_sections_from_payload(summary_payload or transcript_payload)
+        return jsonify({"ok": True, "job": item}), 200
+    except Exception as e:
+        logging.exception("medical_patient_history_detail failed")
         return jsonify({"error": str(e)}), 500
 
 
@@ -11775,6 +12041,7 @@ _QS_RATE_RULES = (
     ('/api/medical/complete_stream_transcription', 20, 60),
     ('/api/medical/transcribe_gaps', 20, 60),
     ('/api/medical/recordings', 60, 60),
+    ('/api/medical/patient-history', 40, 60),
     ('/api/runpod_scale', 10, 60),
 )
 
@@ -13045,6 +13312,22 @@ def personal():
     return render_template('personal.html')
 
 
+@app.route('/medical/personal')
+@app.route('/medical/personal/')
+def medical_personal():
+    if request.path.endswith('/') and request.path != '/':
+        return redirect('/medical/personal', code=301)
+    return render_template('medical_personal.html', medical_entry=True)
+
+
+@app.route('/en/medical/personal')
+@app.route('/en/medical/personal/')
+def medical_personal_en():
+    if request.path.endswith('/') and request.path != '/':
+        return redirect('/en/medical/personal', code=301)
+    return render_template('medical_personal.html', medical_entry=True)
+
+
 @app.route('/en/personal')
 @app.route('/en/personal/')
 def personal_en():
@@ -13075,6 +13358,22 @@ def _medical_legal_redirect(target):
     if request.path.endswith('/') and request.path != target:
         return redirect(target, code=301)
     return None
+
+
+@app.route('/medical/patients')
+@app.route('/medical/patients/')
+def medical_patient_history_page():
+    if request.path.endswith('/') and request.path != '/':
+        return redirect('/medical/patients', code=301)
+    return render_template('medical_patient_history.html', medical_entry=True)
+
+
+@app.route('/en/medical/patients')
+@app.route('/en/medical/patients/')
+def medical_patient_history_page_en():
+    if request.path.endswith('/') and request.path != '/':
+        return redirect('/en/medical/patients', code=301)
+    return render_template('medical_patient_history.html', medical_entry=True)
 
 
 @app.route('/medical/legal')
@@ -13695,6 +13994,11 @@ def _jobs_ensure_medical_row(
         'status': str(status or 'uploaded'),
         'type': 'transcription',
     }
+    if _jobs_kind_column_available():
+        patch['kind'] = 'recording'
+    else:
+        md['kind'] = 'recording'
+        patch['metadata'] = md
     if user_email and not str((owned or {}).get('user_email') or '').strip():
         patch['user_email'] = str(user_email).strip()
     if user_name and not str((owned or {}).get('user_name') or '').strip():
