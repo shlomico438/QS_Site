@@ -75,6 +75,16 @@ class MedicalPhiCryptoTests(unittest.TestCase):
         self.assertEqual(opened["patient_name"], "Legacy Name")
         self.assertEqual(opened["patient_id_number"], "999")
 
+    def test_key_without_base64_padding_still_decrypts(self):
+        medical_phi.reset_phi_crypto_for_tests()
+        trimmed = self._key[:-1] if self._key.endswith("=") else self._key
+        self.assertEqual(len(trimmed), 43)
+        with patch.dict(os.environ, {"MEDICAL_PHI_FERNET_KEY": trimmed}, clear=False):
+            medical_phi.reset_phi_crypto_for_tests()
+            token = medical_phi.encrypt_phi("Dana")
+            self.assertEqual(medical_phi.decrypt_phi(token), "Dana")
+            self.assertTrue(medical_phi.explicit_phi_key_configured())
+
     def test_production_without_key_is_not_ready(self):
         medical_phi.reset_phi_crypto_for_tests()
         with patch.dict(os.environ, {"SIMULATION_MODE": "false"}, clear=False):
@@ -126,9 +136,13 @@ class MedicalPhiApiTests(unittest.TestCase):
             "status": "processed",
             "metadata": sealed,
         }
-        with patch.object(self.siteapp, "_supabase_user_id_from_request", return_value="doctor-1"), patch.object(
+        with patch.object(self.siteapp, "_supabase_user_id_from_request", return_value="doctor-1"), patch(
+            "medical_saas._medical_account_get", return_value={"user_id": "doctor-1"}
+        ), patch.object(
+            self.siteapp, "_require_stored_mfa_or_error", return_value=None
+        ), patch.object(
             self.siteapp, "_list_jobs_for_user", return_value=[row]
-        ):
+        ), patch.object(self.siteapp, "_audit_patient_data"):
             res = self.client.get(
                 "/api/medical/recordings",
                 headers={"Authorization": "Bearer test-token"},

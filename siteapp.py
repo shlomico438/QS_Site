@@ -52,6 +52,8 @@ from medical_phi import (
     public_medical_display_name,
     seal_medical_metadata,
 )
+import medical_mfa
+import medical_audit
 
 
 # --- CONFIGURATION ---
@@ -1789,6 +1791,7 @@ def _resolve_static_asset_version():
         os.path.join(static_root, 'js', 'qs_subtitle_semantic.js'),
         os.path.join(static_root, 'js', 'qs_subtitle_timing.js'),
         os.path.join(static_root, 'js', 'qs_subtitle_layout.js'),
+        os.path.join(static_root, 'js', 'qs_medical_mfa.js'),
         os.path.join(static_root, 'js', 'clinical_training_modal.js'),
         os.path.join(static_root, 'images', 'showcase', 'subtitle-styling.png'),
         os.path.join(static_root, 'images', 'showcase', 'transcript-editing.png'),
@@ -5157,6 +5160,9 @@ def _authorize_s3_read(s3_key):
         return '', (jsonify({"error": "Authorization required"}), 401)
     if auth_uid != owner or not _s3_key_allowed_for_user(key, auth_uid):
         return '', (jsonify({"error": "Access denied"}), 403)
+    stored_denied = _medical_stored_s3_aal2_denied(key, auth_uid)
+    if stored_denied:
+        return '', stored_denied
     return auth_uid, None
 
 
@@ -5172,11 +5178,34 @@ def _gpu_callback_secret():
     return (os.environ.get('GPU_CALLBACK_SECRET') or '').strip()
 
 
-def _worker_callback_authorized():
-    """Worker callbacks are open only in local simulation when no secret is set."""
+_DEFAULT_CALLBACK_SECRETS = frozenset({
+    'changeme',
+    'secret',
+    'default',
+    'password',
+    'gpu_callback_secret',
+    'your-secret-here',
+    'test',
+    'token',
+})
+
+
+def _callback_secret_ready():
+    """True when GPU_CALLBACK_SECRET is set to a non-default value."""
     secret = _gpu_callback_secret()
     if not secret:
+        return False
+    return secret.lower() not in _DEFAULT_CALLBACK_SECRETS
+
+
+def _worker_callback_authorized():
+    """Worker callbacks are open only in local simulation when no secret is set.
+
+    Production fails closed when the secret is missing or is a default placeholder.
+    """
+    if not _callback_secret_ready():
         return bool(SIMULATION_MODE)
+    secret = _gpu_callback_secret()
     supplied = request.headers.get('X-QS-Callback-Secret') or request.args.get('token') or ''
     return _secret_matches(supplied, secret)
 
@@ -8954,7 +8983,10 @@ def _resolve_claim_credit_duration_sec(
 
     if result_s3_key:
         try:
-            payload = _get_json_object_from_s3_key(result_s3_key)
+            payload = _get_json_object_from_s3_key(
+                result_s3_key,
+                user_id=_extract_user_id_from_s3_key(result_s3_key),
+            )
             if isinstance(payload, dict):
                 for key in ('file_duration_sec', 'credit_file_duration_sec', 'media_duration_sec', 'duration'):
                     try:
@@ -11324,6 +11356,16 @@ def _recordings_delete_many(user_id, job_ids):
         return {"error": "Recording not found", "deleted": False, "deleted_ids": []}, 404
 
     found_ids = [str(r.get('id')) for r in rows if isinstance(r, dict) and r.get('id')]
+    for row in rows:
+        if not isinstance(row, dict) or not _jobs_row_is_medical(row):
+            continue
+        _audit_patient_data(
+            user_id,
+            "delete",
+            "approved",
+            patient_id=medical_audit.patient_id_from_metadata(row.get("metadata")),
+            job_id=str(row.get("id") or ""),
+        )
     keys_to_delete, s3_client = _collect_s3_keys_for_job_rows(rows, user_id)
     deleted_s3 = _delete_s3_keys_batch(list(keys_to_delete), s3_client=s3_client)
     deleted_ids = _supabase_delete_jobs_by_ids(supabase_url, headers, user_id, found_ids)
@@ -11632,11 +11674,71 @@ def _get_owned_job_row(user_id, file_id):
     return None
 
 
+def get_owned_job_or_404(job_id, user_id):
+    """Load the jobs row from Supabase filtered by id and user_id.
+
+    Returns (row, None) or (None, 404 response). A missing row and a row owned
+    by someone else both return 404 so existence is not revealed.
+    """
+    uid = str(user_id or '').strip()
+    jid = str(job_id or '').strip()
+    if not uid or uid.lower() == 'anonymous' or not jid:
+        return None, (jsonify({"error": "Not found"}), 404)
+    row = _get_owned_job_row(uid, jid)
+    if not isinstance(row, dict):
+        return None, (jsonify({"error": "Not found"}), 404)
+    return row, None
+
+
+def assert_s3_key_owned(s3_key, user_id):
+    """True when the key is under this doctor's users/{user_id}/ prefix.
+
+    Medical keys use raw-audio/, transcripts/, and summaries/ in front of that
+    prefix. Anonymous keys are never treated as owned by a signed-in doctor.
+    """
+    key = str(s3_key or '').strip().replace('\\', '/')
+    uid = str(user_id or '').strip()
+    if not key or not uid or uid.lower() == 'anonymous':
+        return False
+    if key.startswith('/') or '..' in key.split('/'):
+        return False
+    owner = _s3_key_owner_id(key)
+    if not owner or owner.lower() == 'anonymous':
+        return False
+    return owner == uid and _s3_key_allowed_for_user(key, uid)
+
+
+def _medical_job_key_denied(job_id, s3_key, user_id):
+    """404 when the medical S3 key or an existing jobs row is not this doctor's."""
+    uid = str(user_id or '').strip()
+    jid = str(job_id or '').strip()
+    key = str(s3_key or '').strip()
+    if not uid or not assert_s3_key_owned(key, uid):
+        return jsonify({"error": "Not found"}), 404
+    if not jid:
+        return jsonify({"error": "Not found"}), 404
+    row = _get_job_row_by_runpod_job_id(
+        jid,
+        select="id,user_id,input_s3_key,status,metadata",
+    )
+    if isinstance(row, dict):
+        owner = str(row.get('user_id') or '').strip()
+        if owner and owner != uid:
+            return jsonify({"error": "Not found"}), 404
+        row_key = str(row.get('input_s3_key') or '').strip()
+        if row_key and not assert_s3_key_owned(row_key, uid):
+            return jsonify({"error": "Not found"}), 404
+    owned = _get_owned_job_row(uid, jid)
+    if isinstance(row, dict) and not isinstance(owned, dict):
+        return jsonify({"error": "Not found"}), 404
+    return None
+
+
 @app.route('/api/medical/recordings', methods=['GET'])
 def medical_recordings_list():
     """Personal-area list with patient name/ID decrypted in memory for the owner."""
     try:
-        user_id, auth_error = _bearer_user_or_error()
+        user_id, auth_error = _require_medical_doctor_aal2_or_error()
         if auth_error:
             return auth_error
         rows = _list_jobs_for_user(user_id)
@@ -11644,6 +11746,7 @@ def medical_recordings_list():
         for row in rows:
             sealed = _maybe_seal_medical_job_row(row, persist=True)
             jobs.append(_client_job_payload(sealed))
+        _audit_patient_data(user_id, "open", "approved")
         return jsonify({"ok": True, "jobs": jobs}), 200
     except Exception as e:
         logging.exception("medical_recordings_list failed")
@@ -11654,7 +11757,7 @@ def medical_recordings_list():
 def medical_recording_detail(file_id):
     """One owned recording with patient name/ID decrypted in memory."""
     try:
-        user_id, auth_error = _bearer_user_or_error()
+        user_id, auth_error = _require_medical_doctor_aal2_or_error()
         if auth_error:
             return auth_error
         if not file_id:
@@ -11663,6 +11766,13 @@ def medical_recording_detail(file_id):
         if not row:
             return jsonify({"error": "Recording not found"}), 404
         sealed = _maybe_seal_medical_job_row(row, persist=True)
+        _audit_patient_data(
+            user_id,
+            "open",
+            "approved",
+            patient_id=medical_audit.patient_id_from_metadata(sealed.get("metadata")),
+            job_id=str(sealed.get("id") or file_id),
+        )
         return jsonify({"ok": True, "job": _client_job_payload(sealed)}), 200
     except Exception as e:
         logging.exception("medical_recording_detail failed")
@@ -11682,6 +11792,180 @@ def _require_medical_doctor_or_error():
     if not account:
         return None, (jsonify({"error": "Medical account required"}), 403)
     return user_id, None
+
+
+def _aal2_required_response():
+    return jsonify({"error": "aal2_required", "code": "aal2_required"}), 403
+
+
+def _require_stored_mfa_or_error(user_id):
+    """Stored patient-data reads need a verified AAL2 token and a TOTP success within 12 hours."""
+    token = _supabase_bearer_token_from_request()
+    allowed, _reason = medical_mfa.stored_access_allowed(
+        user_id,
+        token or "",
+        http_request=_supabase_http_request,
+    )
+    if allowed:
+        return None
+    return _aal2_required_response()
+
+
+def _audit_patient_data(doctor_id, action, result, patient_id="", job_id=""):
+    """Write one diary row. A failed write is logged and does not block the doctor."""
+    try:
+        medical_audit.write_event(
+            doctor_id=doctor_id,
+            action=action,
+            result=result,
+            ip=_client_ip(),
+            patient_id=patient_id,
+            job_id=job_id,
+            http_request=_supabase_http_request,
+        )
+    except Exception:
+        logging.exception("audit_log write failed")
+
+
+def _audit_medical_upload_accepted(user_id, data, job_id=""):
+    uid = str(user_id or "").strip()
+    if not uid or uid == "anonymous":
+        return
+    payload = data if isinstance(data, dict) else {}
+    _audit_patient_data(
+        uid,
+        "upload",
+        "approved",
+        patient_id=payload.get("patientIdNumber") or payload.get("patient_id_number") or "",
+        job_id=job_id,
+    )
+
+
+def _require_medical_doctor_aal2_or_error():
+    user_id, auth_error = _require_medical_doctor_or_error()
+    if auth_error:
+        return None, auth_error
+    mfa_error = _require_stored_mfa_or_error(user_id)
+    if mfa_error:
+        patient_id = ""
+        try:
+            patient_id = request.args.get("patient_id_number") or request.args.get("id") or ""
+        except Exception:
+            patient_id = ""
+        _audit_patient_data(user_id, "open", "denied", patient_id=patient_id)
+        return None, mfa_error
+    return user_id, None
+
+
+def _lookup_job_row_for_mfa(job_id):
+    jid = str(job_id or "").strip()
+    if not jid:
+        return None
+    row = _get_job_row_by_runpod_job_id(
+        jid,
+        select="id,status,user_id,input_s3_key,result_s3_key,created_at,runpod_job_id,metadata",
+        timeout=2,
+    )
+    if isinstance(row, dict):
+        return row
+    try:
+        supabase_url, _service_key, headers = _supabase_rest_config()
+        from urllib.parse import quote
+        url = (
+            f"{supabase_url}/rest/v1/jobs?id=eq.{quote(jid, safe='')}"
+            "&select=id,status,user_id,input_s3_key,result_s3_key,created_at,runpod_job_id,metadata&limit=1"
+        )
+        r = _supabase_http_request("GET", url, headers=headers, timeout=4)
+        rows = r.json() if r.status_code == 200 and r.content else []
+        if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+            return rows[0]
+    except Exception:
+        logging.debug("medical MFA job lookup failed job_id=%s", jid[:12])
+    return None
+
+
+def _lookup_job_row_by_s3_key(user_id, s3_key):
+    key = str(s3_key or "").strip()
+    uid = str(user_id or "").strip()
+    if not key or not uid:
+        return None
+    try:
+        supabase_url, _service_key, headers = _supabase_rest_config()
+        from urllib.parse import quote
+        q_user = quote(uid, safe="")
+        q_key = quote(key, safe="")
+        select = "id,status,user_id,input_s3_key,result_s3_key,created_at,runpod_job_id,metadata"
+        for field in ("input_s3_key", "result_s3_key"):
+            url = (
+                f"{supabase_url}/rest/v1/jobs?user_id=eq.{q_user}&{field}=eq.{q_key}"
+                f"&select={select}&limit=1"
+            )
+            r = _supabase_http_request("GET", url, headers=headers, timeout=4)
+            rows = r.json() if r.status_code == 200 and r.content else []
+            if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+                return rows[0]
+    except Exception:
+        logging.debug("medical MFA s3 job lookup failed")
+    return None
+
+
+def _medical_stored_job_aal2_denied(job_id=None, row=None):
+    job = row if isinstance(row, dict) else _lookup_job_row_for_mfa(job_id)
+    if not isinstance(job, dict) or not _jobs_row_is_medical(job):
+        return None
+    if not medical_mfa.medical_job_needs_stored_aal2(job):
+        return None
+    user_id, auth_error = _bearer_user_or_error()
+    if auth_error:
+        return auth_error
+    denied = _require_stored_mfa_or_error(user_id)
+    if denied:
+        _audit_patient_data(
+            user_id,
+            "open",
+            "denied",
+            patient_id=medical_audit.patient_id_from_metadata(job.get("metadata")),
+            job_id=str(job.get("id") or job_id or ""),
+        )
+    return denied
+
+
+def _medical_stored_s3_aal2_denied(s3_key, user_id):
+    if not _is_medical_s3_key(s3_key):
+        return None
+    row = _lookup_job_row_by_s3_key(user_id, s3_key)
+    if not isinstance(row, dict):
+        return None
+    if not medical_mfa.medical_job_needs_stored_aal2(row):
+        return None
+    denied = _require_stored_mfa_or_error(user_id)
+    if denied:
+        _audit_patient_data(
+            user_id,
+            "open",
+            "denied",
+            patient_id=medical_audit.patient_id_from_metadata(row.get("metadata")),
+            job_id=str(row.get("id") or ""),
+        )
+    return denied
+
+
+def _medical_mfa_user_payload(user_id):
+    user_data = _supabase_auth_user_from_request() or {}
+    if medical_mfa.totp_factors(user_data):
+        return user_data
+    admin_user = _supabase_admin_get_user(user_id)
+    return admin_user if isinstance(admin_user, dict) else user_data
+
+
+def _audit_medical_mfa(event, user_id, **extra):
+    safe = {k: v for k, v in extra.items() if k not in ("code", "secret", "token", "access_token", "refresh_token")}
+    logging.info(
+        "medical_mfa_audit event=%s user=%s extra=%s",
+        event,
+        str(user_id or "")[:8],
+        safe,
+    )
 
 
 def _normalize_patient_history_id(raw):
@@ -11793,7 +12077,7 @@ def _patient_history_item(row):
 def medical_patient_history():
     """List one doctor's jobs for a patient ID, newest event_date first."""
     try:
-        user_id, auth_error = _require_medical_doctor_or_error()
+        user_id, auth_error = _require_medical_doctor_aal2_or_error()
         if auth_error:
             return auth_error
         patient_id = _normalize_patient_history_id(
@@ -11823,6 +12107,7 @@ def medical_patient_history():
             ),
             reverse=True,
         )
+        _audit_patient_data(user_id, "open", "approved", patient_id=patient_id)
         return jsonify({
             "ok": True,
             "patient_id_number": patient_id,
@@ -11838,7 +12123,7 @@ def medical_patient_history():
 def medical_patient_history_detail(file_id):
     """Return one owned history item with summary and transcript for the doctor."""
     try:
-        user_id, auth_error = _require_medical_doctor_or_error()
+        user_id, auth_error = _require_medical_doctor_aal2_or_error()
         if auth_error:
             return auth_error
         if not file_id:
@@ -11851,9 +12136,185 @@ def medical_patient_history_detail(file_id):
         transcript_payload, summary_payload = _load_job_clinical_payloads(user_id, sealed)
         item["transcript"] = _transcript_text_from_payload(transcript_payload)
         item["summary"] = _summary_sections_from_payload(summary_payload or transcript_payload)
+        _audit_patient_data(
+            user_id,
+            "open",
+            "approved",
+            patient_id=item.get("patient_id_number") or medical_audit.patient_id_from_metadata(sealed.get("metadata")),
+            job_id=str(sealed.get("id") or file_id),
+        )
         return jsonify({"ok": True, "job": item}), 200
     except Exception as e:
         logging.exception("medical_patient_history_detail failed")
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/medical/mfa/status', methods=['GET'])
+def medical_mfa_status():
+    try:
+        user_id, auth_error = _require_medical_doctor_or_error()
+        if auth_error:
+            return auth_error
+        token = _supabase_bearer_token_from_request() or ""
+        user_data = _medical_mfa_user_payload(user_id)
+        verified = medical_mfa.verified_totp_factor(user_data)
+        pending = None if verified else medical_mfa.unverified_totp_factor(user_data)
+        state = medical_mfa.load_state(user_id, http_request=_supabase_http_request)
+        locked_for = medical_mfa.lock_remaining_seconds(state)
+        unlocked, _reason = medical_mfa.stored_access_allowed(
+            user_id, token, http_request=_supabase_http_request
+        )
+        return jsonify({
+            "ok": True,
+            "enrolled": bool(verified),
+            "pending": bool(pending),
+            "factor_id": str((pending or {}).get("id") or ""),
+            "aal": medical_mfa.jwt_aal(token),
+            "unlocked": bool(unlocked),
+            "locked": locked_for > 0,
+            "retry_after": locked_for,
+            "unlock_hours": medical_mfa.MFA_UNLOCK_HOURS,
+        }), 200
+    except Exception as e:
+        logging.exception("medical_mfa_status failed")
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/medical/mfa/enroll', methods=['POST'])
+def medical_mfa_enroll():
+    try:
+        user_id, auth_error = _require_medical_doctor_or_error()
+        if auth_error:
+            return auth_error
+        token = _supabase_bearer_token_from_request() or ""
+        user_data = _medical_mfa_user_payload(user_id)
+        if medical_mfa.verified_totp_factor(user_data):
+            return jsonify({"ok": True, "enrolled": True}), 200
+        pending = medical_mfa.unverified_totp_factor(user_data)
+        replace = bool((request.json or {}).get("replace"))
+        if pending and pending.get("id") and not replace:
+            return jsonify({
+                "ok": True,
+                "enrolled": False,
+                "pending": True,
+                "factor_id": str(pending.get("id") or ""),
+            }), 200
+        if pending and pending.get("id"):
+            medical_mfa.unenroll_factor(token, pending.get("id"), _supabase_http_request)
+        enrolled, err = medical_mfa.enroll_totp(token, _supabase_http_request)
+        if err or not enrolled:
+            return jsonify({"error": err or "mfa_enroll_failed", "code": err or "mfa_enroll_failed"}), 400
+        _audit_medical_mfa("enroll_started", user_id)
+        return jsonify({"ok": True, "enrolled": False, **enrolled}), 200
+    except Exception as e:
+        logging.exception("medical_mfa_enroll failed")
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/medical/mfa/verify', methods=['POST'])
+def medical_mfa_verify():
+    try:
+        user_id, auth_error = _require_medical_doctor_or_error()
+        if auth_error:
+            return auth_error
+        state = medical_mfa.load_state(user_id, http_request=_supabase_http_request)
+        locked_for = medical_mfa.lock_remaining_seconds(state)
+        if locked_for > 0:
+            return jsonify({
+                "error": "mfa_locked",
+                "code": "mfa_locked",
+                "retry_after": locked_for,
+            }), 429
+        body = request.json or {}
+        code = medical_mfa.normalize_totp_code(body.get("code"))
+        token = _supabase_bearer_token_from_request() or ""
+        user_data = _medical_mfa_user_payload(user_id)
+        factor = medical_mfa.verified_totp_factor(user_data) or medical_mfa.unverified_totp_factor(user_data)
+        factor_id = str((factor or {}).get("id") or body.get("factor_id") or "").strip()
+        if not factor_id:
+            return jsonify({"error": "mfa_not_enrolled", "code": "mfa_not_enrolled"}), 400
+        session_tokens, err = medical_mfa.challenge_and_verify(
+            token, factor_id, code, _supabase_http_request
+        )
+        if err or not session_tokens:
+            if err in ("mfa_unavailable", "mfa_challenge_failed", "mfa_verify_failed"):
+                _audit_medical_mfa("verify_unavailable", user_id, reason=err)
+                return jsonify({
+                    "error": err or "mfa_unavailable",
+                    "code": err or "mfa_unavailable",
+                }), 503
+            state = medical_mfa.record_failure(user_id, http_request=_supabase_http_request)
+            locked_for = medical_mfa.lock_remaining_seconds(state)
+            _audit_medical_mfa("verify_failed", user_id, fail_count=state.get("fail_count"))
+            if locked_for > 0:
+                return jsonify({
+                    "error": "mfa_locked",
+                    "code": "mfa_locked",
+                    "retry_after": locked_for,
+                }), 429
+            return jsonify({
+                "error": "invalid_code",
+                "code": "invalid_code",
+                "fail_count": int(state.get("fail_count") or 0),
+            }), 401
+        medical_mfa.record_success(user_id, http_request=_supabase_http_request)
+        _audit_medical_mfa("verify_ok", user_id)
+        return jsonify({"ok": True, "unlocked": True, **session_tokens}), 200
+    except Exception as e:
+        logging.exception("medical_mfa_verify failed")
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/medical/mfa/reset', methods=['POST'])
+def medical_mfa_reset():
+    """Self-service authenticator reset. Requires a current AAL2 unlock."""
+    try:
+        user_id, auth_error = _require_medical_doctor_aal2_or_error()
+        if auth_error:
+            return auth_error
+        token = _supabase_bearer_token_from_request() or ""
+        user_data = _medical_mfa_user_payload(user_id)
+        removed = 0
+        for factor in medical_mfa.totp_factors(user_data):
+            if medical_mfa.unenroll_factor(token, factor.get("id"), _supabase_http_request):
+                removed += 1
+        medical_mfa.clear_state(user_id, http_request=_supabase_http_request)
+        _audit_medical_mfa("self_reset", user_id, removed=removed)
+        return jsonify({"ok": True, "reset": True, "removed": removed}), 200
+    except Exception as e:
+        logging.exception("medical_mfa_reset failed")
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/medical/mfa/admin-reset', methods=['POST'])
+def medical_mfa_admin_reset():
+    """Lost-device reset. Support must verify identity out of band before calling this."""
+    try:
+        expected = (os.environ.get("MEDICAL_MFA_ADMIN_SECRET") or "").strip()
+        if not expected:
+            return jsonify({"error": "MFA admin reset is not configured"}), 503
+        supplied = (
+            request.headers.get("X-QS-MFA-Admin-Secret")
+            or (request.json or {}).get("admin_secret")
+            or ""
+        )
+        if not _secret_matches(supplied, expected):
+            return jsonify({"error": "Access denied"}), 403
+        body = request.json or {}
+        user_id = str(body.get("user_id") or "").strip()
+        approved_by = str(body.get("approved_by") or "").strip()[:120]
+        if not user_id:
+            return jsonify({"error": "user_id required"}), 400
+        admin_user = _supabase_admin_get_user(user_id) or {}
+        removed = 0
+        for factor in medical_mfa.totp_factors(admin_user):
+            if medical_mfa.admin_delete_factor(user_id, factor.get("id"), _supabase_http_request):
+                removed += 1
+        medical_mfa.clear_state(user_id, http_request=_supabase_http_request)
+        _audit_medical_mfa("admin_reset", user_id, removed=removed, approved_by=approved_by)
+        return jsonify({"ok": True, "reset": True, "removed": removed}), 200
+    except Exception as e:
+        logging.exception("medical_mfa_admin_reset failed")
         return jsonify({"error": str(e)}), 500
 
 
@@ -11899,6 +12360,24 @@ def delete_job():
             "Content-Type": "application/json",
             "Prefer": "return=representation",
         }
+        try:
+            lookup = requests.get(
+                url + "&select=id,input_s3_key,result_s3_key,metadata&limit=1",
+                headers=headers,
+                timeout=10,
+            )
+            found = lookup.json() if lookup.status_code == 200 and lookup.text else []
+            row = found[0] if isinstance(found, list) and found and isinstance(found[0], dict) else None
+            if row and _jobs_row_is_medical(row):
+                _audit_patient_data(
+                    user_id,
+                    "delete",
+                    "approved",
+                    patient_id=medical_audit.patient_id_from_metadata(row.get("metadata")),
+                    job_id=str(row.get("id") or job_id),
+                )
+        except Exception:
+            logging.exception("delete_job audit lookup failed")
         r = requests.delete(url, headers=headers, timeout=10)
         if r.status_code in (200, 204):
             deleted = []
@@ -12042,6 +12521,7 @@ _QS_RATE_RULES = (
     ('/api/medical/transcribe_gaps', 20, 60),
     ('/api/medical/recordings', 60, 60),
     ('/api/medical/patient-history', 40, 60),
+    ('/api/medical/mfa', 20, 60),
     ('/api/runpod_scale', 10, 60),
 )
 
@@ -14047,11 +14527,19 @@ def _jobs_ensure_medical_row(
             )
             return None
         inserted = r.json() if r.content else []
+        created_id = None
         if isinstance(inserted, list) and inserted and isinstance(inserted[0], dict):
-            return str(inserted[0].get('id') or '') or None
-        if isinstance(inserted, dict) and inserted.get('id'):
-            return str(inserted.get('id'))
-        return None
+            created_id = str(inserted[0].get('id') or '') or None
+        elif isinstance(inserted, dict) and inserted.get('id'):
+            created_id = str(inserted.get('id'))
+        _audit_patient_data(
+            uid,
+            "create",
+            "approved",
+            patient_id=pid,
+            job_id=created_id or jid,
+        )
+        return created_id
     except Exception:
         logging.exception("jobs ensure medical row failed job=%s user=%s", jid, uid[:8])
         return None
@@ -14098,28 +14586,27 @@ def _jobs_patch_by_runpod_job_id(runpod_job_id, user_id, payload):
         return isinstance(data, list) and len(data) > 0
 
     try:
-        url = f"{supabase_url}/rest/v1/jobs?runpod_job_id=eq.{rj}"
-        if uid:
-            url += f"&user_id=eq.{uid}"
+        if not uid:
+            logging.warning(
+                "_jobs_patch_by_runpod_job_id refused unscoped patch job=%s",
+                rid[:64],
+            )
+            return False
+        url = f"{supabase_url}/rest/v1/jobs?runpod_job_id=eq.{rj}&user_id=eq.{uid}"
         r = _supabase_http_request('PATCH', url, json=body, headers=headers, timeout=8, retries=1)
         if _rows_updated(r):
             _invalidate_job_poll_row_cache(runpod_job_id)
             return True
-        url_alt = f"{supabase_url}/rest/v1/jobs?runpod_job_id=eq.{rj_quoted}"
-        if uid:
-            url_alt += f"&user_id=eq.{uid}"
+        url_alt = f"{supabase_url}/rest/v1/jobs?runpod_job_id=eq.{rj_quoted}&user_id=eq.{uid}"
         r2 = _supabase_http_request('PATCH', url_alt, json=body, headers=headers, timeout=8, retries=1)
         if _rows_updated(r2):
             _invalidate_job_poll_row_cache(runpod_job_id)
             return True
-        if uid:
-            url_no_uid = f"{supabase_url}/rest/v1/jobs?runpod_job_id=eq.{rj}"
-            r3 = _supabase_http_request('PATCH', url_no_uid, json=body, headers=headers, timeout=8, retries=1)
-            if _rows_updated(r3):
-                _invalidate_job_poll_row_cache(runpod_job_id)
-                return True
         for rj_try in (rj, rj_quoted):
-            get_url = f"{supabase_url}/rest/v1/jobs?runpod_job_id=eq.{rj_try}&select=id"
+            get_url = (
+                f"{supabase_url}/rest/v1/jobs?runpod_job_id=eq.{rj_try}"
+                f"&user_id=eq.{uid}&select=id"
+            )
             get_r = _supabase_http_request(
                 'GET',
                 get_url,
@@ -14131,12 +14618,18 @@ def _jobs_patch_by_runpod_job_id(runpod_job_id, user_id, payload):
                 rows = get_r.json()
                 if isinstance(rows, list) and len(rows) > 0 and rows[0].get("id"):
                     job_uuid = rows[0]["id"]
-                    patch_url = f"{supabase_url}/rest/v1/jobs?id=eq.{job_uuid}"
+                    patch_url = (
+                        f"{supabase_url}/rest/v1/jobs?id=eq.{job_uuid}&user_id=eq.{uid}"
+                    )
                     r4 = _supabase_http_request('PATCH', patch_url, json=body, headers=headers, timeout=8, retries=1)
                     if _rows_updated(r4):
                         _invalidate_job_poll_row_cache(runpod_job_id)
                         return True
                 break
+        logging.warning(
+            "_jobs_patch_by_runpod_job_id matched no owned row job=%s",
+            rid[:64],
+        )
         return False
     except Exception as e:
         logging.warning("_jobs_patch_by_runpod_job_id failed for %s: %s", runpod_job_id, e)
@@ -14172,7 +14665,22 @@ def _get_json_object_from_s3_key(s3_key, user_id=None):
     key = str(s3_key or "").strip()
     if not key:
         return None
-    uid = str(user_id or "").strip() or _extract_user_id_from_s3_key(key)
+    uid = str(user_id or "").strip()
+    owner = _s3_key_owner_id(key)
+    if uid and uid.lower() != 'anonymous':
+        if uid == _PROFILE_VTT_USER_ID:
+            if owner != _PROFILE_VTT_USER_ID:
+                logging.warning("_get_json_object_from_s3_key refused unowned profile key")
+                return None
+        elif not assert_s3_key_owned(key, uid):
+            logging.warning("_get_json_object_from_s3_key refused unowned key")
+            return None
+    elif owner == 'anonymous' and not _is_medical_s3_key(key):
+        uid = 'anonymous'
+    else:
+        logging.warning("_get_json_object_from_s3_key refused key without owner")
+        return None
+    uid = uid or _extract_user_id_from_s3_key(key)
     bucket = _presign_bucket_for_key(uid, key, None)
     if not bucket:
         return None
@@ -14592,18 +15100,68 @@ def _job_owner_user_id(job_id, payload=None):
     return ''
 
 
-def _job_owner_denied(job_id, payload=None, bearer_token=None):
-    """401 when a real account owns the job and this caller is not that account.
+def _job_row_for_access(job_id):
+    """Load the jobs row used for ownership. Prefer Supabase over worker memory."""
+    jid = str(job_id or '').strip()
+    if not jid:
+        return None
+    try:
+        return _get_job_row_by_runpod_job_id(
+            jid,
+            select="id,user_id,input_s3_key,status,metadata,result_s3_key",
+        )
+    except Exception:
+        logging.debug("job access row lookup failed job_id=%s", jid[:64])
+        return None
 
-    Guest jobs under users/anonymous/ stay readable by the job id the browser already has.
+
+def _cached_job_looks_medical(job_id, payload=None):
+    info = pending_job_info.get(str(job_id or '')) if isinstance(pending_job_info, dict) else None
+    cached = payload if isinstance(payload, dict) else None
+    if cached is None and isinstance(job_results_cache, dict):
+        cached = job_results_cache.get(job_id)
+    for blob in (info, cached):
+        if not isinstance(blob, dict):
+            continue
+        if blob.get('is_medical') or blob.get('isMedical'):
+            return True
+        for key_name in ('input_s3_key', 'result_s3_key', 's3_key', 's3Key'):
+            if _is_medical_s3_key(str(blob.get(key_name) or '')):
+                return True
+    return False
+
+
+def _job_owner_denied(job_id, payload=None, bearer_token=None):
+    """Deny access unless the caller owns the job.
+
+    Owner comes from the Supabase jobs row. Medical jobs and any job with a
+    real owner require that doctor's token. A missing or foreign owner returns
+    401 without a token and 404 for a different signed-in user.
+    Regular anonymous jobs keep guest-by-job-id access.
     """
-    owner = _job_owner_user_id(job_id, payload)
-    if not owner or owner == 'anonymous':
+    row = _job_row_for_access(job_id)
+    owner = ''
+    is_medical = False
+    if isinstance(row, dict):
+        owner = str(row.get('user_id') or '').strip()
+        is_medical = _jobs_row_is_medical(row)
+    else:
+        mem_owner = str(_job_owner_user_id(job_id, payload) or '').strip()
+        is_medical = _cached_job_looks_medical(job_id, payload)
+        if mem_owner and mem_owner.lower() != 'anonymous':
+            owner = mem_owner
+        elif not is_medical:
+            return None
+
+    if (not owner or owner.lower() == 'anonymous') and not is_medical:
         return None
+
     auth_uid = _supabase_user_id_from_request(token=bearer_token)
-    if auth_uid == owner:
+    if not auth_uid:
+        return jsonify({"error": "Authorization required"}), 401
+    if owner and owner.lower() != 'anonymous' and auth_uid == owner:
         return None
-    return jsonify({"error": "Authorization required"}), 401
+    return jsonify({"error": "Not found"}), 404
 
 
 @app.route('/api/check_status/<job_id>', methods=['GET'])
@@ -14619,6 +15177,9 @@ def check_job_status(job_id):
     denied = _job_owner_denied(job_id)
     if denied:
         return denied
+    stored_denied = _medical_stored_job_aal2_denied(job_id)
+    if stored_denied:
+        return stored_denied
 
     if job_id in job_results_cache:
         return jsonify(job_results_cache[job_id])
@@ -18431,6 +18992,9 @@ def api_medical_client_v1_record_visit():
         duration_sec = 0.0
     if not job_id or not s3_key:
         return jsonify({'error': 'jobId and s3Key required'}), 400
+    denied = _medical_job_key_denied(job_id, s3_key, user_id)
+    if denied:
+        return denied
     if duration_sec < 0:
         duration_sec = 0.0
     name, email = _jobs_auth_identity(user_id)
@@ -18479,6 +19043,10 @@ def api_medical_client_v1_finalize():
     # Reuse the exact web completion implementation. Its usage RPC is
     # idempotent on jobId, so a safe client retry cannot double-charge.
     job_id = str(data.get('jobId') or data.get('job_id') or '').strip()
+    s3_key = str(data.get('s3Key') or data.get('s3_key') or data.get('input_s3_key') or '').strip()
+    denied = _medical_job_key_denied(job_id, s3_key, user_id)
+    if denied:
+        return denied
     existing_result = job_results_cache.get(job_id) if job_id else None
     existing_info = pending_job_info.get(job_id) if job_id else None
     already_finalized = (
@@ -19782,6 +20350,23 @@ def api_export_docx():
             mimetype='application/vnd.openxmlformats-officedocument.wordprocessingml.document'
         )
         resp.headers['X-Docx-Format-Source'] = format_source
+        if _request_json_is_medical(data):
+            doctor_id = _supabase_user_id_from_request()
+            if doctor_id:
+                fmt_ids = data.get("formatted") if isinstance(data.get("formatted"), dict) else {}
+                _audit_patient_data(
+                    doctor_id,
+                    "export",
+                    "approved",
+                    patient_id=(
+                        fmt_ids.get("patient_id_number")
+                        or fmt_ids.get("patientIdNumber")
+                        or data.get("patient_id_number")
+                        or data.get("patientIdNumber")
+                        or ""
+                    ),
+                    job_id=str(data.get("jobId") or data.get("job_id") or ""),
+                )
         return resp
     except Exception as e:
         logging.exception("export_docx failed: %s", e)
@@ -21085,6 +21670,8 @@ def sign_s3():
             daemon=True,
         ).start()
 
+        if is_medical:
+            _audit_medical_upload_accepted(user_id, data, job_id)
         return jsonify({
             'data': {
                 'url': 'http://localhost:8000/api/mock-upload',
@@ -21219,6 +21806,8 @@ def sign_s3():
             is_medical,
             (time.time() - t_sign0) * 1000,
         )
+        if is_medical:
+            _audit_medical_upload_accepted(user_id, data, job_id)
         return jsonify({
             'data': {
                 'url': presigned_url,
@@ -21325,6 +21914,8 @@ def sign_s3_multipart_init():
             args=(job_id, s3_key, 'transcribe', _client_asr_language(data, is_medical=is_medical), is_diarization_requested, is_medical, sim_bucket, public_base, transcription_options),
             daemon=True,
         ).start()
+        if is_medical:
+            _audit_medical_upload_accepted(user_id, data, job_id)
         return jsonify({
             'data': {
                 'uploadId': 'sim',
@@ -21395,6 +21986,8 @@ def sign_s3_multipart_init():
         request_data=data,
     )
 
+    if is_medical:
+        _audit_medical_upload_accepted(user_id, data, job_id)
     return jsonify({
         'data': {
             'uploadId': upload_id,
@@ -21908,6 +22501,9 @@ def api_medical_complete_stream_transcription():
 
     if not job_id or not s3_key:
         return jsonify({'error': 'jobId and s3Key required'}), 400
+    denied = _medical_job_key_denied(job_id, s3_key, user_id)
+    if denied:
+        return denied
     if not transcript:
         return jsonify({'error': 'transcript required'}), 400
     if not _medical_use_aws_transcribe_stream():
@@ -22128,6 +22724,7 @@ def api_medical_archive_recording():
         content_type,
         (time.time() - t_arch0) * 1000,
     )
+    _audit_medical_upload_accepted(user_id, request.form, job_id)
     return jsonify({'ok': True, 'jobId': job_id, 's3Key': s3_key, 'bytes': len(body)}), 200
 
 
@@ -22935,7 +23532,7 @@ def _queue_audio_preprocess_on_runpod(
             "output_upload_url": output_upload_url,
             "output_s3_key": output_s3_key,
             "source_s3_key": source_s3_key,
-            "callback_url": f"{public_base}/api/audio_preprocess_callback",
+            "callback_url": _with_worker_token(f"{public_base}/api/audio_preprocess_callback"),
         }
     }
     endpoint_url = f"https://api.runpod.ai/v2/{cpu_endpoint_id}/run"
@@ -23171,7 +23768,7 @@ def _queue_vocal_separation_on_runpod(job_id, bucket, source_s3_key, vocals_s3_k
         Params={'Bucket': bucket, 'Key': vocals_s3_key, 'ContentType': 'audio/wav'},
         ExpiresIn=21600,
     )
-    callback_url = f"{public_base}/api/vocal_separation_callback"
+    callback_url = _with_worker_token(f"{public_base}/api/vocal_separation_callback")
     model_name = os.environ.get('TRANSCRIBE_MUSIC_VOCAL_SEPARATOR_MODEL', 'mdx_extra_q')
     payload = {
         "input": {
@@ -23469,6 +24066,9 @@ def trigger_status():
     job_id = request.args.get('job_id')
     if not job_id:
         return jsonify({"error": "job_id required"}), 400
+    denied = _job_owner_denied(job_id)
+    if denied:
+        return denied
     status, persisted_at = _resolve_trigger_status_for_poll(job_id)
     queued_since_sec = None
     preprocessing_since_sec = None
@@ -23528,6 +24128,12 @@ def trigger_processing():
         is_medical, authenticated_medical_user, medical_error = _enforce_medical_request_entitlement(data, s3_key)
         if medical_error:
             return medical_error
+        if is_medical:
+            denied = _medical_job_key_denied(data.get('jobId') or data.get('job_id'), s3_key, authenticated_medical_user)
+            if denied:
+                return denied
+            data['userId'] = authenticated_medical_user
+            data['user_id'] = authenticated_medical_user
         storage_profile = _resolve_storage_profile((data.get('userId') or data.get('user_id') or _extract_user_id_from_s3_key(s3_key)), input_s3_key=s3_key, is_medical=is_medical)
         target_bucket = str(
             data.get('bucket')
@@ -24068,6 +24674,9 @@ def retry_trigger():
         force_retry = bool((data or {}).get('force') or (data or {}).get('forceRetry'))
         if not job_id:
             return jsonify({"status": "error", "message": "jobId required"}), 400
+        denied = _job_owner_denied(job_id)
+        if denied:
+            return denied
         if SIMULATION_MODE:
             return jsonify({"status": "retry_started", "job_id": job_id}), 202
         info = pending_job_info.get(job_id)
@@ -25662,7 +26271,7 @@ def burn_subtitles_server():
 
         if engine_order:
             public_base = _burn_callback_base(request)
-            callback_url = f"{public_base}/api/burn_subtitles_callback"
+            callback_url = _with_worker_token(f"{public_base}/api/burn_subtitles_callback")
             last_dispatch_err = None
             for try_engine in engine_order:
                 if try_engine == 'ecs':
@@ -25776,6 +26385,8 @@ def burn_subtitles_server():
 @app.route('/api/burn_subtitles_callback', methods=['POST'])
 def burn_subtitles_callback():
     """RunPod worker callback for movie burn completion/failure."""
+    if not _worker_callback_authorized():
+        return jsonify({"ok": False, "error": "Unauthorized"}), 401
     try:
         data = request.json or {}
         logging.info(
@@ -25832,6 +26443,8 @@ def burn_subtitles_callback():
 @app.route('/api/audio_preprocess_callback', methods=['POST'])
 def audio_preprocess_callback():
     """RunPod CPU callback for mono/16 kHz/loudnorm preprocessing."""
+    if not _worker_callback_authorized():
+        return jsonify({"ok": False, "error": "Unauthorized"}), 401
     try:
         data = request.get_json(silent=True) or {}
         job_id = str(data.get('job_id') or data.get('jobId') or '').strip()
@@ -25869,6 +26482,8 @@ def audio_preprocess_callback():
 @app.route('/api/vocal_separation_callback', methods=['POST'])
 def vocal_separation_callback():
     """RunPod CPU worker callback after music vocal separation."""
+    if not _worker_callback_authorized():
+        return jsonify({"ok": False, "error": "Unauthorized"}), 401
     try:
         data = request.get_json(silent=True)
         if data is None:

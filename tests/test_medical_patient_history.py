@@ -1,10 +1,21 @@
+import base64
+import json
 import os
 import unittest
 from unittest.mock import patch
 
 from cryptography.fernet import Fernet
 
+import medical_audit
+import medical_mfa
 import medical_phi
+
+
+def _fake_jwt(aal="aal2", sub="doctor-1"):
+    def b64(obj):
+        raw = json.dumps(obj, separators=(",", ":")).encode("ascii")
+        return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    return f"{b64({'alg': 'none'})}.{b64({'aal': aal, 'sub': sub})}.sig"
 
 
 class MedicalPatientHistoryTests(unittest.TestCase):
@@ -26,10 +37,18 @@ class MedicalPatientHistoryTests(unittest.TestCase):
         self.siteapp = siteapp
         self.siteapp._JOBS_KIND_COLUMN["ok"] = False
         self.client = siteapp.app.test_client()
+        medical_mfa.reset_mfa_state_for_tests()
+        medical_audit.reset_audit_for_tests()
 
     def tearDown(self):
         medical_phi.reset_phi_crypto_for_tests()
+        medical_mfa.reset_mfa_state_for_tests()
         self._env.stop()
+
+    def _auth(self, aal="aal2"):
+        if aal == "aal2":
+            medical_mfa.record_success("doctor-1")
+        return {"Authorization": "Bearer " + _fake_jwt(aal)}
 
     def _row(self, job_id, patient_id, visit_date, created_at, name="Patient"):
         sealed = medical_phi.seal_medical_metadata(
@@ -57,9 +76,20 @@ class MedicalPatientHistoryTests(unittest.TestCase):
         ):
             res = self.client.get(
                 "/api/medical/patient-history?patient_id_number=123456789",
-                headers={"Authorization": "Bearer test-token"},
+                headers=self._auth("aal2"),
             )
         self.assertEqual(res.status_code, 403)
+
+    def test_history_aal1_is_denied(self):
+        with patch.object(self.siteapp, "_supabase_user_id_from_request", return_value="doctor-1"), patch(
+            "medical_saas._medical_account_get", return_value={"user_id": "doctor-1"}
+        ):
+            res = self.client.get(
+                "/api/medical/patient-history?patient_id_number=111111111",
+                headers=self._auth("aal1"),
+            )
+        self.assertEqual(res.status_code, 403)
+        self.assertEqual(res.get_json().get("code"), "aal2_required")
 
     def test_history_returns_only_matching_patient_newest_first(self):
         rows = [
@@ -72,7 +102,7 @@ class MedicalPatientHistoryTests(unittest.TestCase):
         ), patch.object(self.siteapp, "_list_jobs_for_user", return_value=rows):
             res = self.client.get(
                 "/api/medical/patient-history?patient_id_number=111111111",
-                headers={"Authorization": "Bearer test-token"},
+                headers=self._auth("aal2"),
             )
         self.assertEqual(res.status_code, 200)
         body = res.get_json()
@@ -90,7 +120,7 @@ class MedicalPatientHistoryTests(unittest.TestCase):
         ), patch.object(self.siteapp, "_get_owned_job_row", return_value=None):
             res = self.client.get(
                 "/api/medical/patient-history/job-other",
-                headers={"Authorization": "Bearer test-token"},
+                headers=self._auth("aal2"),
             )
         self.assertEqual(res.status_code, 404)
 
@@ -111,7 +141,7 @@ class MedicalPatientHistoryTests(unittest.TestCase):
         ):
             res = self.client.get(
                 "/api/medical/patient-history/job-new",
-                headers={"Authorization": "Bearer test-token"},
+                headers=self._auth("aal2"),
             )
         self.assertEqual(res.status_code, 200)
         job = res.get_json()["job"]

@@ -24,6 +24,15 @@ FORMATTED = {
     "medical_patient_recommendations": "המלצה",
 }
 
+ACTIVE_MEDICAL_ACCOUNT = {
+    "user_id": "doctor-1",
+    "subscription_plan": "professional",
+    "subscription_status": "active",
+    "billing_cycle_ends_at": "2099-01-01T00:00:00+00:00",
+    "included_seconds": 999999,
+    "current_period_usage_seconds": 0,
+}
+
 
 class SharedMedicalPipelineTests(unittest.TestCase):
     def test_short_transcript_uses_shared_guardrail_without_model_call(self):
@@ -54,6 +63,7 @@ class SharedMedicalPipelineTests(unittest.TestCase):
 
     def test_existing_web_route_keeps_legacy_payload_shape(self):
         with patch.object(siteapp, "_supabase_user_id_from_request", return_value="doctor-1"), \
+             patch("medical_saas._medical_account_get", return_value=ACTIVE_MEDICAL_ACCOUNT), \
              patch.object(siteapp, "process_medical_transcript", return_value=FORMATTED) as shared:
             response = siteapp.app.test_client().post(
                 "/api/format_transcript_summary",
@@ -86,11 +96,12 @@ class SharedMedicalPipelineTests(unittest.TestCase):
 
 
 class MedicalClientApiTests(unittest.TestCase):
-    def _allowed(self, data):
+    def _allowed(self, data, require_web_clinical=False):
         return "doctor-1", None
 
     def test_config_is_secret_free_and_describes_fallback(self):
-        with patch.object(siteapp, "_medical_client_require_access", side_effect=self._allowed):
+        with patch.object(siteapp, "_medical_client_require_access", side_effect=self._allowed), \
+             patch("medical_saas._medical_account_get", return_value=ACTIVE_MEDICAL_ACCOUNT):
             response = siteapp.app.test_client().get("/api/medical/client/v1/config")
         self.assertEqual(response.status_code, 200)
         payload = response.get_json()
@@ -203,6 +214,7 @@ class MedicalClientApiTests(unittest.TestCase):
         with siteapp.app.app_context():
             completed_response = siteapp.jsonify({"status": "completed", "engine": "aws_transcribe_stream"})
         with patch.object(siteapp, "_medical_client_require_access", side_effect=self._allowed), \
+             patch.object(siteapp, "_medical_job_key_denied", return_value=None), \
              patch.object(
                  siteapp,
                  "api_medical_complete_stream_transcription",
@@ -236,6 +248,7 @@ class MedicalClientApiTests(unittest.TestCase):
         siteapp.pending_job_info[job_id] = {"user_id": "doctor-1"}
         try:
             with patch.object(siteapp, "_medical_client_require_access", side_effect=self._allowed), \
+                 patch.object(siteapp, "_medical_job_key_denied", return_value=None), \
                  patch.object(siteapp, "api_medical_complete_stream_transcription") as complete, \
                  patch.object(siteapp, "process_medical_transcript", return_value=FORMATTED):
                 response = siteapp.app.test_client().post(

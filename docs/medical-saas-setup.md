@@ -41,12 +41,14 @@ Set a long random value:
 MEDICAL_BILLING_CRON_SECRET=<random-secret>
 ```
 
-The shared EventBridge Lambda (`scripts/setup_cardcom_renewal_schedule.py`) posts this endpoint daily at 12:45 Asia/Jerusalem after Unlimited renewals. Redeploy the Lambda after pulling so medical is included:
+The shared EventBridge Lambda (`scripts/setup_cardcom_renewal_schedule.py`) posts this endpoint daily at 12:45 Asia/Jerusalem after Unlimited renewals. The same run then dumps the Supabase database to `s3://quickscribe-db-backup/supabase/` and keeps dumps for 30 days. Redeploy the Lambda after pulling so medical and the backup are included:
 
 ```text
 set AWS_PROFILE=quickscribe-ecs
 python scripts/setup_cardcom_renewal_schedule.py --apply
 ```
+
+The dump uses `pg_dump` and needs `SUPABASE_DB_URL` in the shared `quickscribe-environment` secret. Use the **Session pooler** URI from Supabase (port 5432), not the IPv6-only direct host. The value is never printed.
 
 Manual / ops call:
 

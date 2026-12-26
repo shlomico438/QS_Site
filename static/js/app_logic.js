@@ -11,6 +11,11 @@ import {
     qsGetMedicalTranscriptionConfigCached,
     qsMedicalUseAwsTranscribeStream,
 } from './qs_aws_transcribe_stream.js'
+import {
+    qsEnsureMedicalStoredAccess,
+    qsHandleMedicalStoredAccessError,
+    qsBindMedicalMfaReset,
+} from './qs_medical_mfa.js'
 
 const supabaseUrl = 'https://vojesnnvehecenjymrko.supabase.co'
 const supabaseAnonKey = 'sb_publishable_BhoKDe-_iL04tOVYCbbX0w_3TjKWaGG'
@@ -2252,25 +2257,18 @@ function qsShowMedicalGuestTryModal(options) {
     });
 }
 
-/** Guest mic gate: register → auth modal; try → allow recording for this session. */
+/** Medical recording requires a signed-in doctor. Guest try is regular-product only. */
 async function qsMedicalEnsureGuestTryOrRegister() {
-    if (qsMedicalGuestTryAccepted()) return 'try';
-    const choice = await qsShowMedicalGuestTryModal();
-    if (choice === 'try') {
-        qsMedicalMarkGuestTryAccepted();
-        return 'try';
-    }
-    if (choice === 'register') {
-        try {
-            window.__QS_AUTH_MODAL_USER_OPENED = true;
-            document.documentElement.classList.add('qs-auth-explicit-open');
-            isSignUpMode = true;
-            if (typeof applyAuthModalMode === 'function') applyAuthModalMode();
-            if (typeof window.toggleModal === 'function') window.toggleModal(true);
-        } catch (_) {}
-        return 'register';
-    }
-    return null;
+    try { sessionStorage.removeItem('qs_medical_guest_try'); } catch (_) {}
+    window.__QS_MEDICAL_GUEST_TRY = false;
+    try {
+        window.__QS_AUTH_MODAL_USER_OPENED = true;
+        document.documentElement.classList.add('qs-auth-explicit-open');
+        isSignUpMode = true;
+        if (typeof applyAuthModalMode === 'function') applyAuthModalMode();
+        if (typeof window.toggleModal === 'function') window.toggleModal(true);
+    } catch (_) {}
+    return 'register';
 }
 window.qsMedicalEnsureGuestTryOrRegister = qsMedicalEnsureGuestTryOrRegister;
 
@@ -7115,6 +7113,8 @@ async function qsSupabaseAccessToken() {
         url.indexOf('/api/get_presigned_url') >= 0
         || url.indexOf('/api/s3_exists') >= 0
         || url.indexOf('/api/check_status/') >= 0
+        || url.indexOf('/api/trigger_status') >= 0
+        || url.indexOf('/api/retry_trigger') >= 0
         || url.indexOf('/api/runpod_scale') >= 0
         || url.indexOf('/api/medical_training/') >= 0
         || url.indexOf('/api/delete_job') >= 0
@@ -7125,6 +7125,7 @@ async function qsSupabaseAccessToken() {
         || url.indexOf('/api/save_job_result') >= 0
         || url.indexOf('/api/medical/recordings') >= 0
         || url.indexOf('/api/medical/patient-history') >= 0
+        || url.indexOf('/api/medical/mfa/') >= 0
         || url.indexOf('/api/charge_job_credits') >= 0
         || url.indexOf('/api/format_transcript_summary') >= 0
         || url.indexOf('/api/export_docx') >= 0
@@ -10690,6 +10691,21 @@ async function initPersonalPage() {
 
     wrap.style.display = 'block';
     const onMedicalPersonal = typeof qsIsMedicalPersonalPath === 'function' && qsIsMedicalPersonalPath();
+    if (onMedicalPersonal) {
+        const allowed = await qsEnsureMedicalStoredAccess();
+        if (!allowed) {
+            wrap.style.display = 'none';
+            if (guestMsg) {
+                guestMsg.style.display = 'block';
+                guestMsg.textContent = (typeof window.t === 'function' ? window.t('medical_mfa_required') : '')
+                    || 'כדי לראות ביקורים שמורים יש לאמת עם אפליקציית המאמת.';
+            }
+            return;
+        }
+        try { qsBindMedicalMfaReset(); } catch (_) {}
+        const resetWrap = document.getElementById('medical-mfa-reset-wrap');
+        if (resetWrap) resetWrap.hidden = false;
+    }
     const loadPersonalJobs = async () => {
         const fromSupabase = async () => {
             const { data, error } = await supabase
@@ -10706,6 +10722,9 @@ async function initPersonalPage() {
             const rr = await fetch('/api/medical/recordings', { headers });
             const out = await rr.json().catch(() => ({}));
             if (!rr.ok) {
+                if (await qsHandleMedicalStoredAccessError(rr.status, out)) {
+                    return fromMedicalApi();
+                }
                 const err = new Error(out.error || `HTTP ${rr.status}`);
                 err.status = rr.status;
                 throw err;
@@ -11482,6 +11501,15 @@ async function initMedicalPatientHistoryPage() {
         return;
     }
     wrap.style.display = 'block';
+    const allowed = await qsEnsureMedicalStoredAccess();
+    if (!allowed) {
+        wrap.style.display = 'none';
+        if (guestMsg) {
+            guestMsg.style.display = 'block';
+            guestMsg.textContent = t('medical_mfa_required', 'כדי לראות היסטוריית מטופלים יש לאמת עם אפליקציית המאמת.');
+        }
+        return;
+    }
 
     const renderSummary = (summary) => {
         const parts = [];
@@ -11505,7 +11533,12 @@ async function initMedicalPatientHistoryPage() {
             const headers = await qsMedicalJsonHeaders();
             const rr = await fetch(`/api/medical/patient-history/${encodeURIComponent(jobId)}`, { headers });
             const out = await rr.json().catch(() => ({}));
-            if (!rr.ok) throw new Error(out.error || `HTTP ${rr.status}`);
+            if (!rr.ok) {
+                if (await qsHandleMedicalStoredAccessError(rr.status, out)) {
+                    return openDetail(jobId, btn);
+                }
+                throw new Error(out.error || `HTTP ${rr.status}`);
+            }
             const job = out.job || {};
             const kindLabel = job.kind === 'document'
                 ? t('patient_history_document', 'מסמך')
@@ -11550,7 +11583,12 @@ async function initMedicalPatientHistoryPage() {
             const headers = await qsMedicalJsonHeaders();
             const rr = await fetch(`/api/medical/patient-history?patient_id_number=${encodeURIComponent(patientId)}`, { headers });
             const out = await rr.json().catch(() => ({}));
-            if (!rr.ok) throw new Error(out.error || `HTTP ${rr.status}`);
+            if (!rr.ok) {
+                if (await qsHandleMedicalStoredAccessError(rr.status, out)) {
+                    return runSearch(patientId);
+                }
+                throw new Error(out.error || `HTTP ${rr.status}`);
+            }
             const jobs = Array.isArray(out.jobs) ? out.jobs : [];
             if (resultEl) resultEl.hidden = false;
             if (nameEl) nameEl.textContent = String(out.patient_name || '').trim();
@@ -11635,7 +11673,45 @@ async function initOpenInAppImpl(jobIdStr) {
 
     let job = null;
     let error = null;
-    if (tryByUuidFirst) {
+    const pathNow = String((window.location && window.location.pathname) || '').replace(/\/+$/, '') || '/';
+    const preferMedicalOpen = (
+        (typeof qsIsMedicalAppPath === 'function' && qsIsMedicalAppPath(pathNow))
+        || pathNow === '/medical' || pathNow === '/en/medical'
+    );
+    if (preferMedicalOpen) {
+        const allowed = await qsEnsureMedicalStoredAccess();
+        if (!allowed) {
+            if (typeof showStatus === 'function') {
+                showStatus((typeof window.t === 'function' ? window.t('medical_mfa_required') : '')
+                    || 'Stored visits require the authenticator app.', true);
+            }
+            return;
+        }
+        try {
+            const headers = (typeof qsMedicalJsonHeaders === 'function')
+                ? await qsMedicalJsonHeaders()
+                : { 'Content-Type': 'application/json' };
+            const rr = await fetch(`/api/medical/recordings/${encodeURIComponent(jobIdStr)}`, { headers });
+            const out = await rr.json().catch(() => ({}));
+            if (!rr.ok) {
+                if (await qsHandleMedicalStoredAccessError(rr.status, out)) {
+                    const retry = await fetch(`/api/medical/recordings/${encodeURIComponent(jobIdStr)}`, { headers: await qsMedicalJsonHeaders() });
+                    const retryOut = await retry.json().catch(() => ({}));
+                    if (retry.ok && retryOut && retryOut.job) {
+                        job = retryOut.job;
+                    } else {
+                        error = new Error(retryOut.error || `HTTP ${retry.status}`);
+                    }
+                } else {
+                    error = new Error(out.error || `HTTP ${rr.status}`);
+                }
+            } else if (out && out.job) {
+                job = out.job;
+            }
+        } catch (openErr) {
+            error = openErr;
+        }
+    } else if (tryByUuidFirst) {
         ({ data: job, error } = await supabase
             .from('jobs')
             .select(_jobSelect)
@@ -11650,7 +11726,7 @@ async function initOpenInAppImpl(jobIdStr) {
             .eq('user_id', user.id)
             .maybeSingle());
     }
-    if (error || !job || !job.input_s3_key) {
+    if ((error || !job || !job.input_s3_key) && !preferMedicalOpen) {
         if (!tryByUuidFirst && jobIdStr) {
             ({ data: job, error } = await supabase
                 .from('jobs')
@@ -11677,7 +11753,7 @@ async function initOpenInAppImpl(jobIdStr) {
             (typeof isMedicalLayoutS3Key === 'function' && isMedicalLayoutS3Key(job.input_s3_key))
             || (typeof isMedicalLayoutRawAudioKey === 'function' && isMedicalLayoutRawAudioKey(job.input_s3_key))
         );
-        if (clinicalOpen && job.id) {
+        if (clinicalOpen && job.id && preferMedicalOpen) {
             const headers = (typeof qsMedicalJsonHeaders === 'function')
                 ? await qsMedicalJsonHeaders()
                 : { 'Content-Type': 'application/json' };
@@ -11892,7 +11968,12 @@ async function initOpenInAppImpl(jobIdStr) {
             }
         } catch (_) { /* fallback to result */ }
     }
-    if (segments.length === 0) {
+    const skipStoredMedicalResultQuery = (
+        preferMedicalOpen
+        || (typeof isMedicalLayoutS3Key === 'function' && isMedicalLayoutS3Key(job.input_s3_key))
+        || (typeof isMedicalLayoutRawAudioKey === 'function' && isMedicalLayoutRawAudioKey(job.input_s3_key))
+    );
+    if (segments.length === 0 && !skipStoredMedicalResultQuery) {
         const { data: resultData } = await supabase.from('jobs').select('result').eq('id', resolvedJobId).eq('user_id', user.id).maybeSingle();
         const res = resultData && resultData.result && typeof resultData.result === 'object' ? resultData.result : null;
         if (res) {
@@ -25373,7 +25454,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 return window._medicalAwsTranscribeStream;
             }
             stream.accessToken = accessToken || '';
-            stream.guestTry = !accessToken && qsMedicalGuestTryAccepted();
+            stream.guestTry = false;
+            if (!stream.accessToken) {
+                throw new Error('medical_auth_required');
+            }
             await stream.connectAndAwaitReady();
             if (generation !== _medicalAwsStreamGeneration) {
                 try { stream.abort({ emitStop: false }); } catch (_) {}

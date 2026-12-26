@@ -34,7 +34,7 @@
         <p>החברה תפעל לפי תקנות אבטחת המידע, ברמת האבטחה החלה על המאגר, ובכלל זה:</p>
         <ul>
             <li>הצפנת המידע בתעבורה ובאחסון.</li>
-            <li>הזדהות דו-שלבית למשתמשים, והרשאות גישה לפי תפקיד.</li>
+            <li>הזדהות דו-שלבית למשתמשים בגישה לנתוני מטופלים שמורים, באמצעות אפליקציית מאמת (TOTP) ברמת aal2, והרשאות גישה לפי תפקיד. האימות נשאר בתוקף 12 שעות, ולאחר 10 ניסיונות שגויים נחסמים ניסיונות נוספים ל-15 דקות.</li>
             <li>תיעוד אוטומטי של הגישה למערכות המאגר, לרבות זהות המשתמש, מועד הגישה, רכיב המערכת, סוג הגישה והיקפה, ואם אושרה או נדחתה. נתוני התיעוד נשמרים ב-AWS CloudWatch למשך 24 חודשים לפחות.</li>
             <li>גיבוי, התאוששות ועדכוני אבטחה.</li>
         </ul>
@@ -84,7 +84,7 @@
         <p>The Company will act according to the data security regulations, at the security level that applies to the database, including:</p>
         <ul>
             <li>Encryption of the information in transit and at rest.</li>
-            <li>Two-step authentication for users, and access permissions by role.</li>
+            <li>Two-step authentication for users when accessing stored patient data, using an authenticator app (TOTP) at aal2, and access permissions by role. The unlock lasts 12 hours, and after 10 incorrect codes further authenticator attempts are locked for 15 minutes.</li>
             <li>Automatic logging of access to the database systems, including the user's identity, the time of access, the system component, the type and scope of the access, and whether it was approved or denied. The log data is kept in AWS CloudWatch for at least 24 months.</li>
             <li>Backup, recovery, and security updates.</li>
         </ul>

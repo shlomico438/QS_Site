@@ -434,7 +434,7 @@ export class MedicalAwsTranscribeStream {
             return;
         }
         if (msg.type === 'resuming') {
-            console.info('[transcribe-stream] server resuming', msg.engine || this._liveEngine(), msg.region ? `region=${msg.region}` : '');
+            console.info('[transcribe-stream] server resuming', msg.engine || this._liveEngine(), msg.reason || '', msg.region ? `region=${msg.region}` : '');
             this._armTransport();
             this._emitStatus('resuming');
             return;
@@ -900,13 +900,15 @@ export class MedicalAwsTranscribeStream {
             const body = payload instanceof Uint8Array
                 ? payload
                 : new Uint8Array(payload instanceof ArrayBuffer ? payload : payload);
+            const headers = { 'Content-Type': 'application/octet-stream' };
+            if (this.accessToken) headers.Authorization = 'Bearer ' + this.accessToken;
             const res = await fetch(
                 `/api/medical_transcribe_audio?sid=${encodeURIComponent(sid)}`,
                 {
                     method: 'POST',
                     credentials: 'include',
                     cache: 'no-store',
-                    headers: { 'Content-Type': 'application/octet-stream' },
+                    headers,
                     body,
                     signal: ctrl ? ctrl.signal : undefined,
                 }

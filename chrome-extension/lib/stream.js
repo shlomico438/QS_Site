@@ -45,6 +45,7 @@ export class MedicalLiveStream {
     this.transcript = '';
     this.config = null;
     this._apiBase = '';
+    this._accessToken = '';
     this._httpBusy = false;
     this._httpQueue = [];
     this._chunksSent = 0;
@@ -64,6 +65,7 @@ export class MedicalLiveStream {
 
     const io = await loadSocketIo();
     const token = await requireAccessToken();
+    this._accessToken = token;
     this.socket = io(this._apiBase, {
       // Polling is fine — audio is HTTP anyway.
       transports: ['polling', 'websocket'],
@@ -202,12 +204,14 @@ export class MedicalLiveStream {
     if (!sid || this.failed) return;
     this._chunksSent += 1;
     try {
+      const headers = { 'Content-Type': 'application/octet-stream' };
+      if (this._accessToken) headers.Authorization = 'Bearer ' + this._accessToken;
       const res = await fetch(
         `${this._apiBase}/api/medical_transcribe_audio?sid=${encodeURIComponent(sid)}`,
         {
           method: 'POST',
           cache: 'no-store',
-          headers: { 'Content-Type': 'application/octet-stream' },
+          headers,
           body: view,
         },
       );

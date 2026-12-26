@@ -9,8 +9,11 @@ from __future__ import annotations
 import json
 import logging
 import re
+import socket
+import ssl
 import threading
 import time
+from urllib.parse import urlparse
 
 from soniox_transcribe import (
     soniox_api_key,
@@ -23,9 +26,99 @@ logger = logging.getLogger(__name__)
 
 SONIOX_WS_URL = 'wss://stt-rt.soniox.com/transcribe-websocket'
 SONIOX_RT_MODEL = 'stt-rt-v6'
+# Handshake can exceed a few seconds when the hub is busy. A 5s connect timeout
+# made the first live start fail, then the page jumped between resume and listen.
+SONIOX_CONNECT_TIMEOUT_SEC = 12.0
+SONIOX_RECV_TIMEOUT_SEC = 2.0
 # Soniox closes a live stream after 20s with no client message. Ping earlier than that.
-SONIOX_PING_SEC = 5.0
+SONIOX_PING_SEC = 8.0
+SONIOX_PING_DEAD_SEC = 15.0
 SONIOX_RECONNECT_LIMIT = 4
+SONIOX_STABLE_RESET_SEC = 15.0
+
+
+def _real_threading_lock():
+    try:
+        from gevent import monkey
+        lock_cls = monkey.get_original('threading', 'Lock')
+        if lock_cls is not None:
+            return lock_cls()
+    except Exception:
+        pass
+    return threading.Lock()
+
+
+def _real_threading_event():
+    try:
+        from gevent import monkey
+        event_cls = monkey.get_original('threading', 'Event')
+        if event_cls is not None:
+            return event_cls()
+    except Exception:
+        pass
+    return threading.Event()
+
+
+def _is_timeout_exc(exc: BaseException) -> bool:
+    name = type(exc).__name__
+    if 'Timeout' in name or name in ('timeout', 'TimeoutError'):
+        return True
+    text = str(exc or '').lower()
+    return 'timed out' in text or 'timeout' in text
+
+
+def _unpatched_tls_socket(url: str, timeout: float):
+    """Open TLS with the original sockets so the live thread is not tied to the gevent hub."""
+    parsed = urlparse(url)
+    host = parsed.hostname or ''
+    port = int(parsed.port or 443)
+    create_connection = socket.create_connection
+    ssl_context_cls = ssl.create_default_context
+    try:
+        from gevent import monkey
+        if monkey.is_module_patched('socket'):
+            create_connection = monkey.get_original('socket', 'create_connection') or create_connection
+        if monkey.is_module_patched('ssl'):
+            ssl_context_cls = monkey.get_original('ssl', 'create_default_context') or ssl_context_cls
+    except Exception:
+        pass
+    raw = create_connection((host, port), timeout=timeout)
+    try:
+        context = ssl_context_cls()
+        return context.wrap_socket(raw, server_hostname=host)
+    except Exception:
+        try:
+            raw.close()
+        except Exception:
+            pass
+        raise
+
+
+def _open_soniox_websocket(api_key: str):
+    import websocket
+
+    sock = None
+    try:
+        sock = _unpatched_tls_socket(SONIOX_WS_URL, SONIOX_CONNECT_TIMEOUT_SEC)
+        ws = websocket.create_connection(
+            SONIOX_WS_URL,
+            header=['Authorization: Bearer ' + api_key],
+            timeout=SONIOX_CONNECT_TIMEOUT_SEC,
+            socket=sock,
+        )
+        sock = None
+        try:
+            ws.settimeout(SONIOX_RECV_TIMEOUT_SEC)
+        except Exception:
+            pass
+        return ws
+    except Exception:
+        if sock is not None:
+            try:
+                sock.close()
+            except Exception:
+                pass
+        raise
 
 
 _SPEAKER_LINE_RE = re.compile(r'^(?:דובר|Speaker)\s+\S+\s*:\s*(.*)$', re.IGNORECASE)
@@ -83,11 +176,12 @@ class SonioxStreamBridge:
         self._last_rx = 0.0
         self._ping_sent_at = 0.0
         self._ping_id = 0
+        self._session_opened_at = 0.0
         self._pending = bytearray()
         self._ws = None
-        self._send_lock = threading.Lock()
-        self._stop = threading.Event()
-        self._finished = threading.Event()
+        self._send_lock = _real_threading_lock()
+        self._stop = _real_threading_event()
+        self._finished = _real_threading_event()
         self._audio_chunks_received = 0
         self._last_audio_rms = 0
         self._last_audio_peak = 0
@@ -165,18 +259,38 @@ class SonioxStreamBridge:
 
     def close(self) -> None:
         # Stop is close() then finish(). End the audio and let finish wait
-        # for the last tokens. Do not drop the socket here.
+        # for the last tokens. Shorten the recv wait so stop is not stuck
+        # behind the live read timeout.
         self._alive = False
         self._stop.set()
         ws = self._ws
         if ws is not None:
             self._end_stream(ws)
+            try:
+                ws.settimeout(0.4)
+            except Exception:
+                pass
+
+    def _wait_finished(self, timeout_sec: float) -> None:
+        deadline = time.monotonic() + max(0.1, float(timeout_sec))
+        sleep = time.sleep
+        try:
+            from gevent import monkey
+            import gevent
+            if monkey.is_module_patched('threading'):
+                sleep = gevent.sleep
+        except Exception:
+            pass
+        while not self._finished.is_set() and time.monotonic() < deadline:
+            sleep(0.05)
 
     def finish(self, *, user_id: str = '', reason: str = 'client_stop', **_ignored) -> dict:
         self._stop.set()
         if self._ws is not None:
             self._end_stream(self._ws)
-        self._finished.wait(4.0)
+        # A real Event.wait() on the gevent hub misses the live thread's set()
+        # and stalls stop for the whole timeout. Poll so the hub can keep running.
+        self._wait_finished(4.0)
         text = self._full_text().strip()
         speaker_text = self._speaker_text()
         if self._error and not text:
@@ -298,6 +412,7 @@ class SonioxStreamBridge:
             except Exception:
                 logger.warning('soniox live %s: audio send failed', self._log_label)
                 self._ready = False
+                self._pending.extend(data)
                 dropped = ws
                 self._ws = None
         if dropped is not None:
@@ -347,13 +462,8 @@ class SonioxStreamBridge:
             self._close_ws()
 
     def _open_session(self, resumed: bool) -> bool:
-        import websocket
         try:
-            ws = websocket.create_connection(
-                SONIOX_WS_URL,
-                header=['Authorization: Bearer ' + self._key],
-                timeout=5,
-            )
+            ws = _open_soniox_websocket(self._key)
         except Exception:
             logger.warning('soniox websocket connect failed', exc_info=True)
             return False
@@ -377,6 +487,7 @@ class SonioxStreamBridge:
             return False
         self._ready = True
         self._last_rx = time.monotonic()
+        self._session_opened_at = self._last_rx
         self._ping_sent_at = 0.0
         self._emit({
             'type': 'ready',
@@ -421,8 +532,8 @@ class SonioxStreamBridge:
                 last_ping = now
             if (
                 self._ping_sent_at
-                and now - self._ping_sent_at >= SONIOX_PING_SEC
-                and now - self._last_rx >= SONIOX_PING_SEC
+                and now - self._ping_sent_at >= SONIOX_PING_DEAD_SEC
+                and now - self._last_rx >= SONIOX_PING_DEAD_SEC
             ):
                 logger.warning('soniox live %s: no reply after ping', self._log_label)
                 return
@@ -431,16 +542,16 @@ class SonioxStreamBridge:
             except Exception as exc:
                 if self._stop.is_set() or not self._alive:
                     break
-                name = type(exc).__name__
-                if 'Timeout' in name:
+                if _is_timeout_exc(exc):
                     continue
-                logger.warning('soniox live %s: socket closed (%s)', self._log_label, name)
+                logger.warning('soniox live %s: socket closed (%s)', self._log_label, type(exc).__name__)
                 return
             if message is None:
                 return
             self._last_rx = time.monotonic()
             self._ping_sent_at = 0.0
-            self._reconnects = 0
+            if self._session_opened_at and (self._last_rx - self._session_opened_at) >= SONIOX_STABLE_RESET_SEC:
+                self._reconnects = 0
             if isinstance(message, (bytes, bytearray)):
                 continue
             outcome = self._on_message(str(message))
@@ -450,15 +561,20 @@ class SonioxStreamBridge:
                 break
         if self._stop.is_set() or not self._alive:
             self._end_stream(ws)
-            deadline_spins = 0
-            while deadline_spins < 8:
+            deadline = time.monotonic() + 1.2
+            while time.monotonic() < deadline:
                 try:
                     message = ws.recv()
                 except Exception:
                     break
+                if message is None:
+                    break
                 if isinstance(message, str) and self._on_message(message):
                     break
-                deadline_spins += 1
+            try:
+                ws.close()
+            except Exception:
+                pass
 
     def _ping(self, ws) -> None:
         self._ping_id += 1

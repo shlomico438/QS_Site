@@ -1,9 +1,23 @@
 import unittest
+from unittest.mock import patch
 
 import siteapp
 
 
+def _keep_original_segments(segments, target_lang="he"):
+    return segments, {"total": len(segments or []), "ok_count": 0}
+
+
 class MedicalIdentityHeaderStripTests(unittest.TestCase):
+    def setUp(self):
+        self._translate = patch.object(
+            siteapp, "translate_segments", side_effect=_keep_original_segments
+        )
+        self._translate.start()
+
+    def tearDown(self):
+        self._translate.stop()
+
     def test_strips_bold_placeholder_identity_block(self):
         text = (
             "**תאריך:** לא צוין\n"
@@ -95,9 +109,10 @@ class MedicalIdentityHeaderStripTests(unittest.TestCase):
         }
         out = siteapp._medical_summary_from_parsed(parsed, want_hebrew=True, keep_personal_headings=True)
         chief = out["medical_chief_complaint"]
-        self.assertTrue(chief.startswith("בן 18") or "בן 18" in chief)
-        self.assertNotIn("תאריך", chief)
-        self.assertNotIn("ת.ז", chief)
+        plain = chief.replace("\u200e", "").replace("\u200f", "").replace("\u202A", "").replace("\u202C", "")
+        self.assertTrue(plain.startswith("בן 18") or "בן 18" in plain)
+        self.assertNotIn("תאריך", plain)
+        self.assertNotIn("ת.ז", plain)
 
     def test_summary_from_parsed_harvests_real_identity(self):
         parsed = {

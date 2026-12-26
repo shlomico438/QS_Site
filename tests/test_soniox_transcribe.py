@@ -1,12 +1,13 @@
 """Soniox gap text and the missing-key failure. No network."""
 
 import os
+import socket
 import unittest
 import wave
 from io import BytesIO
 
 import soniox_transcribe as sx
-from soniox_stream import SonioxStreamBridge, _join_tokens
+from soniox_stream import SonioxStreamBridge, _is_timeout_exc, _join_tokens
 
 
 class SonioxGapTests(unittest.TestCase):
@@ -118,6 +119,27 @@ class SonioxGapTests(unittest.TestCase):
             'דובר 1: שלום\nדובר 1: בוקר טוב',
         )
         self.assertEqual(bridge._on_message('{"error_code":408,"error_message":"Request timeout."}'), 'reconnect')
+
+    def test_recv_timeout_names_are_not_treated_as_disconnects(self):
+        self.assertTrue(_is_timeout_exc(TimeoutError('The read operation timed out')))
+        self.assertTrue(_is_timeout_exc(socket.timeout('timed out')))
+        self.assertFalse(_is_timeout_exc(ConnectionResetError('reset')))
+
+    def test_failed_audio_send_keeps_the_chunk_for_reconnect(self):
+        bridge = SonioxStreamBridge(send=lambda _payload: None)
+
+        class Boom:
+            def send(self, *_args, **_kwargs):
+                raise OSError('closed')
+
+            def close(self):
+                return None
+
+        bridge._ready = True
+        bridge._ws = Boom()
+        bridge.handle_audio(b'\x01\x00')
+        self.assertEqual(bytes(bridge._pending), b'\x01\x00')
+        self.assertIsNone(bridge._ws)
 
     def test_restart_keeps_committed_speaker_lines(self):
         from soniox_stream import _committed_prefixes

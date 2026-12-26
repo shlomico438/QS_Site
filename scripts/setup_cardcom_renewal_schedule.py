@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""Daily EventBridge schedule for QuickScribe Cardcom renewals.
+"""Daily EventBridge schedule for QuickScribe Cardcom renewals and DB backup.
 
 Charges both Unlimited (regular) and Medical tokens. The Lambda POSTs:
   /api/cardcom/run-renewals
   /api/medical/cardcom/run-renewals
+Then dumps the Supabase database to s3://quickscribe-db-backup and keeps
+30 days of dumps.
 
 Reads MEDICAL_BILLING_CRON_SECRET from the ECS task definition and stores a
 copy in SSM only when the task still has it as plain text. The value is
 never printed.
+
+The dump needs SUPABASE_DB_URL (Session pooler URI) in the shared secret
+or in the local environment. The value is never printed.
 
 Default is dry-run. Apply with:
   set AWS_PROFILE=quickscribe-ecs
@@ -19,6 +24,8 @@ import argparse
 import io
 import json
 import os
+import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
@@ -37,6 +44,16 @@ MEDICAL_RENEWAL_URL = "https://www.getquickscribe.com/api/medical/cardcom/run-re
 # 12:45 Asia/Jerusalem. One attempt; a retry could charge a period twice.
 SCHEDULE_EXPRESSION = "cron(45 12 * * ? *)"
 SCHEDULE_TIMEZONE = "Asia/Jerusalem"
+BACKUP_BUCKET = "quickscribe-db-backup"
+BACKUP_PREFIX = "supabase"
+BACKUP_RETENTION_DAYS = 30
+DB_URL_ENV = "SUPABASE_DB_URL"
+LAMBDA_TIMEOUT = 900
+LAMBDA_MEMORY = 1024
+LAMBDA_EPHEMERAL_MB = 2048
+LAYER_NAME = "quickscribe-pg-dump"
+LAYER_ZIP = Path(__file__).resolve().parent / "aws" / "pg_dump_layer.zip"
+LAYER_BUILDER = Path(__file__).resolve().parent / "aws" / "build_pg_dump_layer.py"
 
 LAMBDA_SOURCE = Path(__file__).resolve().parent / "aws" / "cardcom_renewal_lambda.py"
 
@@ -166,6 +183,106 @@ def _zip_lambda() -> bytes:
     return buffer.getvalue()
 
 
+def _ensure_layer_zip() -> Path:
+    if LAYER_ZIP.is_file() and LAYER_ZIP.stat().st_size > 0:
+        log(f"pg_dump layer zip exists {LAYER_ZIP.name}")
+        return LAYER_ZIP
+    if not LAYER_BUILDER.is_file():
+        raise SystemExit(f"Missing layer builder {LAYER_BUILDER}")
+    log("build pg_dump Lambda layer")
+    subprocess.run([sys.executable, str(LAYER_BUILDER), "--out", str(LAYER_ZIP)], check=True)
+    if not LAYER_ZIP.is_file():
+        raise SystemExit("pg_dump layer zip was not created")
+    return LAYER_ZIP
+
+
+def _publish_layer(lam, apply: bool) -> str:
+    zip_path = _ensure_layer_zip() if apply else LAYER_ZIP
+    if not apply:
+        if zip_path.is_file():
+            log(f"would publish layer {LAYER_NAME} from {zip_path.name}")
+        else:
+            log(f"would build and publish layer {LAYER_NAME}")
+        return f"(would publish {LAYER_NAME})"
+    published = lam.publish_layer_version(
+        LayerName=LAYER_NAME,
+        Description="Amazon Linux 2023 pg_dump for daily Supabase backups",
+        Content={"ZipFile": zip_path.read_bytes()},
+        CompatibleRuntimes=["python3.12"],
+    )
+    arn = published["LayerVersionArn"]
+    log(f"published layer {arn}")
+    return arn
+
+
+def _ensure_backup_bucket(s3, apply: bool) -> None:
+    try:
+        s3.head_bucket(Bucket=BACKUP_BUCKET)
+        log(f"backup bucket exists {BACKUP_BUCKET}")
+    except Exception as exc:
+        code = str((getattr(exc, "response", {}) or {}).get("Error", {}).get("Code") or "")
+        if code in ("404", "NoSuchBucket", "NotFound"):
+            raise SystemExit(
+                f"S3 bucket {BACKUP_BUCKET} was not found. Create it, then re-run."
+            ) from exc
+        if code in ("403", "AccessDenied", "AccessDeniedException"):
+            log(f"cannot inspect bucket {BACKUP_BUCKET} with this AWS user")
+            if apply:
+                raise SystemExit(
+                    f"This AWS user cannot access s3://{BACKUP_BUCKET}. "
+                    "Re-run with a user that can manage the backup bucket."
+                ) from exc
+            return
+        raise
+    lifecycle = {
+        "Rules": [
+            {
+                "ID": "expire-supabase-dumps-30d",
+                "Status": "Enabled",
+                "Filter": {"Prefix": f"{BACKUP_PREFIX}/"},
+                "Expiration": {"Days": BACKUP_RETENTION_DAYS},
+            }
+        ]
+    }
+    if apply:
+        s3.put_bucket_lifecycle_configuration(
+            Bucket=BACKUP_BUCKET,
+            LifecycleConfiguration=lifecycle,
+        )
+        log(f"lifecycle expire {BACKUP_PREFIX}/ after {BACKUP_RETENTION_DAYS} days")
+    else:
+        log(f"would set lifecycle expire {BACKUP_PREFIX}/ after {BACKUP_RETENTION_DAYS} days")
+
+
+def _maybe_store_db_url(secrets, secret_arn: str, apply: bool) -> None:
+    local_url = (os.environ.get(DB_URL_ENV) or os.environ.get("DATABASE_URL") or "").strip()
+    try:
+        current = secrets.get_secret_value(SecretId=secret_arn)
+        payload = json.loads(current.get("SecretString") or "")
+    except Exception as exc:
+        code = str((getattr(exc, "response", {}) or {}).get("Error", {}).get("Code") or "")
+        if code in ("AccessDeniedException", "AccessDenied"):
+            log("cannot read shared secret to check SUPABASE_DB_URL")
+            return
+        raise
+    if not isinstance(payload, dict):
+        raise SystemExit("quickscribe-environment secret is not a JSON object")
+    existing = str(payload.get(DB_URL_ENV) or payload.get("DATABASE_URL") or "").strip()
+    if existing:
+        log(f"{DB_URL_ENV} is already in the shared secret")
+        return
+    if not local_url:
+        log(
+            f"{DB_URL_ENV} is missing. Add the Supabase Session pooler URI to "
+            f"the shared secret before the daily dump can run."
+        )
+        return
+    log(f"store {DB_URL_ENV} in the shared secret (value not printed)")
+    if apply:
+        payload[DB_URL_ENV] = local_url
+        secrets.put_secret_value(SecretId=secret_arn, SecretString=json.dumps(payload))
+
+
 def _ensure_role(iam, name: str, trust: dict, policy_name: str, policy: dict, apply: bool) -> str:
     path_arn = ""
     try:
@@ -221,17 +338,45 @@ def _secret_config(kind: str, value: str, ssm, apply: bool):
     return "ssm", SSM_NAME
 
 
-def _upsert_lambda(lam, role_arn: str, source: str, secret_id: str, apply: bool, json_key: str = "") -> str:
+def _upsert_lambda(
+    lam,
+    role_arn: str,
+    source: str,
+    secret_id: str,
+    apply: bool,
+    json_key: str = "",
+    layer_arn: str = "",
+) -> str:
     variables = {
         "RENEWAL_URL": RENEWAL_URL,
         "MEDICAL_RENEWAL_URL": MEDICAL_RENEWAL_URL,
         "SECRET_SOURCE": source,
         "SECRET_ID": secret_id,
+        "BACKUP_BUCKET": BACKUP_BUCKET,
+        "BACKUP_PREFIX": BACKUP_PREFIX,
+        "BACKUP_RETENTION_DAYS": str(BACKUP_RETENTION_DAYS),
+        "PATH": "/opt/bin:/usr/local/bin:/usr/bin:/bin",
+        "LD_LIBRARY_PATH": "/opt/lib",
+        "PG_DUMP_PATH": "/opt/bin/pg_dump",
     }
     if json_key:
         variables["SECRET_JSON_KEY"] = json_key
     env = {"Variables": variables}
+    layers = [layer_arn] if layer_arn and layer_arn.startswith("arn:") else []
     code = _zip_lambda()
+    config = {
+        "Role": role_arn,
+        "Timeout": LAMBDA_TIMEOUT,
+        "MemorySize": LAMBDA_MEMORY,
+        "Environment": env,
+        "EphemeralStorage": {"Size": LAMBDA_EPHEMERAL_MB},
+        "Description": (
+            "Daily Cardcom token charge for QuickScribe Unlimited and Medical, "
+            "plus a 30-day Supabase dump to S3."
+        ),
+    }
+    if layers:
+        config["Layers"] = layers
     try:
         current = lam.get_function(FunctionName=FUNCTION_NAME)
         arn = current["Configuration"]["FunctionArn"]
@@ -240,13 +385,7 @@ def _upsert_lambda(lam, role_arn: str, source: str, secret_id: str, apply: bool,
             lam.update_function_code(FunctionName=FUNCTION_NAME, ZipFile=code)
             waiter = lam.get_waiter("function_updated")
             waiter.wait(FunctionName=FUNCTION_NAME)
-            lam.update_function_configuration(
-                FunctionName=FUNCTION_NAME,
-                Role=role_arn,
-                Timeout=180,
-                MemorySize=128,
-                Environment=env,
-            )
+            lam.update_function_configuration(FunctionName=FUNCTION_NAME, **config)
         return arn
     except lam.exceptions.ResourceNotFoundException:
         log(f"create lambda {FUNCTION_NAME}")
@@ -258,13 +397,9 @@ def _upsert_lambda(lam, role_arn: str, source: str, secret_id: str, apply: bool,
                 created = lam.create_function(
                     FunctionName=FUNCTION_NAME,
                     Runtime="python3.12",
-                    Role=role_arn,
                     Handler="lambda_function.handler",
                     Code={"ZipFile": code},
-                    Timeout=180,
-                    MemorySize=128,
-                    Environment=env,
-                    Description="Daily Cardcom token charge for QuickScribe Unlimited and Medical.",
+                    **config,
                 )
                 return created["FunctionArn"]
             except lam.exceptions.InvalidParameterValueException as exc:
@@ -292,7 +427,7 @@ def _upsert_schedule(scheduler, lambda_arn: str, role_arn: str, apply: bool) -> 
         "FlexibleTimeWindow": {"Mode": "OFF"},
         "Target": target,
         "State": "ENABLED",
-        "Description": "Daily QuickScribe Unlimited + Medical Cardcom token renewal.",
+        "Description": "Daily QuickScribe Unlimited + Medical Cardcom token renewal and Supabase backup.",
     }
     try:
         scheduler.get_schedule(Name=SCHEDULE_NAME)
@@ -338,6 +473,9 @@ def main() -> int:
     ssm = session.client("ssm")
     source, secret_id = _secret_config(kind, secret_value, ssm, apply)
     log(f"[{mode}] secret source={source} id={secret_id}")
+    if source == "secretsmanager":
+        _maybe_store_db_url(secrets, secret_id, apply)
+    _ensure_backup_bucket(session.client("s3"), apply)
 
     iam = session.client("iam")
     lambda_trust = {
@@ -350,6 +488,18 @@ def main() -> int:
             }
         ],
     }
+    backup_statements = [
+        {
+            "Effect": "Allow",
+            "Action": ["s3:ListBucket"],
+            "Resource": f"arn:aws:s3:::{BACKUP_BUCKET}",
+        },
+        {
+            "Effect": "Allow",
+            "Action": ["s3:PutObject", "s3:GetObject", "s3:DeleteObject", "s3:AbortMultipartUpload"],
+            "Resource": f"arn:aws:s3:::{BACKUP_BUCKET}/{BACKUP_PREFIX}/*",
+        },
+    ]
     if source == "secretsmanager":
         secret_resource = secret_id if secret_id.startswith("arn:") else f"arn:aws:secretsmanager:{args.region}:{account}:secret:{secret_id}*"
         secret_policy = {
@@ -365,6 +515,7 @@ def main() -> int:
                     "Action": ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"],
                     "Resource": f"arn:aws:logs:{args.region}:{account}:*",
                 },
+                *backup_statements,
             ],
         }
     else:
@@ -388,6 +539,7 @@ def main() -> int:
                     "Action": ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"],
                     "Resource": f"arn:aws:logs:{args.region}:{account}:*",
                 },
+                *backup_statements,
             ],
         }
     role_arn = _ensure_role(iam, ROLE_NAME, lambda_trust, "renewal", secret_policy, apply)
@@ -423,7 +575,8 @@ def main() -> int:
 
         time.sleep(10)
     json_key = SECRET_ENV if source == "secretsmanager" else ""
-    function_arn = _upsert_lambda(lam, role_arn, source, secret_id, apply, json_key)
+    layer_arn = _publish_layer(lam, apply)
+    function_arn = _upsert_lambda(lam, role_arn, source, secret_id, apply, json_key, layer_arn)
     log(f"[{mode}] lambda={function_arn}")
     if apply and scheduler_role.startswith("arn:") and function_arn.startswith("arn:"):
         _upsert_schedule(session.client("scheduler"), function_arn, scheduler_role, apply)
@@ -434,8 +587,10 @@ def main() -> int:
         log("Dry-run only. Re-run with --apply to change AWS.")
     else:
         log(
-            f"Applied. EventBridge runs {SCHEDULE_NAME} daily at 12:45 {SCHEDULE_TIMEZONE} "
-            f"and posts {RENEWAL_URL} then {MEDICAL_RENEWAL_URL}."
+            f"Applied. EventBridge runs {SCHEDULE_NAME} daily at 12:45 {SCHEDULE_TIMEZONE}, "
+            f"posts {RENEWAL_URL} then {MEDICAL_RENEWAL_URL}, "
+            f"and dumps Supabase to s3://{BACKUP_BUCKET}/{BACKUP_PREFIX}/ "
+            f"with {BACKUP_RETENTION_DAYS}-day retention."
         )
     return 0
 

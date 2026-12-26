@@ -10623,3 +10623,132 @@ textarea:focus:not(:focus-visible) {
     max-height: 420px;
     overflow: auto;
 }
+.qs-medical-mfa-sheet {
+    position: fixed;
+    inset: 0;
+    z-index: 12000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+}
+.qs-medical-mfa-sheet[hidden] {
+    display: none !important;
+}
+.qs-medical-mfa-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.42);
+}
+.qs-medical-mfa-card {
+    position: relative;
+    width: min(440px, 100%);
+    background: #fff;
+    color: #0f172a;
+    border-radius: 18px;
+    padding: 22px 22px 18px;
+    box-shadow: 0 18px 50px rgba(15, 23, 42, 0.18);
+}
+.qs-medical-mfa-card h2 {
+    margin: 0 0 8px;
+    font-size: 1.2rem;
+}
+.qs-medical-mfa-lead,
+.qs-medical-mfa-status,
+.qs-medical-mfa-loading,
+.qs-medical-mfa-app {
+    margin: 0 0 12px;
+    color: #475569;
+    line-height: 1.45;
+}
+.qs-medical-mfa-app {
+    font-weight: 600;
+    color: #0f172a;
+}
+.qs-medical-mfa-steps {
+    margin: 0 0 14px;
+    padding-inline-start: 1.2rem;
+    color: #334155;
+    line-height: 1.5;
+}
+.qs-medical-mfa-steps li + li {
+    margin-top: 4px;
+}
+.qs-medical-mfa-qr {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 212px;
+    margin: 8px 0 12px;
+    padding: 8px;
+    background: #fff;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+}
+.qs-medical-mfa-qr img,
+.qs-medical-mfa-qr svg {
+    width: 196px;
+    height: 196px;
+    background: #fff;
+    display: block;
+}
+.qs-medical-mfa-manual {
+    margin: 0 0 12px;
+    color: #475569;
+}
+.qs-medical-mfa-manual summary {
+    cursor: pointer;
+    margin-bottom: 8px;
+}
+.qs-medical-mfa-secret {
+    display: block;
+    margin-bottom: 4px;
+    padding: 8px 10px;
+    background: #f8fafc;
+    border-radius: 10px;
+    word-break: break-all;
+    font-size: 0.92rem;
+    direction: ltr;
+    text-align: left;
+}
+.qs-medical-mfa-code-label {
+    display: block;
+    margin-bottom: 6px;
+    font-weight: 600;
+}
+.qs-medical-mfa-code {
+    width: 100%;
+    box-sizing: border-box;
+    letter-spacing: 0.28em;
+    font-size: 1.2rem;
+    padding: 10px 12px;
+    border: 1px solid #cbd5e1;
+    border-radius: 12px;
+    margin-bottom: 10px;
+}
+.qs-medical-mfa-actions {
+    display: flex;
+    gap: 10px;
+    justify-content: flex-start;
+    margin-top: 8px;
+}
+.qs-medical-mfa-submit,
+.qs-medical-mfa-cancel,
+.medical-mfa-reset-btn {
+    border: 0;
+    border-radius: 999px;
+    padding: 9px 16px;
+    cursor: pointer;
+}
+.qs-medical-mfa-submit {
+    background: #0f766e;
+    color: #fff;
+}
+.qs-medical-mfa-cancel,
+.medical-mfa-reset-btn {
+    background: #e2e8f0;
+    color: #0f172a;
+}
+.medical-mfa-reset-wrap {
+    margin: 8px 0 16px;
+}

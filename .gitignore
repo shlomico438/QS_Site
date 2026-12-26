@@ -19,6 +19,10 @@ node_modules/
 __pycache__/
 *.pyc
 
+# Built Lambda layer for daily Supabase dumps
+scripts/aws/pg_dump_layer.zip
+scripts/aws/_pg_dump_layer_build/
+
 # OS generated files
 .DS_Store
 Thumbs.db
@@ -30,4 +34,7 @@ data/user_feedback_import.json
 _tmp_doctor_job/
 _tmp_fetch_*.py
 _tmp_patch_*.py
+
+# Private security evidence (store outside git)
+security-evidence/
 

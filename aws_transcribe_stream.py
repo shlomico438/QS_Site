@@ -1951,9 +1951,98 @@ def _medical_live_glossary_payload(payload):
 
 
 _SOCKETIO_BRIDGES: dict = {}
+_SOCKETIO_SESSION_OWNERS: dict = {}
+_TOKENLESS_AUDIO_POST_COUNT = 0
+_TOKENLESS_AUDIO_POST_LOCK = threading.Lock()
+_TOKENLESS_AUDIO_LOG_EVERY = 50
+
+
+def medical_transcribe_audio_require_auth() -> bool:
+    """Enforce Authorization on live audio POSTs. Default off for old clients."""
+    return _env_truthy('MEDICAL_TRANSCRIBE_AUDIO_REQUIRE_AUTH', False)
+
+
+def tokenless_audio_post_count() -> int:
+    with _TOKENLESS_AUDIO_POST_LOCK:
+        return int(_TOKENLESS_AUDIO_POST_COUNT)
+
+
+def reset_tokenless_audio_post_count_for_tests() -> None:
+    global _TOKENLESS_AUDIO_POST_COUNT
+    with _TOKENLESS_AUDIO_POST_LOCK:
+        _TOKENLESS_AUDIO_POST_COUNT = 0
+
+
+def _note_tokenless_audio_post(sid: str) -> int:
+    """Count a live audio POST that arrived with no Bearer token. Never logs audio."""
+    global _TOKENLESS_AUDIO_POST_COUNT
+    with _TOKENLESS_AUDIO_POST_LOCK:
+        _TOKENLESS_AUDIO_POST_COUNT += 1
+        count = int(_TOKENLESS_AUDIO_POST_COUNT)
+    if count == 1 or count % _TOKENLESS_AUDIO_LOG_EVERY == 0:
+        logger.warning(
+            'medical audio POST missing Authorization sid=%s tokenless_count=%s enforce=%s',
+            str(sid or '')[:12],
+            count,
+            medical_transcribe_audio_require_auth(),
+        )
+    return count
+
+
+def _request_bearer_present() -> bool:
+    try:
+        from siteapp import _supabase_bearer_token_from_request
+        return bool(_supabase_bearer_token_from_request())
+    except Exception:
+        try:
+            header = str(request.headers.get('Authorization') or '')
+        except Exception:
+            header = ''
+        return header.startswith('Bearer ') and bool(header[7:].strip())
+
+
+def _bind_live_session(sid: str, user_id: str) -> None:
+    uid = str(user_id or '').strip()
+    if sid and uid:
+        _SOCKETIO_SESSION_OWNERS[sid] = uid
+
+
+def _live_session_owner(sid: str) -> str:
+    return str(_SOCKETIO_SESSION_OWNERS.get(sid) or '').strip()
+
+
+def _live_session_bound_to_socket(sid: str) -> bool:
+    return bool(sid) and sid in _SOCKETIO_BRIDGES and bool(_live_session_owner(sid))
+
+
+def _live_session_http_caller_ok(sid: str):
+    """HTTP audio POST must present the same doctor who started this sid.
+
+    Old extension and helper builds may omit Authorization. Until
+    MEDICAL_TRANSCRIBE_AUDIO_REQUIRE_AUTH is on, a bound sid with no Bearer
+    token is accepted, logged, and counted. A present token is always checked.
+    """
+    owner = _live_session_owner(sid)
+    if not owner or sid not in _SOCKETIO_BRIDGES:
+        return False, (jsonify({'ok': False, 'error': 'Not found'}), 404)
+    try:
+        from siteapp import _supabase_user_id_from_request
+        caller = _supabase_user_id_from_request()
+    except Exception:
+        caller = None
+    if caller:
+        if caller != owner:
+            return False, (jsonify({'ok': False, 'error': 'Not found'}), 404)
+        return True, None
+    if not _request_bearer_present():
+        _note_tokenless_audio_post(sid)
+        if not medical_transcribe_audio_require_auth():
+            return True, None
+    return False, (jsonify({'ok': False, 'error': 'Authorization required'}), 401)
 
 
 def cleanup_transcribe_socketio_bridge(sid: str) -> None:
+    _SOCKETIO_SESSION_OWNERS.pop(sid, None)
     bridge = _SOCKETIO_BRIDGES.pop(sid, None)
     if not bridge:
         return
@@ -2070,32 +2159,20 @@ def register_transcribe_socketio_handlers(socketio) -> None:
             cleanup_transcribe_socketio_bridge(sid)
             return
         token = str(cfg.get('access_token') or cfg.get('accessToken') or '').strip()
-        guest_try = bool(cfg.get('guest_try') or cfg.get('guestTry'))
         _user_id = None
         try:
-            if not token and guest_try:
-                # Live try-only stream: no persistence/save (upload APIs still require auth).
-                # Only anonymous try-only sessions are capped; signed-in doctors are not.
-                if not _live_transcribe_start_allowed():
-                    logger.warning('transcribe socketio rejected sid=%s reason=rate_limited', sid)
-                    _emit_to_sid(sid, {'type': 'error', 'error': 'rate_limited'})
-                    cleanup_transcribe_socketio_bridge(sid)
-                    return
-                allowed, reason = True, 'guest_try'
-                logger.info('transcribe socketio guest_try allowed sid=%s', sid)
-            else:
-                from medical_saas import medical_entitlement_for_access_token
-                allowed, _user_id, reason = medical_entitlement_for_access_token(token)
+            from medical_saas import medical_entitlement_for_access_token
+            allowed, _user_id, reason = medical_entitlement_for_access_token(token)
         except Exception:
             logger.exception('transcribe socketio entitlement check failed sid=%s', sid)
             allowed, reason = False, 'medical_entitlement_unavailable'
-        if not allowed:
-            logger.warning('transcribe socketio rejected sid=%s reason=%s', sid, reason)
-            _emit_to_sid(sid, {'type': 'error', 'error': reason})
+        if not allowed or not _user_id:
+            logger.warning('transcribe socketio rejected sid=%s reason=%s', sid, reason or 'medical_auth_required')
+            _emit_to_sid(sid, {'type': 'error', 'error': reason or 'medical_auth_required'})
             cleanup_transcribe_socketio_bridge(sid)
             return
         # Dictate only: live ASR only from the Windows helper (not web/extension).
-        if _user_id and not guest_try:
+        if _user_id:
             try:
                 from medical_saas import (
                     _medical_account_get,
@@ -2141,6 +2218,7 @@ def register_transcribe_socketio_handlers(socketio) -> None:
                 send_watch=_emit_watch if user_room else None,
             )
         _SOCKETIO_BRIDGES[sid] = bridge
+        _bind_live_session(sid, _user_id)
         bridge.send_connected()
         bridge.handle_start_config({**cfg, 'action': 'start'})
 
@@ -2173,6 +2251,8 @@ def register_transcribe_socketio_handlers(socketio) -> None:
     @socketio.on('medical_transcribe_audio')
     def on_medical_transcribe_audio(data):
         sid = request.sid
+        if not _live_session_bound_to_socket(sid):
+            return
         bridge = _SOCKETIO_BRIDGES.get(sid)
         if not bridge:
             return
@@ -2197,6 +2277,8 @@ def register_transcribe_socketio_handlers(socketio) -> None:
     def on_medical_transcribe_pause():
         """Client paused the mic. Park AWS and flush the long-poll GET from this hub."""
         sid = request.sid
+        if not _live_session_bound_to_socket(sid):
+            return {'ok': False, 'error': 'Not found'}
         bridge = _SOCKETIO_BRIDGES.get(sid)
         if not bridge:
             return {'ok': True}
@@ -2210,6 +2292,9 @@ def register_transcribe_socketio_handlers(socketio) -> None:
     @socketio.on('medical_transcribe_stop')
     def on_medical_transcribe_stop():
         sid = request.sid
+        if not _live_session_bound_to_socket(sid):
+            return
+        _SOCKETIO_SESSION_OWNERS.pop(sid, None)
         bridge = _SOCKETIO_BRIDGES.pop(sid, None)
         if not bridge:
             return
@@ -2253,19 +2338,14 @@ def run_transcribe_websocket_session(ws) -> dict:
                 if action in ('start', 'config'):
                     if not authorized:
                         token = str(cfg.get('access_token') or cfg.get('accessToken') or '').strip()
-                        guest_try = bool(cfg.get('guest_try') or cfg.get('guestTry'))
                         try:
-                            if not token and guest_try:
-                                allowed, reason = True, 'guest_try'
-                                logger.info('transcribe websocket guest_try allowed')
-                            else:
-                                from medical_saas import medical_entitlement_for_access_token
-                                allowed, _user_id, reason = medical_entitlement_for_access_token(token)
+                            from medical_saas import medical_entitlement_for_access_token
+                            allowed, _user_id, reason = medical_entitlement_for_access_token(token)
                         except Exception:
                             logger.exception('transcribe websocket entitlement check failed')
                             allowed, reason = False, 'medical_entitlement_unavailable'
-                        if not allowed:
-                            _ws_send_json(ws, {'type': 'error', 'error': reason})
+                        if not allowed or not _user_id:
+                            _ws_send_json(ws, {'type': 'error', 'error': reason or 'medical_auth_required'})
                             break
                         authorized = True
                     bridge.handle_start_config(cfg)
@@ -2353,6 +2433,18 @@ def register_transcribe_websocket_routes(app: Flask) -> None:
     @app.route('/api/transcribe_stream_active', methods=['GET'])
     def api_transcribe_stream_active():
         """Non-PHI debug view of currently accepted AWS Transcribe Streaming sessions."""
+        expected = (os.environ.get('MEDICAL_MFA_ADMIN_SECRET') or '').strip()
+        supplied = (
+            request.headers.get('X-QS-MFA-Admin-Secret')
+            or request.args.get('admin_secret')
+            or ''
+        )
+        if (
+            not expected
+            or len(str(supplied)) != len(expected)
+            or not __import__('secrets').compare_digest(str(supplied), expected)
+        ):
+            return jsonify({'error': 'Not found'}), 404
         return jsonify(active_transcribe_sessions_snapshot()), 200
 
     @app.route('/api/medical_transcribe_audio', methods=['POST'])
@@ -2366,6 +2458,9 @@ def register_transcribe_websocket_routes(app: Flask) -> None:
         sid = str(request.args.get('sid') or request.headers.get('X-Socket-Id') or '').strip()
         if not sid:
             return jsonify({'ok': False, 'error': 'sid_required'}), 400
+        allowed, denied = _live_session_http_caller_ok(sid)
+        if not allowed:
+            return denied
         bridge = _SOCKETIO_BRIDGES.get(sid)
         if not bridge:
             return jsonify({'ok': False, 'error': 'no_bridge'}), 409

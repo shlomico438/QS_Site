@@ -79,7 +79,8 @@
         <h3>4.3 אבטחת חשבון</h3>
         <ul>
             <li>שמירה על סיסמה חזקה (לפחות 8 תווים, שילוב אותיות ומספרים)</li>
-            <li>שמירה על גישה תקינה לתיבת הדוא"ל הרשומה בחשבון — היא משמשת לאימות הזדהות דו-שלבי (קוד חד-פעמי) בעת הכניסה</li>
+            <li>שמירה על גישה תקינה לתיבת הדוא"ל הרשומה בחשבון — היא משמשת לכניסה לחשבון (קוד חד-פעמי או קישור)</li>
+            <li>גישה להיסטוריית מטופלים, לביקורים שמורים ולפתיחת ביקור קודם מחייבת אימות נוסף באפליקציית מאמת (TOTP). השרת מסרב לבקשות אלה בהפעלה שאינה ברמת אימות aal2. האימות נשאר בתוקף 12 שעות, ולאחר 10 ניסיונות שגויים נחסמים ניסיונות נוספים ל-15 דקות. הקלטת ביקור חי יכולה להימשך בלי אימות זה</li>
             <li>אי-שיתוף סיסמה או גישה לחשבון עם גורם בלתי מורשה</li>
             <li>יציאה מהמערכת (Logout) בסיום עבודה, במיוחד במכשירים משותפים</li>
             <li>דיווח מיידי אלינו על חשד לגישה בלתי מורשית</li>
@@ -321,7 +322,8 @@
         <h3>4.3 Account Security</h3>
         <ul>
             <li>Maintaining a strong password (at least 8 characters, combining letters and numbers)</li>
-            <li>Maintaining proper access to the email inbox registered to the account — it is used for two-factor authentication (one-time code) upon login</li>
+            <li>Maintaining proper access to the email inbox registered to the account — it is used to sign in (one-time code or link)</li>
+            <li>Access to patient history, saved visits, and opening a previous visit requires an additional authenticator-app check (TOTP). The server refuses those requests unless the session is at authentication level aal2. The unlock lasts 12 hours, and after 10 incorrect codes further authenticator attempts are locked for 15 minutes. Live visit recording can continue without this check</li>
             <li>Not sharing a password or account access with any unauthorized party</li>
             <li>Logging out of the System at the end of work, especially on shared devices</li>
             <li>Immediately reporting any suspicion of unauthorized access to us</li>

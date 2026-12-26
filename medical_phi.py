@@ -34,12 +34,27 @@ def _fernet_from_secret(secret: str) -> Fernet:
     return Fernet(base64.urlsafe_b64encode(digest))
 
 
+def _normalize_fernet_key(raw) -> str:
+    """Return a Fernet key, restoring Base64 padding dropped by some local launchers.
+
+    Cursor/VS Code envFile can load MEDICAL_PHI_FERNET_KEY without the trailing
+    '='. Production keeps the full 44-character key, so the same secret works
+    there and fails in local simulation.
+    """
+    text = str(raw or "").strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in ("'", '"'):
+        text = text[1:-1].strip()
+    if text and (len(text) % 4):
+        text += "=" * ((-len(text)) % 4)
+    return text
+
+
 def _fernet():
     """Return the process Fernet instance, or None when production has no key."""
     global _PROCESS_FERNET, _WARNED_DERIVED_KEY
     if _PROCESS_FERNET is not None:
         return _PROCESS_FERNET
-    raw = (os.environ.get("MEDICAL_PHI_FERNET_KEY") or "").strip()
+    raw = _normalize_fernet_key(os.environ.get("MEDICAL_PHI_FERNET_KEY"))
     if raw:
         try:
             _PROCESS_FERNET = Fernet(raw.encode("ascii"))
@@ -70,7 +85,7 @@ def explicit_phi_key_configured() -> bool:
     Lazy backfill and the one-shot backfill script must not persist ciphertext
     produced from a simulation-derived key.
     """
-    raw = (os.environ.get("MEDICAL_PHI_FERNET_KEY") or "").strip()
+    raw = _normalize_fernet_key(os.environ.get("MEDICAL_PHI_FERNET_KEY"))
     return bool(raw) and phi_crypto_ready()
 
 
