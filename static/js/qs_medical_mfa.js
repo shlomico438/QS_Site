@@ -314,7 +314,10 @@ function qsShowMedicalMfaSheet(status) {
                     return;
                 }
                 if (!rr.ok) {
-                    const unavailable = rr.status === 503 || String(out.code || '').indexOf('mfa_') === 0;
+                    const unavailable = rr.status === 503
+                        || rr.status === 401 && String(out.code || '') !== 'invalid_code'
+                        || String(out.code || '').indexOf('mfa_') === 0
+                        || String(out.error || '') === 'Authorization required';
                     qsMfaSetStatus(
                         unavailable
                             ? qsMfaT('medical_mfa_unavailable', 'האימות לא הושלם. נסו שוב עם קוד חדש מהאפליקציה.')

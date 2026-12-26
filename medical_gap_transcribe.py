@@ -233,6 +233,10 @@ def _transcribe_pcm_direct(
             loop.close()
         except Exception:
             pass
+        try:
+            asyncio.set_event_loop(None)
+        except Exception:
+            pass
 
 
 def transcribe_pcm_via_stream(

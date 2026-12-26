@@ -1012,6 +1012,10 @@ class AwsTranscribeStreamSession:
                 self._loop.close()
             except Exception:
                 pass
+            try:
+                asyncio.set_event_loop(None)
+            except Exception:
+                pass
 
     async def _async_run(self) -> str:
         client = TranscribeStreamingClient(region=self.region)

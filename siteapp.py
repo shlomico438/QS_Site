@@ -7238,7 +7238,7 @@ def _supabase_rest_config():
     return supabase_url, service_key, _supabase_service_headers(service_key)
 
 
-_supabase_http_session = None
+_supabase_http_session_tls = threading.local()
 _supabase_http_session_lock = threading.Lock()
 # Cap concurrent Supabase HTTPS so check_status storms cannot exhaust the pool and
 # stall medical Socket.IO / AWS Transcribe emits on the same gevent worker.
@@ -7263,20 +7263,46 @@ def _supabase_http_sema_get():
         return _supabase_http_sema
 
 
+def _new_supabase_http_session():
+    s = requests.Session()
+    try:
+        pool = max(16, _supabase_http_max_concurrent() * 2)
+    except Exception:
+        pool = 16
+    adapter = requests.adapters.HTTPAdapter(pool_connections=8, pool_maxsize=pool, max_retries=0)
+    s.mount('https://', adapter)
+    s.mount('http://', adapter)
+    return s
+
+
 def _supabase_http_session_get():
-    global _supabase_http_session
-    with _supabase_http_session_lock:
-        if _supabase_http_session is None:
-            s = requests.Session()
-            try:
-                pool = max(16, _supabase_http_max_concurrent() * 2)
-            except Exception:
-                pool = 16
-            adapter = requests.adapters.HTTPAdapter(pool_connections=8, pool_maxsize=pool, max_retries=0)
-            s.mount('https://', adapter)
-            s.mount('http://', adapter)
-            _supabase_http_session = s
-        return _supabase_http_session
+    """One Session per thread. A shared pool breaks when an OS-thread callback reuses hub sockets."""
+    sess = getattr(_supabase_http_session_tls, 'session', None)
+    if sess is None:
+        with _supabase_http_session_lock:
+            sess = getattr(_supabase_http_session_tls, 'session', None)
+            if sess is None:
+                sess = _new_supabase_http_session()
+                _supabase_http_session_tls.session = sess
+    return sess
+
+
+def _supabase_http_session_reset():
+    sess = getattr(_supabase_http_session_tls, 'session', None)
+    _supabase_http_session_tls.session = None
+    if sess is not None:
+        try:
+            sess.close()
+        except Exception:
+            pass
+
+
+def _supabase_http_session_broken(err):
+    msg = str(err or '')
+    return (
+        'destroyed loop' in msg
+        or 'Cannot switch to a different thread' in msg
+    )
 
 
 def _supabase_http_timeout_sec():
@@ -7321,7 +7347,6 @@ def _supabase_http_request(method, url, *, timeout=None, retries=1, acquire_time
         raise requests.exceptions.ConnectionError(
             f"supabase_busy (max_concurrent={_supabase_http_max_concurrent()})"
         )
-    session = _supabase_http_session_get()
     last_err = None
     attempts = max(1, int(retries if retries is not None else 1))
     transient = (
@@ -7330,13 +7355,25 @@ def _supabase_http_request(method, url, *, timeout=None, retries=1, acquire_time
         requests.exceptions.SSLError,
     )
     try:
-        for attempt in range(attempts):
+        attempt = 0
+        while attempt < attempts:
+            session = _supabase_http_session_get()
             try:
                 return session.request(method, url, timeout=req_timeout, **kwargs)
             except transient as e:
                 last_err = e
-                if attempt + 1 < attempts:
-                    time.sleep(0.12 * (attempt + 1))
+                attempt += 1
+                if attempt < attempts:
+                    time.sleep(0.12 * attempt)
+                    continue
+                raise
+            except Exception as e:
+                last_err = e
+                attempt += 1
+                if _supabase_http_session_broken(e) and attempt < 3:
+                    _supabase_http_session_reset()
+                    attempts = max(attempts, attempt + 1)
+                    time.sleep(0.12 * attempt)
                     continue
                 raise
         if last_err:
@@ -7459,7 +7496,13 @@ def _supabase_auth_user_from_request(token=None):
         except Exception as e:
             last_err = e
             msg = str(e or '')
-            if 'supabase_busy' in msg and attempt + 1 < auth_attempts:
+            retryable = (
+                'supabase_busy' in msg
+                or 'destroyed loop' in msg
+                or 'Cannot switch to a different thread' in msg
+            )
+            if retryable and attempt + 1 < auth_attempts:
+                _supabase_http_session_reset()
                 time.sleep(0.2 * (attempt + 1))
                 continue
             logging.warning("_supabase_auth_user_from_request failed: %s", e)
