@@ -40,7 +40,11 @@ async function qsMfaHeaders() {
 
 function qsMfaEnsureSheet() {
     let root = document.getElementById('qs-medical-mfa-sheet');
-    if (root && (!document.getElementById('qs-medical-mfa-loading') || !document.getElementById('qs-medical-mfa-rescan'))) {
+    if (root && (
+        !document.getElementById('qs-medical-mfa-loading')
+        || !document.getElementById('qs-medical-mfa-rescan')
+        || !document.getElementById('qs-medical-mfa-form')
+    )) {
         root.remove();
         root = null;
     }
@@ -55,6 +59,7 @@ function qsMfaEnsureSheet() {
     root.innerHTML = `
         <div class="qs-medical-mfa-backdrop" data-mfa-cancel="1"></div>
         <div class="qs-medical-mfa-card" dir="${qsMfaIsEnglish() ? 'ltr' : 'rtl'}">
+            <form id="qs-medical-mfa-form" class="qs-medical-mfa-form" action="#" method="post">
             <h2 id="qs-medical-mfa-title"></h2>
             <p id="qs-medical-mfa-lead" class="qs-medical-mfa-lead"></p>
             <p id="qs-medical-mfa-loading" class="qs-medical-mfa-loading" hidden></p>
@@ -68,13 +73,14 @@ function qsMfaEnsureSheet() {
                 </details>
             </div>
             <label class="qs-medical-mfa-code-label" for="qs-medical-mfa-code" id="qs-medical-mfa-code-label"></label>
-            <input id="qs-medical-mfa-code" class="qs-medical-mfa-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6">
+            <input id="qs-medical-mfa-code" class="qs-medical-mfa-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" enterkeyhint="go">
             <p id="qs-medical-mfa-status" class="qs-medical-mfa-status" hidden></p>
             <button type="button" id="qs-medical-mfa-rescan" class="qs-medical-mfa-cancel" hidden></button>
             <div class="qs-medical-mfa-actions">
-                <button type="button" id="qs-medical-mfa-submit" class="qs-medical-mfa-submit"></button>
+                <button type="submit" id="qs-medical-mfa-submit" class="qs-medical-mfa-submit"></button>
                 <button type="button" id="qs-medical-mfa-cancel" class="qs-medical-mfa-cancel"></button>
             </div>
+            </form>
         </div>
     `;
     document.body.appendChild(root);
@@ -179,6 +185,7 @@ function qsShowMedicalMfaSheet(status) {
         const codeInput = document.getElementById('qs-medical-mfa-code');
         const submitBtn = document.getElementById('qs-medical-mfa-submit');
         const cancelBtn = document.getElementById('qs-medical-mfa-cancel');
+        const form = document.getElementById('qs-medical-mfa-form');
         const locked = !!(status && status.locked);
         const enrolled = !!(status && status.enrolled);
         const pending = !enrolled && !!(status && status.pending);
@@ -342,14 +349,21 @@ function qsShowMedicalMfaSheet(status) {
             if (target && target.getAttribute && target.getAttribute('data-mfa-cancel')) finish(false);
         };
         if (cancelBtn) cancelBtn.onclick = () => finish(false);
-        if (submitBtn) submitBtn.onclick = () => { void submit(); };
         if (rescanBtn) rescanBtn.onclick = () => { void startEnroll(true); };
+        const pressSubmit = (ev) => {
+            if (ev) ev.preventDefault();
+            if (locked || (submitBtn && submitBtn.disabled) || (codeInput && codeInput.disabled)) return;
+            if (submitBtn) submitBtn.click();
+            else void submit();
+        };
+        if (form) form.onsubmit = (ev) => {
+            ev.preventDefault();
+            void submit();
+        };
+        if (submitBtn) submitBtn.onclick = null;
         if (codeInput) {
             codeInput.onkeydown = (ev) => {
-                if (ev.key === 'Enter') {
-                    ev.preventDefault();
-                    void submit();
-                }
+                if (ev.key === 'Enter' || ev.key === 'NumpadEnter') pressSubmit(ev);
             };
             setTimeout(() => { try { codeInput.focus(); } catch (_) {} }, 30);
         }
