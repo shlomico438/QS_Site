@@ -2533,7 +2533,7 @@ def register_medical_saas_routes(app) -> None:
         except (TypeError, ValueError):
             return jsonify({"error": "Invalid clinic size"}), 400
         try:
-            quote = medical_checkout_quote(
+            checkout_quote = medical_checkout_quote(
                 plan,
                 str(data.get("billing_interval") or data.get("interval") or ""),
                 requested_seats,
@@ -2543,102 +2543,107 @@ def register_medical_saas_routes(app) -> None:
 
         order_id = f"qs_med_{uuid.uuid4().hex}"
         low_profile_id = str(uuid.uuid4())
-        amount_ils = float(quote["amount_ils"])
+        amount_ils = float(checkout_quote["amount_ils"])
         base = request.url_root.rstrip("/")
-        payment = _medical_payment_insert(
-            {
-                "user_id": user_id,
-                "order_id": order_id,
-                "low_profile_id": low_profile_id,
-                "plan": plan,
-                "amount_ils": amount_ils,
-                "billing_interval": quote["interval"],
-                "seat_count": int(quote["seats"]),
-                "payment_kind": "initial",
-                "status": "pending",
-            }
-        )
-        if simulation:
-            return jsonify(
-                {
-                    "url": f"{base}/medical?medical_cardcom_success=1&medical_order_id={quote(order_id, safe='')}",
-                    "orderId": order_id,
-                    "simulation": True,
-                }
-            ), 200
-
-        payload = {
-            **_cardcom_auth_fields(),
-            "Operation": "ChargeAndCreateToken",
-            "ReturnValue": order_id,
-            "Amount": amount_ils,
-            "ISOCoinId": 1,
-            "Language": "he",
-            "ProductName": (
-                f"QuickScribe Medical {config['name']}"
-                + (" yearly" if quote["interval"] == "year" else "")
-                + (f" x{int(quote['seats'])}" if int(quote["seats"]) > 1 else "")
-            )[:50],
-            "WebHookUrl": f"{base}/api/cardcom/webhook",
-            "SuccessRedirectUrl": (
-                f"{base}/medical?medical_cardcom_success=1"
-                f"&medical_order_id={quote(order_id, safe='')}"
-            ),
-            "FailedRedirectUrl": f"{base}/medical?medical_cardcom_cancelled=1",
-        }
-        if _medical_invoices_enabled():
-            invoice_billing = {
-                "tax_id": data.get("invoice_tax_id") or data.get("tax_id"),
-                "city": data.get("invoice_city") or data.get("city"),
-            }
-            resolved_billing = _cardcom_resolve_invoice_billing(user_id, invoice_billing)
-            try:
-                _cardcom_persist_invoice_billing(user_id, resolved_billing)
-            except Exception:
-                logging.warning("medical invoice billing persist failed user=%s", user_id[:8])
-            account = _medical_account_get(user_id) or {}
-            contact = _medical_invoice_contact(user_id, account)
-            contact["external_id"] = order_id
-            try:
-                payload["Document"] = _cardcom_build_invoice_document(
-                    product_id=f"qs-med-{plan}",
-                    description=_cardcom_medical_invoice_description(
-                        plan,
-                        int(config.get("included_hours") or 0),
-                        True,
-                        unlimited=bool(quote["unlimited_hours"]),
-                        interval=quote["interval"],
-                        seats=int(quote["seats"]),
-                    ),
-                    amount_ils=amount_ils,
-                    contact=contact,
-                    billing=resolved_billing,
-                    schema="lp",
-                )
-            except ValueError as exc:
-                _medical_payment_update(order_id, {"status": "failed"})
-                return jsonify({"error": str(exc), "invoice_billing_required": True}), 400
-            logging.info("medical invoice document order=%s plan=%s", order_id, plan)
+        encoded_order_id = quote(order_id, safe="")
         try:
-            result = _cardcom_api_post("LowProfile/Create", payload)
-            actual_lp = str(result.get("LowProfileId") or low_profile_id).strip()
-            url = str(result.get("Url") or "").strip()
-            if not url:
-                raise RuntimeError("Cardcom did not return a payment URL")
-            if actual_lp != low_profile_id:
-                _medical_payment_update(order_id, {"low_profile_id": actual_lp})
-            return jsonify(
+            payment = _medical_payment_insert(
                 {
-                    "url": url,
-                    "orderId": order_id,
-                    "lowProfileId": actual_lp,
-                    "simulation": False,
+                    "user_id": user_id,
+                    "order_id": order_id,
+                    "low_profile_id": low_profile_id,
+                    "plan": plan,
+                    "amount_ils": amount_ils,
+                    "billing_interval": checkout_quote["interval"],
+                    "seat_count": int(checkout_quote["seats"]),
+                    "payment_kind": "initial",
+                    "status": "pending",
                 }
-            ), 200
-        except Exception as exc:
-            _medical_payment_update(order_id, {"status": "failed"})
+            )
+            if simulation:
+                return jsonify(
+                    {
+                        "url": f"{base}/medical?medical_cardcom_success=1&medical_order_id={encoded_order_id}",
+                        "orderId": order_id,
+                        "simulation": True,
+                    }
+                ), 200
+
+            payload = {
+                **_cardcom_auth_fields(),
+                "Operation": "ChargeAndCreateToken",
+                "ReturnValue": order_id,
+                "Amount": amount_ils,
+                "ISOCoinId": 1,
+                "Language": "he",
+                "ProductName": (
+                    f"QuickScribe Medical {config['name']}"
+                    + (" yearly" if checkout_quote["interval"] == "year" else "")
+                    + (f" x{int(checkout_quote['seats'])}" if int(checkout_quote["seats"]) > 1 else "")
+                )[:50],
+                "WebHookUrl": f"{base}/api/cardcom/webhook",
+                "SuccessRedirectUrl": (
+                    f"{base}/medical?medical_cardcom_success=1"
+                    f"&medical_order_id={encoded_order_id}"
+                ),
+                "FailedRedirectUrl": f"{base}/medical?medical_cardcom_cancelled=1",
+            }
+            if _medical_invoices_enabled():
+                invoice_billing = {
+                    "tax_id": data.get("invoice_tax_id") or data.get("tax_id"),
+                    "city": data.get("invoice_city") or data.get("city"),
+                }
+                resolved_billing = _cardcom_resolve_invoice_billing(user_id, invoice_billing)
+                try:
+                    _cardcom_persist_invoice_billing(user_id, resolved_billing)
+                except Exception:
+                    logging.warning("medical invoice billing persist failed user=%s", user_id[:8])
+                account = _medical_account_get(user_id) or {}
+                contact = _medical_invoice_contact(user_id, account)
+                contact["external_id"] = order_id
+                try:
+                    payload["Document"] = _cardcom_build_invoice_document(
+                        product_id=f"qs-med-{plan}",
+                        description=_cardcom_medical_invoice_description(
+                            plan,
+                            int(config.get("included_hours") or 0),
+                            True,
+                            unlimited=bool(checkout_quote["unlimited_hours"]),
+                            interval=checkout_quote["interval"],
+                            seats=int(checkout_quote["seats"]),
+                        ),
+                        amount_ils=amount_ils,
+                        contact=contact,
+                        billing=resolved_billing,
+                        schema="lp",
+                    )
+                except ValueError as exc:
+                    _medical_payment_update(order_id, {"status": "failed"})
+                    return jsonify({"error": str(exc), "invoice_billing_required": True}), 400
+                logging.info("medical invoice document order=%s plan=%s", order_id, plan)
+            try:
+                result = _cardcom_api_post("LowProfile/Create", payload)
+                actual_lp = str(result.get("LowProfileId") or low_profile_id).strip()
+                url = str(result.get("Url") or "").strip()
+                if not url:
+                    raise RuntimeError("Cardcom did not return a payment URL")
+                if actual_lp != low_profile_id:
+                    _medical_payment_update(order_id, {"low_profile_id": actual_lp})
+                return jsonify(
+                    {
+                        "url": url,
+                        "orderId": order_id,
+                        "lowProfileId": actual_lp,
+                        "simulation": False,
+                    }
+                ), 200
+            except Exception as exc:
+                _medical_payment_update(order_id, {"status": "failed"})
+                logging.exception("medical Cardcom subscription checkout failed")
+                return jsonify({"error": str(exc)}), 502
+        except Exception:
             logging.exception("medical Cardcom subscription checkout failed")
-            return jsonify({"error": str(exc)}), 502
+            return jsonify({"error": "לא ניתן לפתוח את עמוד התשלום."}), 500
 
     @app.route("/api/medical/cardcom/update-card", methods=["POST"])
     def api_medical_cardcom_update_card():

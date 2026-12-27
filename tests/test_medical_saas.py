@@ -430,3 +430,50 @@ def test_pilot_clinical_workflow_is_not_helper_gated():
         assert medical_web_clinical_denied(professional, {"isMedical": True}) is None
         assert medical_web_clinical_denied(clinic, {"isMedical": True}) is None
         assert medical_web_clinical_denied({"subscription_plan": ""}, {"isMedical": True}) is None
+
+
+def test_create_subscription_builds_return_url_without_shadowing_quote(monkeypatch):
+    """Plan checkout must keep urllib.parse.quote available for the Cardcom return URL."""
+    from flask import Flask
+
+    import cardcom_payments
+    import medical_saas
+
+    app = Flask(__name__)
+    medical_saas.register_medical_saas_routes(app)
+
+    class FakeSiteApp:
+        def _supabase_auth_user_from_request(self):
+            return {"id": "doctor-checkout-1"}
+
+    inserted = {}
+
+    def fake_insert(row):
+        inserted.update(row)
+        return row
+
+    monkeypatch.setattr(medical_saas, "_sa", lambda: FakeSiteApp())
+    monkeypatch.setattr(medical_saas, "_medical_account_get", lambda _uid: {"subscription_plan": "trial"})
+    monkeypatch.setattr(medical_saas, "_medical_payment_insert", fake_insert)
+    monkeypatch.setattr(cardcom_payments, "_simulation_mode", lambda: True)
+    monkeypatch.setattr(cardcom_payments, "_cardcom_enabled", lambda: True)
+
+    client = app.test_client()
+    response = client.post(
+        "/api/medical/cardcom/create-subscription",
+        json={
+            "plan": "professional",
+            "billing_interval": "year",
+            "seats": 1,
+            "invoice_tax_id": "123456789",
+            "invoice_city": "Haifa",
+        },
+    )
+    payload = response.get_json()
+    assert response.status_code == 200
+    assert payload["simulation"] is True
+    assert payload["orderId"].startswith("qs_med_")
+    assert "medical_cardcom_success=1" in payload["url"]
+    assert payload["orderId"] in payload["url"]
+    assert inserted["plan"] == "professional"
+    assert inserted["billing_interval"] == "year"
