@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 
 {% block page_title %}{% if qs_is_en %}QuickScribe Medical plans | QuickScribe{% else %}מסלולי QuickScribe Medical | QuickScribe{% endif %}{% endblock %}
-{% block page_description %}{% if qs_is_en %}Dictate only from NIS 90 per month billed yearly, Professional from NIS 125, Clinic — talk to us. 7-day pilot, no credit card.{% else %}הכתבה בלבד מ-₪90 לחודש בתשלום שנתי, Professional מ-₪125, Clinic — דברו איתנו. פיילוט ל-7 ימים ללא כרטיס אשראי.{% endif %}{% endblock %}
+{% block page_description %}{% if qs_is_en %}Dictate only from NIS 90 per month billed yearly, Professional from NIS 125, Clinic — talk to us. 7-day pilot, no credit card.{% else %}הכתבה בלבד מ-₪90 לחודש בתשלום שנתי, מקצועי מ-₪125, קליניקה — דברו איתנו. פיילוט ל-7 ימים ללא כרטיס אשראי.{% endif %}{% endblock %}
 {% block content %}
 <div class="pricing-page-wrap medical-pricing-page-wrap">
     {% set medical_crumb_name = 'Pricing' if qs_is_en else 'מסלולים' %}

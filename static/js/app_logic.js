@@ -1545,7 +1545,8 @@ function qsSyncMedicalReturnToTranscriptCta() {
             ? qsIsMedicalContextPath()
             : onApp;
     } catch (_) {}
-    const show = !!(hasDraft && onMedicalContext && !onApp);
+    const hideWorkspaceNav = typeof qsHideWorkspaceNavOnPage === 'function' && qsHideWorkspaceNavOnPage();
+    const show = !!(hasDraft && onMedicalContext && !onApp && !hideWorkspaceNav);
     const medicalHome = typeof qsMedicalHomePath === 'function' ? qsMedicalHomePath() : '/medical';
     const resumeHref = `${medicalHome}?resume_draft=1`;
     const label = T('medical_back_to_transcript') || 'Back to transcript';
@@ -1668,6 +1669,17 @@ function qsMedicalFormatUsageText(key, vars) {
     return text;
 }
 
+function qsMedicalPlanDisplayName(plan) {
+    const T = typeof window.t === 'function' ? window.t : (k, fb) => fb || k;
+    const id = String(plan || 'trial').trim().toLowerCase();
+    if (id === 'trial') return T('medical_plan_name_trial', 'Pilot');
+    if (id === 'starter') return T('medical_plan_name_starter', 'Dictate only');
+    if (id === 'professional') return T('medical_plan_name_professional', 'Professional');
+    if (id === 'clinic') return T('medical_plan_name_clinic', 'Clinic');
+    return String(plan || '').trim();
+}
+window.qsMedicalPlanDisplayName = qsMedicalPlanDisplayName;
+
 function qsMedicalRenderUsage(account) {
     const el = document.getElementById('medical-usage-status');
     if (!el || !account) return;
@@ -1676,25 +1688,30 @@ function qsMedicalRenderUsage(account) {
     const remaining = Number(account.remainingHours || 0);
     const plan = String(account.subscriptionPlan || 'trial');
     const trialDays = account.trialDaysRemaining;
+    const displayName = qsMedicalPlanDisplayName(plan);
     const prefix = plan === 'trial'
         ? qsMedicalFormatUsageText('medical_usage_trial_days', {
             days: Math.max(0, Number(trialDays || 0)),
         })
-        : `${plan}`;
+        : displayName;
+    let detail = prefix;
     if (account.unlimitedHours) {
-        el.textContent = `${prefix} · ${qsMedicalFormatUsageText('medical_usage_unlimited')}`;
-        return;
+        detail = `${prefix} · ${qsMedicalFormatUsageText('medical_usage_unlimited')}`;
+    } else {
+        const overage = Number(account.overageHours || 0);
+        detail = overage > 0
+            ? `${prefix} · ${qsMedicalFormatUsageText('medical_usage_overage', {
+                used: used.toFixed(1),
+                overage: overage.toFixed(1),
+            })}`
+            : `${prefix} · ${qsMedicalFormatUsageText('medical_usage_hours_remaining', {
+                remaining: remaining.toFixed(1),
+                included: included.toFixed(0),
+            })}`;
     }
-    const overage = Number(account.overageHours || 0);
-    el.textContent = overage > 0
-        ? `${prefix} · ${qsMedicalFormatUsageText('medical_usage_overage', {
-            used: used.toFixed(1),
-            overage: overage.toFixed(1),
-        })}`
-        : `${prefix} · ${qsMedicalFormatUsageText('medical_usage_hours_remaining', {
-            remaining: remaining.toFixed(1),
-            included: included.toFixed(0),
-        })}`;
+    el.textContent = displayName;
+    el.title = detail;
+    el.setAttribute('aria-label', detail);
 }
 window.qsMedicalRenderUsage = qsMedicalRenderUsage;
 
@@ -9668,10 +9685,50 @@ function qsRequiresStarterPlanGate() {
     return !hidden;
 }
 
+function qsHideWorkspaceNavOnPage(path) {
+    const p = String(path != null ? path : ((window.location && window.location.pathname) || '/'))
+        .replace(/\/+$/, '') || '/';
+    return (
+        p === '/pricing'
+        || p === '/en/pricing'
+        || p === '/about'
+        || p === '/en/about'
+        || p === '/medical/about'
+        || p === '/en/medical/about'
+        || p === '/he/medical/about'
+        || p === '/contact'
+        || p === '/en/contact'
+        || p === '/medical/contact'
+        || p === '/en/medical/contact'
+        || p === '/he/medical/contact'
+        || p === '/blog'
+        || p === '/en/blog'
+        || p === '/medical/blog'
+        || p === '/en/medical/blog'
+        || p === '/he/medical/blog'
+        || (typeof qsIsMedicalPricingPagePath === 'function' && qsIsMedicalPricingPagePath(p))
+        || p === '/medical/personal'
+        || p === '/en/medical/personal'
+        || p === '/medical/patients'
+        || p === '/en/medical/patients'
+    );
+}
+window.qsHideWorkspaceNavOnPage = qsHideWorkspaceNavOnPage;
+
 function qsSyncNavWorkspaceCta(isSignedIn) {
     const T = typeof window.t === 'function' ? window.t : (k) => k;
     const desktop = document.getElementById('nav-dashboard-cta');
     const mobile = document.getElementById('nav-new-session-btn');
+    const historyDesktop = document.getElementById('nav-patient-history-cta');
+    const historyMobile = document.getElementById('nav-patient-history-mobile');
+    if (qsHideWorkspaceNavOnPage()) {
+        [desktop, mobile, historyDesktop, historyMobile].forEach((el) => {
+            if (!el) return;
+            el.style.display = 'none';
+            el.hidden = true;
+        });
+        return;
+    }
     let showDraftReturn = false;
     try {
         const onApp = typeof qsIsMedicalAppPath === 'function'
@@ -9695,15 +9752,18 @@ function qsSyncNavWorkspaceCta(isSignedIn) {
             el.style.display = '';
             el.hidden = false;
             el.href = (typeof qsPersonalAreaPath === 'function') ? qsPersonalAreaPath() : '/personal';
-            el.setAttribute('data-i18n', 'nav_personal');
-            el.textContent = T('nav_personal');
+            const medicalNav = !!(
+                (typeof qsShouldPreferMedicalAppShell === 'function' && qsShouldPreferMedicalAppShell())
+                || (typeof qsIsMedicalContextPath === 'function' && qsIsMedicalContextPath())
+            );
+            const navPersonalKey = medicalNav ? 'nav_medical_personal' : 'nav_personal';
+            el.setAttribute('data-i18n', navPersonalKey);
+            el.textContent = T(navPersonalKey);
         } else {
             el.style.display = 'none';
             el.hidden = true;
         }
     });
-    const historyDesktop = document.getElementById('nav-patient-history-cta');
-    const historyMobile = document.getElementById('nav-patient-history-mobile');
     const showHistory = !!(isSignedIn && typeof qsShouldPreferMedicalAppShell === 'function' && qsShouldPreferMedicalAppShell());
     const historyHref = (String(window.currentLocale || document.documentElement.lang || 'he').toLowerCase().startsWith('en'))
         ? '/en/medical/patients'
@@ -10678,8 +10738,8 @@ async function initPersonalPage() {
             || (typeof qsShouldPreferMedicalAppShell === 'function' && qsShouldPreferMedicalAppShell());
         historyLink.hidden = !showHistory;
         historyLink.style.display = showHistory ? '' : 'none';
-        const isEn = String(window.currentLocale || document.documentElement.lang || 'he').toLowerCase().startsWith('en');
-        historyLink.href = isEn ? '/en/medical/patients' : '/medical/patients';
+        historyLink.disabled = true;
+        historyLink.classList.remove('is-ready');
     }
 
     const { data: { user } } = await supabase.auth.getUser();
@@ -10913,7 +10973,7 @@ async function initPersonalPage() {
     });
 
     const files = Array.from(grouped.values()).sort((a, b) => {
-        if (a.transcript_exists !== b.transcript_exists) return a.transcript_exists ? 1 : -1;
+        if (!onMedicalPersonal && a.transcript_exists !== b.transcript_exists) return a.transcript_exists ? 1 : -1;
         return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
     });
 
@@ -11035,6 +11095,17 @@ async function initPersonalPage() {
             selectAllInput.indeterminate = selectedVisible.length > 0 && !allVisibleSelected;
             selectAllInput.disabled = visibleCount === 0;
         }
+        if (historyLink) {
+            const selectedFiles = files.filter((f) => selectedIds.has(f.file_id));
+            const only = selectedFiles.length === 1 ? selectedFiles[0] : null;
+            const patientId = only
+                ? qsNormalizeMedicalPatientIdNumber(only.patient_id_number || '')
+                : '';
+            const ready = !!(only && patientId);
+            historyLink.disabled = !ready;
+            historyLink.classList.toggle('is-ready', ready);
+            historyLink.setAttribute('aria-disabled', ready ? 'false' : 'true');
+        }
     };
 
     const render = () => {
@@ -11056,7 +11127,11 @@ async function initPersonalPage() {
             const isChecked = selectedIds.has(file.file_id);
             item.className = 'personal-recording-item' + (isChecked ? ' is-selected' : '');
             item.setAttribute('role', 'listitem');
-            const actionLabel = file.transcript_exists ? 'Open' : 'Transcribe';
+            const personalIsEn = String(window.currentLocale || document.documentElement.lang || 'he').toLowerCase().startsWith('en');
+            const onMedicalPersonalRows = typeof qsIsMedicalPersonalPath === 'function' && qsIsMedicalPersonalPath();
+            const actionLabel = onMedicalPersonalRows
+                ? ((typeof window.t === 'function' ? window.t('medical_personal_action_open') : '') || (personalIsEn ? 'Open' : 'פתח'))
+                : (file.transcript_exists ? 'Open' : 'Transcribe');
             const dateText = formatDate(file.created_at);
             const durText = formatDuration(file.duration_seconds);
             const metaText = durText ? `${dateText} • ${durText}` : dateText;
@@ -11090,7 +11165,7 @@ async function initPersonalPage() {
                 </div>
                 <div class="personal-recording-actions-row">
                     <button type="button" class="personal-recording-action">${escapeHtml(actionLabel)}</button>
-                    ${file._is_medical && file.transcript_exists
+                    ${file._is_medical
                         ? `<button type="button" class="personal-recording-action personal-recording-continue">${escapeHtml(
                             (typeof window.t === 'function' ? window.t('personal_continue_visit') : '') || 'המשך טיפול'
                         )}</button>`
@@ -11128,7 +11203,7 @@ async function initPersonalPage() {
             }
             const handlePrimaryOpenAction = async () => {
                 if (actionBtn.disabled) return;
-                if (file.transcript_exists) {
+                if (onMedicalPersonalRows || file.transcript_exists) {
                     window.location.href = qsOpenJobInAppUrl(file.file_id, file.s3_key);
                     return;
                 }
@@ -11354,6 +11429,20 @@ async function initPersonalPage() {
         render();
     });
 
+    if (historyLink) {
+        historyLink.addEventListener('click', () => {
+            if (historyLink.disabled) return;
+            const selectedFiles = files.filter((f) => selectedIds.has(f.file_id));
+            if (selectedFiles.length !== 1) return;
+            const patientId = qsNormalizeMedicalPatientIdNumber(selectedFiles[0].patient_id_number || '');
+            if (!patientId) return;
+            const historyPath = (typeof qsPatientHistoryPath === 'function')
+                ? qsPatientHistoryPath()
+                : '/medical/patients';
+            window.location.href = `${historyPath}?id=${encodeURIComponent(patientId)}`;
+        });
+    }
+
     render();
 
     (async () => {
@@ -11391,7 +11480,7 @@ async function initPersonalPage() {
         }
         if (changed > 0) {
             files.sort((a, b) => {
-                if (a.transcript_exists !== b.transcript_exists) return a.transcript_exists ? 1 : -1;
+                if (!onMedicalPersonal && a.transcript_exists !== b.transcript_exists) return a.transcript_exists ? 1 : -1;
                 return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
             });
             const q = String(searchInput.value || '').trim().toLowerCase();

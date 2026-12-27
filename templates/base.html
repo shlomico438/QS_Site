@@ -213,13 +213,18 @@
 
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ static_asset_version }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/app_custom.css') }}?v={{ static_asset_version }}">
+    {% if medical_entry | default(false) %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/medical_workspace.css') }}?v={{ static_asset_version }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/medical_personal.css') }}?v={{ static_asset_version }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/medical_patient_history.css') }}?v={{ static_asset_version }}">
+    {% endif %}
     {# Non-blocking Inter: swap in after load; CSS already falls back to system-ui. #}
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     {# Do not modulepreload Supabase here — it races LCP on mobile; app_logic imports it when needed. #}
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&{% if medical_entry | default(false) %}family=Heebo:wght@400;500;600;700&{% endif %}display=swap" media="print" onload="this.media='all'">
     <noscript>
-      <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap">
+      <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&{% if medical_entry | default(false) %}family=Heebo:wght@400;500;600;700&{% endif %}display=swap">
     </noscript>
 
     {# Early auth shell: open Sign In modal before the large app_logic module finishes. #}
@@ -407,6 +412,12 @@
                     <a href="{% if medical_entry | default(false) or request.path.startswith('/medical') or request.path.startswith('/en/medical') %}{{ '/en/medical/legal' if qs_is_en else '/medical/legal' }}{% else %}{{ '/en/legal' if qs_is_en else '/legal' }}{% endif %}" class="nav-utility-link nav-legal-link" data-i18n="footer_legal">{% if qs_is_en %}Terms &amp; Policy{% else %}תנאים ומדיניות{% endif %}</a>
                 </div>
                 <div class="navbar-utility-end" id="nav-utility-session">
+                    {% if medical_entry | default(false) or request.path.startswith('/medical') or request.path.startswith('/en/medical') %}
+                    <div class="medical-header-plan" id="medical-header-plan">
+                        <button type="button" id="medical-open-pricing-btn" class="medical-open-pricing-btn medical-header-billing-btn" hidden data-i18n="medical_choose_plan">{% if qs_is_en %}Choose plan{% else %}בחירת מסלול{% endif %}</button>
+                        <div id="medical-usage-status" class="medical-usage-status medical-plan-badge" aria-live="polite"></div>
+                    </div>
+                    {% endif %}
                     <span id="nav-utility-signed-in-host"></span>
                     <button type="button" class="nav-utility-link nav-utility-sign-in" id="nav-auth-btn" data-i18n="nav_sign_in">{% if qs_is_en %}Sign In{% else %}התחברות{% endif %}</button>
                 </div>
@@ -434,6 +445,7 @@
                 {% endif %}
                 <a href="{% if medical_entry | default(false) %}{% if qs_is_en %}/en/medical{% else %}/medical{% endif %}{% else %}{% if qs_is_en %}/en{% else %}/{% endif %}{% endif %}" class="nav-logo" id="nav-logo-link">
                     <img src="{{ url_for('static', filename='images/logo.png') }}" alt="QuickScribe" class="nav-logo-image" width="48" height="48">
+                    {% if medical_entry | default(false) %}<span class="qs-medical-badge">Medical</span>{% endif %}
                 </a>
 
                 <nav class="nav-menu nav-menu-desktop" id="nav-menu-desktop" aria-label="{% if qs_is_en %}Primary navigation{% else %}ניווט ראשי{% endif %}" data-i18n-aria-label="nav_primary_aria">
@@ -455,7 +467,7 @@
 
                 <div class="navbar-main-actions">
                     <a href="/medical/patients" class="nav-cta-btn" id="nav-patient-history-cta" data-i18n="nav_patient_history" hidden style="display:none;">Patient history</a>
-                    <a href="{% if medical_entry | default(false) or _nav_on_medical_path %}{{ '/en/medical/personal' if qs_is_en else '/medical/personal' }}{% else %}{{ '/en/personal' if qs_is_en else '/personal' }}{% endif %}" class="nav-cta-btn" id="nav-dashboard-cta" data-i18n="nav_personal" hidden style="display:none;">Personal Area</a>
+                    <a href="{% if medical_entry | default(false) or _nav_on_medical_path %}{{ '/en/medical/personal' if qs_is_en else '/medical/personal' }}{% else %}{{ '/en/personal' if qs_is_en else '/personal' }}{% endif %}" class="nav-cta-btn" id="nav-dashboard-cta" data-i18n="{% if medical_entry | default(false) or _nav_on_medical_path %}nav_medical_personal{% else %}nav_personal{% endif %}" hidden style="display:none;">{% if medical_entry | default(false) or _nav_on_medical_path %}{% if qs_is_en %}My visits{% else %}ביקורים שלי{% endif %}{% else %}Personal Area{% endif %}</a>
                     <button type="button" class="hamburger-menu" id="hamburger-menu" data-i18n-aria-label="nav_open_menu_aria" aria-label="{% if qs_is_en %}Open menu{% else %}פתח תפריט{% endif %}" aria-expanded="false" aria-controls="nav-menu-mobile">
                         <span aria-hidden="true"></span>
                         <span aria-hidden="true"></span>
@@ -481,7 +493,7 @@
                 <a href="{{ nav_blog_href }}" class="nav-item nav-blog-link" data-i18n="nav_blog">{% if qs_is_en %}Blog{% else %}בלוג{% endif %}</a>
                 <a href="{{ nav_contact_href }}" class="nav-item nav-contact-link" data-i18n="nav_contact">{% if qs_is_en %}Contact{% else %}צור קשר{% endif %}</a>
                 <a href="/medical/patients" class="nav-item nav-cta-btn nav-cta-btn--mobile" id="nav-patient-history-mobile" data-i18n="nav_patient_history" hidden style="display:none;">Patient history</a>
-                <a href="{% if medical_entry | default(false) or request.path.startswith('/medical') or request.path.startswith('/en/medical') %}{{ '/en/medical/personal' if qs_is_en else '/medical/personal' }}{% else %}{{ '/en/personal' if qs_is_en else '/personal' }}{% endif %}" class="nav-item nav-cta-btn nav-cta-btn--mobile" id="nav-new-session-btn" data-i18n="nav_personal" hidden style="display:none;">Personal Area</a>
+                <a href="{% if medical_entry | default(false) or request.path.startswith('/medical') or request.path.startswith('/en/medical') %}{{ '/en/medical/personal' if qs_is_en else '/medical/personal' }}{% else %}{{ '/en/personal' if qs_is_en else '/personal' }}{% endif %}" class="nav-item nav-cta-btn nav-cta-btn--mobile" id="nav-new-session-btn" data-i18n="{% if medical_entry | default(false) or request.path.startswith('/medical') or request.path.startswith('/en/medical') %}nav_medical_personal{% else %}nav_personal{% endif %}" hidden style="display:none;">{% if medical_entry | default(false) or request.path.startswith('/medical') or request.path.startswith('/en/medical') %}{% if qs_is_en %}My visits{% else %}ביקורים שלי{% endif %}{% else %}Personal Area{% endif %}</a>
                 {% if not (medical_entry | default(false) or request.path.startswith('/medical') or request.path.startswith('/en/medical')) %}
                 <span id="nav-guest-free-tier-mobile" class="nav-guest-free-tier nav-guest-free-tier--mobile">30 דקות תמלול חינם בכל חודש</span>
                 {% endif %}

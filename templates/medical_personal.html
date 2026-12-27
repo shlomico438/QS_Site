@@ -1,18 +1,20 @@
 {% extends "base.html" %}
 
-{% block page_title %}{% if qs_is_en %}Personal area | QuickScribe Medical{% else %}איזור אישי | QuickScribe Medical{% endif %}{% endblock %}
+{% block page_title %}{% if qs_is_en %}My visits | QuickScribe Medical{% else %}ביקורים שלי | QuickScribe Medical{% endif %}{% endblock %}
 
 {% block content %}
 <div class="content-page personal-area-page medical-personal-area-page">
     <div class="personal-area-header-row">
-        <h1 data-i18n="medical_personal_area_title">הביקורים שלי</h1>
+        <div class="personal-area-heading">
+            <h1 data-i18n="medical_personal_area_title">הביקורים שלי</h1>
+            <p class="patient-history-lead" data-i18n="medical_mfa_personal_note">צפייה בביקורים שמורים מחייבת אימות באפליקציית מאמת. האימות נשאר בתוקף 12 שעות.</p>
+        </div>
         <div class="personal-area-header-actions">
-            <a id="personal-patient-history-link" class="personal-close-btn" href="/medical/patients" data-i18n="nav_patient_history">היסטוריית מטופל</a>
+            <button type="button" id="personal-patient-history-link" class="personal-close-btn personal-patient-history-btn" data-i18n="nav_patient_history" disabled>היסטוריית מטופל</button>
             <a id="personal-close-btn" class="personal-close-btn" href="/medical" data-i18n="personal_close_window">סגור וחזור לתמלול</a>
         </div>
     </div>
     <p id="personal-guest-msg" style="display: none; color: #6b7280;" data-i18n="medical_personal_guest">התחברו כדי לראות את הביקורים שלכם.</p>
-    <p class="patient-history-lead" data-i18n="medical_mfa_personal_note">צפייה בביקורים שמורים מחייבת אימות באפליקציית מאמת. האימות נשאר בתוקף 12 שעות.</p>
 
     <div id="personal-library-wrap" class="personal-library-wrap" style="display: none;">
         <div id="medical-mfa-reset-wrap" class="medical-mfa-reset-wrap" hidden>
@@ -23,7 +25,7 @@
                 id="personal-search-input"
                 class="personal-search-input"
                 type="search"
-                placeholder="🔍 חיפוש לפי שם או ת.ז."
+                placeholder="חיפוש לפי שם או ת.ז."
                 aria-label="Search visits"
                 data-i18n-placeholder="medical_personal_search_placeholder"
             >
@@ -31,7 +33,7 @@
         <div id="personal-bulk-bar" class="personal-bulk-bar" hidden>
             <label class="personal-bulk-select-all">
                 <input type="checkbox" id="personal-select-all" aria-label="Select all recordings">
-                <span>Select all</span>
+                <span data-i18n="medical_personal_select_all">{% if qs_is_en %}Select all{% else %}בחר הכל{% endif %}</span>
             </label>
             <span id="personal-bulk-count" class="personal-bulk-count" aria-live="polite"></span>
             <button type="button" id="personal-bulk-delete-btn" class="personal-bulk-delete-btn" disabled>Delete selected</button>

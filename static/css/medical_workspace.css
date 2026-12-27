@@ -1,0 +1,954 @@
+/* Clinical workspace chrome. Scoped so the regular product stays unchanged. */
+html.qs-medical-entry {
+    --qs-clinic-teal: #0F766E;
+    --qs-clinic-bg: #F3F6FA;
+    --qs-clinic-card: #FFFFFF;
+    --qs-clinic-border: #E2E8F0;
+    --qs-clinic-heading: #0F172A;
+    --qs-clinic-body: #475569;
+    --qs-clinic-record: #E11D48;
+    --qs-clinic-header: 94px;
+}
+
+html.qs-medical-entry body.medical-mode {
+    background: var(--qs-clinic-bg);
+    color: var(--qs-clinic-body);
+    font-family: Heebo, Assistant, "Segoe UI", sans-serif;
+    line-height: 1.65;
+}
+
+html.qs-medical-entry body.medical-mode h1,
+html.qs-medical-entry body.medical-mode h2,
+html.qs-medical-entry body.medical-mode h3 {
+    color: var(--qs-clinic-heading);
+    line-height: 1.35;
+}
+
+.qs-medical-badge {
+    display: inline-flex;
+    align-items: center;
+    margin-inline-start: 8px;
+    padding: 2px 8px;
+    border: 1px solid var(--qs-clinic-border);
+    border-radius: 999px;
+    background: #F0FDFA;
+    color: var(--qs-clinic-teal);
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+}
+
+/* Single workspace header tall enough for the original large logo. Marketing pages keep the original two-tier chrome. */
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header.navbar {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    height: var(--qs-clinic-header) !important;
+    min-height: var(--qs-clinic-header) !important;
+    max-height: var(--qs-clinic-header) !important;
+    background: #FFFFFF !important;
+    border-bottom: 1px solid var(--qs-clinic-border) !important;
+    box-shadow: none !important;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .navbar-utility,
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .navbar-main {
+    background: transparent !important;
+    border: 0 !important;
+    height: var(--qs-clinic-header) !important;
+    width: auto !important;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .navbar-main {
+    flex: 1 1 auto;
+    order: 1;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .navbar-utility {
+    flex: 0 0 auto;
+    order: 2;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .navbar-utility-inner,
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .navbar-main-inner {
+    height: var(--qs-clinic-header) !important;
+    min-height: var(--qs-clinic-header) !important;
+    padding: 0 16px !important;
+    align-items: center !important;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .nav-logo-image,
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .nav-logo img {
+    height: 100% !important;
+    width: auto !important;
+    max-height: 100% !important;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .nav-legal-link {
+    display: none !important;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .nav-menu-desktop {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    flex: 1 1 auto !important;
+    gap: 18px !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .nav-menu-desktop .nav-item {
+    color: var(--qs-clinic-heading) !important;
+    font-size: 0.92rem !important;
+    font-weight: 650 !important;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .nav-menu-desktop .nav-item:hover {
+    color: var(--qs-clinic-teal) !important;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .nav-cta-btn {
+    background: var(--qs-clinic-teal) !important;
+    color: #FFFFFF !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    border-radius: 10px !important;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .nav-utility-sign-in,
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .nav-utility-logout {
+    color: var(--qs-clinic-teal) !important;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .main-app-container.medical-mode {
+    background: var(--qs-clinic-bg);
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    padding-bottom: 148px !important;
+}
+
+/* After the recording dock hides, the summary pane should use that space. */
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .main-app-container.medical-mode.medical-has-session-result,
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .main-app-container.medical-mode:has(.medical-summary-loading),
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .main-app-container.medical-mode:has(#medical-tab-summary.is-active) {
+    padding-bottom: 16px !important;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .main-app-container.medical-mode:has(.medical-summary-loading) > .upload-zone,
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .main-app-container.medical-mode:has(#medical-tab-summary.is-active) > .upload-zone,
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .main-app-container.medical-mode:has(#medical-summary-content) > .upload-zone {
+    display: none !important;
+}
+
+/* Keep legal links in the footer on the clinic workspace. */
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) > footer.site-footer {
+    display: block !important;
+    background: #FFFFFF;
+    border-top: 1px solid var(--qs-clinic-border);
+    padding: 10px 16px 12px;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .upload-zone-app-footer {
+    display: none !important;
+}
+
+/* Slim dismissible beta bar. */
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #medical-session-header {
+    display: flex !important;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 10px;
+    margin: 12px 16px 0;
+    padding: 0;
+    background: transparent;
+    border-radius: 0;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .medical-helper-promo--session {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    margin: 0;
+    padding: 8px 12px;
+    border: 1px solid var(--qs-clinic-border);
+    border-radius: 10px;
+    background: #F0FDFA;
+    color: var(--qs-clinic-heading);
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .medical-helper-promo--session.is-dismissed {
+    display: none !important;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .medical-helper-promo--session h2 {
+    margin: 0;
+    color: var(--qs-clinic-heading);
+    font-size: 0.86rem;
+    font-weight: 650;
+    line-height: 1.4;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .medical-helper-promo--session p {
+    display: none;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .medical-helper-promo--session .medical-helper-promo-btn {
+    margin-inline-start: auto;
+    padding: 6px 10px;
+    border: 1px solid var(--qs-clinic-teal);
+    border-radius: 8px;
+    background: #FFFFFF;
+    color: var(--qs-clinic-teal);
+    font-size: 0.78rem;
+    font-weight: 700;
+    box-shadow: none;
+}
+
+.medical-beta-dismiss {
+    flex: 0 0 auto;
+    width: 28px;
+    height: 28px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--qs-clinic-body);
+    font-size: 1.1rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #medical-session-header .medical-session-header-main {
+    display: none;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #medical-session-header .medical-patient-name-wrap {
+    display: grid;
+    grid-template-columns: minmax(0, 2.4fr) minmax(132px, 1fr) minmax(148px, 0.95fr);
+    grid-template-areas:
+        "title title toolbar"
+        "nameLabel idLabel dateLabel"
+        "nameField idField dateField";
+    align-items: end;
+    gap: 6px 12px;
+    margin: 0;
+    padding: 12px 16px 14px;
+    background: var(--qs-clinic-card);
+    border: 1px solid var(--qs-clinic-border);
+    border-radius: 12px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.medical-patient-card-title {
+    grid-area: title;
+    margin: 0;
+    color: var(--qs-clinic-heading);
+    font-size: 1.02rem;
+    font-weight: 750;
+    line-height: 1.3;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #medical-session-header .medical-patient-roster-toolbar {
+    grid-area: toolbar;
+    justify-content: flex-end;
+    width: auto;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #medical-session-header .medical-patient-name-label {
+    grid-area: nameLabel;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #medical-session-header .medical-patient-picker-field {
+    grid-area: nameField;
+    max-width: none;
+    width: 100%;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #medical-session-header .medical-patient-id-label {
+    grid-area: idLabel;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #medical-session-header .medical-patient-id-input {
+    grid-area: idField;
+    width: 100%;
+    max-width: none;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #medical-session-header .medical-visit-date-label {
+    grid-area: dateLabel;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #medical-session-header .medical-visit-date-input {
+    grid-area: dateField;
+    width: 100%;
+    max-width: none;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #medical-session-header .medical-patient-name-label,
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #medical-session-header .medical-patient-id-label,
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #medical-session-header .medical-visit-date-label {
+    color: var(--qs-clinic-heading);
+    font-size: 0.82rem;
+    font-weight: 700;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #medical-session-header .medical-patient-name-input,
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #medical-session-header .medical-patient-id-input,
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #medical-session-header .medical-visit-date-input {
+    min-height: 44px;
+    padding: 10px 12px;
+    border: 1px solid var(--qs-clinic-border);
+    border-radius: 10px;
+    color: var(--qs-clinic-heading);
+    background: #FFFFFF;
+    box-shadow: none;
+    font-size: 0.95rem;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #medical-session-header .medical-patient-roster-btn {
+    min-height: 36px;
+    padding: 7px 12px;
+    border-color: var(--qs-clinic-border);
+    border-radius: 10px;
+    background: #FFFFFF;
+    color: var(--qs-clinic-teal);
+    box-shadow: none;
+}
+
+/* Workspace tabs and summary action. */
+.qs-clinic-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 14px 16px 10px;
+}
+
+.qs-clinic-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 40px;
+    padding: 8px 14px;
+    border: 1px solid var(--qs-clinic-border);
+    border-radius: 10px;
+    background: #FFFFFF;
+    color: var(--qs-clinic-heading);
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.qs-clinic-tab.is-active {
+    background: var(--qs-clinic-teal);
+    border-color: var(--qs-clinic-teal);
+    color: #FFFFFF;
+}
+
+.qs-clinic-tab.is-soon {
+    cursor: default;
+    opacity: 0.78;
+}
+
+.qs-clinic-soon {
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: #F1F5F9;
+    color: var(--qs-clinic-body);
+    font-size: 0.68rem;
+    font-weight: 700;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .transcription-wrapper {
+    margin: 0 16px;
+    background: transparent;
+    box-shadow: none;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .medical-transcript-shell {
+    background: var(--qs-clinic-card);
+    border: 1px solid var(--qs-clinic-border);
+    border-radius: 14px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    overflow: hidden;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .main-app-container.medical-mode #transcript-window,
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .main-app-container.medical-mode #transcript-window:not(.medical-wave-active),
+html.qs-medical-entry body.medical-mode.has-transcript-actions:not(.medical-onboarding-pending) .main-app-container.medical-mode #transcript-window,
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #transcript-window {
+    min-height: 0;
+    padding: 10px 16px 14px !important;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    color: var(--qs-clinic-heading);
+    line-height: 1.7;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .main-app-container.medical-mode .medical-transcript-shell:not(.has-finished-transcript) #transcript-window {
+    padding-bottom: 42px !important;
+}
+
+.medical-transcript-panel-head {
+    flex: 0 0 auto;
+    padding: 10px 16px 8px;
+    border-bottom: 1px solid var(--qs-clinic-border);
+}
+
+.medical-transcript-panel-title {
+    margin: 0;
+    color: var(--qs-clinic-heading);
+    font-size: 1.02rem;
+    font-weight: 750;
+}
+
+.medical-transcript-panel-hint {
+    margin: 4px 0 0;
+    color: var(--qs-clinic-body);
+    font-size: 0.88rem;
+    line-height: 1.5;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .medical-transcript-shell.has-finished-transcript .medical-transcript-panel-hint,
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .medical-transcript-shell:has(#transcript-window.qs-medical-boxes-editable) .medical-transcript-panel-hint,
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .medical-transcript-shell:has(#transcript-window .medical-live-transcript) .medical-transcript-panel-hint,
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .medical-transcript-shell:has(#transcript-window .qs-medical-edit-box) .medical-transcript-panel-hint,
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .medical-transcript-shell:has(#transcript-window .medical-summary-loading) .medical-transcript-panel-hint {
+    display: none;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #transcript-window:has(.medical-summary-loading) {
+    display: flex !important;
+    flex-direction: column;
+    overflow: hidden !important;
+    padding: 0 !important;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .medical-summary-loading {
+    flex: 1 1 auto;
+    width: 100%;
+    min-height: 100% !important;
+    height: 100%;
+    margin: 0;
+    padding: 24px 16px;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .medical-transcript-shell > .medical-transcript-top-actions {
+    top: 8px;
+    inset-inline-end: 10px;
+    inset-inline-start: auto;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #medical-result-tabs {
+    margin: 0 0 8px;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #medical-result-tabs .format-ab-option.is-active,
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .format-ab-option.is-active {
+    background: var(--qs-clinic-teal);
+    color: #FFFFFF;
+    border-color: var(--qs-clinic-teal);
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #medical-training-panel {
+    margin-top: 12px;
+    padding: 14px;
+    background: var(--qs-clinic-card);
+    border: 1px solid var(--qs-clinic-border);
+    border-radius: 14px;
+    box-shadow: none;
+}
+
+/* Floating recording dock. Do not force display: session-result still hides this wrap. */
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #main-app-container.medical-mode > .upload-zone {
+    position: fixed !important;
+    left: 50% !important;
+    right: auto !important;
+    bottom: 52px !important;
+    z-index: 40 !important;
+    width: min(1100px, calc(100vw - 180px)) !important;
+    max-width: min(1100px, calc(100vw - 180px)) !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    transform: translateX(-50%);
+    background: transparent !important;
+    border: 0 !important;
+    box-shadow: none !important;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #medical-recording-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    margin: 0 !important;
+    padding: 12px 16px 14px;
+    background: #FFFFFF;
+    border: 1px solid var(--qs-clinic-border);
+    border-radius: 14px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .medical-record-controls {
+    width: 100%;
+    justify-content: center;
+    gap: 14px;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .medical-record-outer,
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .medical-record-outer.is-idle,
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .medical-record-outer.is-paused,
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .medical-record-outer.is-recording {
+    width: 72px;
+    height: 72px;
+    background: var(--qs-clinic-record) !important;
+    border: 0 !important;
+    box-shadow: 0 0 0 6px rgba(225, 29, 72, 0.12);
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .medical-record-outer.is-recording {
+    box-shadow: 0 0 0 8px rgba(225, 29, 72, 0.22);
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .medical-record-outer.is-paused {
+    background: #BE123C !important;
+    box-shadow: 0 0 0 6px rgba(190, 18, 60, 0.16);
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .medical-record-outer.is-recording .medical-record-shape,
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .medical-record-outer.is-recording .medical-record-shape-pause {
+    color: #FFFFFF !important;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .medical-live-level-meter {
+    position: static;
+    left: auto;
+    top: auto;
+    margin: 0;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #medical-recording-timer-slot {
+    width: auto;
+    margin: 0;
+    color: var(--qs-clinic-heading);
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+    font-size: 1.05rem;
+}
+
+.medical-dock-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.medical-dock-copy-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 6px 10px;
+    border: 1px solid var(--qs-clinic-border);
+    border-radius: 10px;
+    background: #FFFFFF;
+    color: var(--qs-clinic-heading);
+    font: inherit;
+    font-size: 0.82rem;
+    font-weight: 650;
+    cursor: pointer;
+    box-shadow: none;
+}
+
+/* While the dock is visible, Copy lives there. After a session result the dock is hidden, so the transcript Copy stays. */
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .main-app-container.medical-mode:not(.medical-has-session-result) .medical-transcript-shell > .medical-transcript-top-actions #medical-copy-btn {
+    display: none !important;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .btn-primary,
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .medical-confirm-btn.primary,
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #medical-dictate-only-upgrade {
+    background: var(--qs-clinic-teal) !important;
+    border-color: var(--qs-clinic-teal) !important;
+    color: #FFFFFF !important;
+    box-shadow: none !important;
+}
+
+html.qs-medical-entry body.medical-mode .medical-header-plan {
+    display: none;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .medical-header-plan,
+html.qs-medical-entry body.medical-mode:has(.medical-personal-area-page) .medical-header-plan,
+html.qs-medical-entry body.medical-mode:has(.patient-history-page) .medical-header-plan {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex: 0 1 auto;
+    min-width: 0;
+}
+
+html.qs-medical-entry body.medical-mode .medical-header-plan .medical-plan-badge {
+    display: inline-flex;
+    align-items: center;
+    margin: 0;
+    padding: 3px 8px;
+    border: 1px solid #99F6E4;
+    border-radius: 999px;
+    background: #F0FDFA;
+    color: var(--qs-clinic-teal);
+    font-size: 0.72rem;
+    font-weight: 700;
+    line-height: 1.2;
+    white-space: nowrap;
+}
+
+html.qs-medical-entry body.medical-mode .medical-header-plan .medical-plan-badge:empty {
+    display: none;
+}
+
+html.qs-medical-entry body.medical-mode .medical-header-plan .medical-header-billing-btn {
+    margin: 0;
+    min-height: 32px;
+    padding: 5px 10px;
+    border: 1px solid var(--qs-clinic-teal) !important;
+    border-radius: 8px;
+    background: #FFFFFF !important;
+    color: var(--qs-clinic-teal) !important;
+    font-size: 0.78rem;
+    font-weight: 700;
+    box-shadow: none !important;
+    white-space: nowrap;
+}
+
+html.qs-medical-entry body.medical-mode .medical-header-plan .medical-header-billing-btn:hover,
+html.qs-medical-entry body.medical-mode .medical-header-plan .medical-header-billing-btn:focus-visible {
+    background: #F0FDFA !important;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .nav-utility-user-name,
+html.qs-medical-entry body.medical-mode:has(.medical-personal-area-page) .site-header .nav-utility-user-name,
+html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header .nav-utility-user-name {
+    color: var(--qs-clinic-heading) !important;
+    font-size: 0.9rem;
+    font-weight: 750;
+    max-width: 132px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    order: 2;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .nav-utility-logout,
+html.qs-medical-entry body.medical-mode:has(.medical-personal-area-page) .site-header .nav-utility-logout,
+html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header .nav-utility-logout {
+    order: 1;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) #nav-dashboard-cta,
+html.qs-medical-entry body.medical-mode:has(.medical-personal-area-page) #nav-dashboard-cta,
+html.qs-medical-entry body.medical-mode:has(.patient-history-page) #nav-dashboard-cta {
+    order: 1;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) #nav-patient-history-cta,
+html.qs-medical-entry body.medical-mode:has(.medical-personal-area-page) #nav-patient-history-cta,
+html.qs-medical-entry body.medical-mode:has(.patient-history-page) #nav-patient-history-cta {
+    order: 2;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .hamburger-menu,
+html.qs-medical-entry body.medical-mode:has(.medical-personal-area-page) .site-header .hamburger-menu,
+html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header .hamburger-menu {
+    order: 3;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .navbar-main-actions {
+    gap: 10px !important;
+}
+
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) #nav-dashboard-cta,
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) #nav-patient-history-cta {
+    min-width: 0;
+    min-height: 38px;
+    padding: 8px 14px;
+    border-radius: 10px;
+    font-size: 0.86rem;
+}
+
+@media (max-width: 980px) and (min-width: 641px) {
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #medical-session-header .medical-patient-name-wrap {
+        grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+        grid-template-areas:
+            "title toolbar"
+            "nameLabel nameLabel"
+            "nameField nameField"
+            "idLabel dateLabel"
+            "idField dateField";
+    }
+}
+
+@media (max-width: 1320px) {
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .nav-menu-desktop {
+        display: none !important;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .hamburger-menu {
+        display: inline-flex !important;
+    }
+}
+
+@media (max-width: 900px) {
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .nav-menu-desktop {
+        display: none !important;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .hamburger-menu {
+        display: inline-flex;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .navbar-utility-inner,
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .navbar-main-inner {
+        padding: 0 10px !important;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .navbar-main-actions .nav-cta-btn:not([hidden]),
+    html.qs-medical-entry body.medical-mode:has(.medical-personal-area-page) .site-header .navbar-main-actions .nav-cta-btn:not([hidden]),
+    html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header .navbar-main-actions .nav-cta-btn:not([hidden]) {
+        display: inline-flex !important;
+        min-width: 0;
+        padding: 7px 10px;
+        font-size: 0.78rem;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .navbar-utility-end .nav-utility-signed-in,
+    html.qs-medical-entry body.medical-mode:has(.medical-personal-area-page) .site-header .navbar-utility-end .nav-utility-signed-in,
+    html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header .navbar-utility-end .nav-utility-signed-in {
+        display: inline-flex !important;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .navbar-utility-inner,
+    html.qs-medical-entry body.medical-mode:has(.medical-personal-area-page) .site-header .navbar-utility-inner,
+    html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header .navbar-utility-inner {
+        flex-wrap: wrap !important;
+        justify-content: flex-end !important;
+        row-gap: 6px !important;
+    }
+}
+
+@media (max-width: 980px) {
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header.navbar,
+    html.qs-medical-entry body.medical-mode:has(.medical-personal-area-page) .site-header.navbar,
+    html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header.navbar {
+        height: auto !important;
+        min-height: 0 !important;
+        max-height: none !important;
+        flex-wrap: wrap !important;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .navbar-main,
+    html.qs-medical-entry body.medical-mode:has(.medical-personal-area-page) .site-header .navbar-main,
+    html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header .navbar-main {
+        order: 1;
+        width: 100% !important;
+        height: var(--qs-clinic-header, 94px) !important;
+        min-height: var(--qs-clinic-header, 94px) !important;
+        max-height: var(--qs-clinic-header, 94px) !important;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .navbar-utility,
+    html.qs-medical-entry body.medical-mode:has(.medical-personal-area-page) .site-header .navbar-utility,
+    html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header .navbar-utility {
+        order: 2;
+        width: 100% !important;
+        height: auto !important;
+        min-height: 44px !important;
+        max-height: none !important;
+        border-top: 1px solid var(--qs-clinic-border, #E2E8F0) !important;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .navbar-main-inner,
+    html.qs-medical-entry body.medical-mode:has(.medical-personal-area-page) .site-header .navbar-main-inner,
+    html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header .navbar-main-inner {
+        height: var(--qs-clinic-header, 94px) !important;
+        min-height: var(--qs-clinic-header, 94px) !important;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .navbar-utility-inner,
+    html.qs-medical-entry body.medical-mode:has(.medical-personal-area-page) .site-header .navbar-utility-inner,
+    html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header .navbar-utility-inner {
+        height: auto !important;
+        min-height: 44px !important;
+        padding-top: 6px !important;
+        padding-bottom: 6px !important;
+        flex-wrap: wrap !important;
+        justify-content: flex-end !important;
+    }
+}
+
+@media (max-width: 640px) {
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) {
+        --qs-clinic-header: 80px;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container),
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header.navbar {
+        width: 100% !important;
+        max-width: 100% !important;
+    }
+    /* Two compact rows keep the large logo and the session controls on a phone. */
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header.navbar {
+        height: auto !important;
+        min-height: 0 !important;
+        max-height: none !important;
+        flex-wrap: wrap !important;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .nav-logo-image,
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .nav-logo img {
+        height: 72px !important;
+        max-height: 72px !important;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .navbar-main {
+        order: 1;
+        width: 100% !important;
+        height: var(--qs-clinic-header) !important;
+        min-height: var(--qs-clinic-header) !important;
+        max-height: var(--qs-clinic-header) !important;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .navbar-utility {
+        order: 2;
+        width: 100% !important;
+        height: auto !important;
+        min-height: 44px !important;
+        max-height: none !important;
+        border-top: 1px solid var(--qs-clinic-border) !important;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .navbar-main-inner {
+        height: var(--qs-clinic-header) !important;
+        min-height: var(--qs-clinic-header) !important;
+        gap: 8px !important;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .navbar-utility-inner {
+        height: auto !important;
+        min-height: 44px !important;
+        gap: 8px !important;
+        padding-top: 6px !important;
+        padding-bottom: 6px !important;
+        flex-wrap: wrap !important;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .navbar-main-actions .nav-cta-btn:not([hidden]),
+    html.qs-medical-entry body.medical-mode:has(.medical-personal-area-page) .site-header .navbar-main-actions .nav-cta-btn:not([hidden]),
+    html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header .navbar-main-actions .nav-cta-btn:not([hidden]) {
+        padding: 6px 7px;
+        font-size: 0.7rem;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .qs-medical-badge,
+    html.qs-medical-entry body.medical-mode:has(.medical-personal-area-page) .qs-medical-badge,
+    html.qs-medical-entry body.medical-mode:has(.patient-history-page) .qs-medical-badge {
+        display: none;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .nav-logo,
+    html.qs-medical-entry body.medical-mode:has(.medical-personal-area-page) .site-header .nav-logo,
+    html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header .nav-logo {
+        min-width: 0;
+        flex: 0 1 auto;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .navbar-main-actions,
+    html.qs-medical-entry body.medical-mode:has(.medical-personal-area-page) .site-header .navbar-main-actions,
+    html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header .navbar-main-actions {
+        flex: 0 0 auto !important;
+        gap: 6px !important;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .site-header .hamburger-menu,
+    html.qs-medical-entry body.medical-mode:has(.medical-personal-area-page) .site-header .hamburger-menu,
+    html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header .hamburger-menu {
+        flex: 0 0 auto;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #medical-session-header .medical-patient-name-wrap {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        grid-template-areas:
+            "title title"
+            "toolbar toolbar"
+            "nameLabel nameLabel"
+            "nameField nameField"
+            "idLabel dateLabel"
+            "idField dateField";
+        align-items: stretch;
+        padding: 12px;
+        gap: 6px 10px;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #medical-session-header .medical-patient-roster-toolbar,
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #medical-session-header .medical-session-header-meta {
+        justify-content: flex-start;
+        width: 100%;
+    }
+}
+
+@media (max-width: 760px) {
+    .qs-clinic-tabs {
+        margin-inline: 10px;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #main-app-container.medical-mode > .upload-zone {
+        width: calc(100vw - 20px) !important;
+        max-width: calc(100vw - 20px) !important;
+        bottom: 96px !important;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #medical-recording-wrap {
+        border-radius: 14px;
+        padding: 10px 12px 12px;
+    }
+    html.qs-medical-entry:has(body.medical-mode:not(.medical-onboarding-pending)) {
+        height: auto !important;
+        overflow: auto !important;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) {
+        height: auto !important;
+        max-height: none !important;
+        overflow: auto !important;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .medical-transcript-shell {
+        min-height: 180px;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .main-app-container.medical-mode #transcript-window,
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .main-app-container.medical-mode #transcript-window:not(.medical-wave-active) {
+        padding: 10px 16px 14px !important;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .main-app-container.medical-mode .medical-transcript-shell:not(.has-finished-transcript) #transcript-window {
+        padding-bottom: 42px !important;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .app-mode,
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .main-app-container.medical-mode,
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .transcription-wrapper {
+        min-height: 0 !important;
+        overflow: visible !important;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .app-mode,
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .main-app-container.medical-mode {
+        flex: 1 1 auto !important;
+        height: auto !important;
+        max-height: none !important;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .transcription-wrapper {
+        flex: 1 1 auto !important;
+        margin-bottom: 0 !important;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .medical-helper-promo--session {
+        flex-wrap: nowrap;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .medical-helper-promo--session h2 {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 0.8rem;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .main-app-container.medical-mode {
+        padding-bottom: 210px !important;
+    }
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .main-app-container.medical-mode.medical-has-session-result,
+    html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#main-app-container) .main-app-container.medical-mode:has(.medical-summary-loading) {
+        padding-bottom: 16px !important;
+    }
+}

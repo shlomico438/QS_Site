@@ -28,18 +28,18 @@
             <label class="medical-pricing-card-body" for="medical-plan-professional">
                 <span class="medical-recommended-badge" id="medical-plan-recommended-badge" data-i18n="medical_plan_recommended">{% if qs_is_en %}Recommended{% else %}מומלץ{% endif %}</span>
                 <span class="medical-plan-selected-mark" data-i18n="medical_plan_selected" hidden>{% if qs_is_en %}Selected{% else %}נבחר{% endif %}</span>
-                <h3 lang="en">Professional</h3>
+                <h3 data-i18n="medical_plan_name_professional">{% if qs_is_en %}Professional{% else %}מקצועי{% endif %}</h3>
                 <div class="medical-plan-price"><span class="medical-plan-amount" data-price-year-he="₪125" data-price-year-en="NIS 125" data-price-month-he="₪139" data-price-month-en="NIS 139">{% if qs_is_en %}NIS 125{% else %}₪125{% endif %}</span> <small data-i18n="medical_plan_per_month">{% if qs_is_en %}/ month{% else %}/ חודש{% endif %}</small></div>
                 <span class="medical-plan-aside" data-note-year-he="₪1,500 לשנה" data-note-year-en="NIS 1,500 per year" data-note-month-he="או ₪125 לחודש בתשלום שנתי (₪1,500)" data-note-month-en="or NIS 125/month billed yearly (NIS 1,500)">{% if qs_is_en %}NIS 1,500 per year{% else %}₪1,500 לשנה{% endif %}</span>
                 <strong data-i18n="medical_plan_hours_unlimited">{% if qs_is_en %}Unlimited transcription hours{% else %}ללא הגבלת שעות תמלול{% endif %}</strong>
             </label>
-            <button type="button" data-medical-plan="professional" aria-describedby="medical-plan-recommended-badge" data-i18n="medical_plan_select_professional">{% if qs_is_en %}Choose Professional{% else %}בחירת Professional{% endif %}</button>
+            <button type="button" data-medical-plan="professional" aria-describedby="medical-plan-recommended-badge" data-i18n="medical_plan_select_professional">{% if qs_is_en %}Choose Professional{% else %}בחירת מקצועי{% endif %}</button>
         </article>
         <article class="medical-pricing-card medical-pricing-card--contact" data-medical-plan-card="clinic">
             <input type="radio" class="visually-hidden medical-plan-radio" name="medical_plan" id="medical-plan-clinic" value="clinic">
             <label class="medical-pricing-card-body" for="medical-plan-clinic">
                 <span class="medical-plan-selected-mark" data-i18n="medical_plan_selected" hidden>{% if qs_is_en %}Selected{% else %}נבחר{% endif %}</span>
-                <h3 lang="en">Clinic</h3>
+                <h3 data-i18n="medical_plan_name_clinic">{% if qs_is_en %}Clinic{% else %}קליניקה{% endif %}</h3>
                 <div class="medical-plan-price medical-plan-price--contact"><span data-i18n="medical_plan_clinic_custom">{% if qs_is_en %}Custom{% else %}מותאם אישית{% endif %}</span></div>
                 <span class="medical-plan-aside" data-i18n="medical_plan_clinic_talk">{% if qs_is_en %}For clinics and multi-doctor teams{% else %}למרפאות וצוותים עם כמה רופאים{% endif %}</span>
                 <strong data-i18n="medical_plan_hours_clinic">{% if qs_is_en %}Unlimited transcription hours{% else %}ללא הגבלת שעות תמלול{% endif %}</strong>

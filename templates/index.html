@@ -249,22 +249,17 @@ try {
         </section>
 
         <section id="medical-session-header">
-            <aside class="medical-helper-promo medical-helper-promo--session">
+            <aside class="medical-helper-promo medical-helper-promo--session" id="medical-beta-bar">
                 <div class="medical-helper-promo-copy">
                     <h2 data-i18n="medical_helper_title">{% if qs_is_en %}New in beta: dictate straight into your forms.{% else %}חדש בבטא: הכתבה ישירות לטפסים שלך.{% endif %}</h2>
                     <p data-i18n="medical_helper_sub">{% if qs_is_en %}No copy and paste. The text goes directly into the form fields.{% else %}בלי העתקה והדבקה, המלל נכנס ישירות לשדות הטופס.{% endif %}</p>
                 </div>
                 <button type="button" class="medical-helper-promo-btn" data-i18n="medical_helper_cta">{% if qs_is_en %}Join the beta{% else %}הצטרף לבטא{% endif %}</button>
+                <button type="button" class="medical-beta-dismiss" id="medical-beta-dismiss" data-i18n-aria-label="medical_beta_dismiss" aria-label="{% if qs_is_en %}Dismiss{% else %}סגור{% endif %}">×</button>
             </aside>
             <div class="medical-session-header-main">
                 <h2 id="medical-session-title" data-i18n="medical_session_secure_recording">Secure medical recording session</h2>
                 <span id="medical-session-subtitle" class="medical-hipaa-badge" data-i18n="medical_session_hipaa_active">Clinical transcription with HIPAA mode active</span>
-            </div>
-            <div class="medical-session-header-meta">
-                <div id="medical-usage-status" class="medical-usage-status" aria-live="polite"></div>
-                <button type="button" id="medical-open-pricing-btn" class="medical-open-pricing-btn" hidden data-i18n="medical_choose_plan">
-                    Choose plan
-                </button>
             </div>
             <div id="medical-dictate-only-banner" class="medical-dictate-only-banner" hidden role="status">
                 <p id="medical-dictate-only-message" data-i18n="medical_dictate_only_banner">{% if qs_is_en %}Dictate only works with the Windows helper. Download it to dictate into your forms, or upgrade to Professional for the full web clinic.{% else %}מסלול הכתבה בלבד מיועד לעוזר Windows. הורידו אותו להכתבה לטפסים, או שדרגו ל-Professional לסביבת העבודה המלאה באתר.{% endif %}</p>
@@ -274,6 +269,7 @@ try {
                 </div>
             </div>
             <div class="medical-patient-name-wrap">
+                <h2 class="medical-patient-card-title" data-i18n="medical_patient_section_title">{% if qs_is_en %}Patient details{% else %}פרטי מטופל{% endif %}</h2>
                 <div class="medical-patient-roster-toolbar">
                     <button
                         type="button"
@@ -630,6 +626,12 @@ try {
             </div>
             {% endif %}
                 <div class="medical-transcript-shell">
+                    {% if medical_entry %}
+                    <div class="medical-transcript-panel-head">
+                        <h2 class="medical-transcript-panel-title" data-i18n="medical_workspace_panel_title">{% if qs_is_en %}Visit documentation{% else %}תיעוד הביקור{% endif %}</h2>
+                        <p class="medical-transcript-panel-hint" data-i18n="medical_workspace_panel_hint">{% if qs_is_en %}Press the microphone to start recording. The transcript will appear here.{% else %}לחצו על המיקרופון כדי להתחיל הקלטה. התמלול יופיע כאן.{% endif %}</p>
+                    </div>
+                    {% endif %}
                     <div class="medical-transcript-top-actions">
                     {% if medical_entry %}
                     <button type="button" id="medical-typo-fix-btn" class="medical-typo-fix-btn" data-i18n-aria-label="medical_fix_typos" data-i18n-title="medical_fix_typos_tooltip" title="ממיר מונחים רפואיים שנכתבו פונטית בעברית לאיות האנגלי הנכון, ומתקן שגיאות כתיב" hidden>
@@ -927,6 +929,9 @@ try {
                     <div id="medical-live-level-meter" class="medical-live-level-meter" role="meter" aria-valuemin="0" aria-valuemax="8" aria-valuenow="0" data-i18n-aria-label="medical_mic_level_aria" aria-label="{% if qs_is_en %}Microphone input level{% else %}עוצמת קלט המיקרופון{% endif %}" aria-hidden="true" hidden>
                         <span aria-hidden="true"></span><span aria-hidden="true"></span><span aria-hidden="true"></span><span aria-hidden="true"></span><span aria-hidden="true"></span><span aria-hidden="true"></span><span aria-hidden="true"></span><span aria-hidden="true"></span>
                     </div>
+                    <div class="medical-dock-actions">
+                        <button type="button" id="medical-dock-copy-btn" class="medical-dock-copy-btn" data-i18n="medical_dock_copy">{% if qs_is_en %}Copy{% else %}העתק{% endif %}</button>
+                    </div>
                     <div id="medical-confirm-stack" class="medical-side-action-stack medical-side-action-spacer" style="display:none;" aria-hidden="true"></div>
                 </div>
                 <div id="medical-record-timer" class="medical-record-timer" role="timer" aria-live="off" style="visibility:hidden;"></div>
@@ -952,6 +957,7 @@ try {
     </div>
 </div>
     <script src="{{ url_for('static', filename='js/regular_pricing.js') }}?v={{ static_asset_version }}"></script>
+    {% if medical_entry %}<script src="{{ url_for('static', filename='js/qs_medical_workspace_ui.js') }}?v={{ static_asset_version }}" defer></script>{% endif %}
 <script>
     document.addEventListener('DOMContentLoaded', () => {
         if (typeof window.qsInitRegularPricingPage === 'function') {

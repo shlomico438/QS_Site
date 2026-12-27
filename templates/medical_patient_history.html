@@ -6,10 +6,20 @@
 <div class="content-page personal-area-page patient-history-page">
     <div class="personal-area-header-row">
         <h1 data-i18n="patient_history_title">היסטוריית מטופל</h1>
-        <a id="patient-history-close-btn" class="personal-close-btn" href="/medical" data-i18n="personal_close_window">סגור וחזור לתמלול</a>
+        <div class="patient-history-header-actions">
+            <button type="button" class="patient-history-soon-btn" disabled aria-disabled="true">
+                <span data-i18n="medical_workspace_tab_docs">{% if qs_is_en %}Clinical documents{% else %}מסמכים רפואיים{% endif %}</span>
+                <span class="patient-history-soon" data-i18n="medical_workspace_soon">{% if qs_is_en %}Soon{% else %}בקרוב{% endif %}</span>
+            </button>
+            <button type="button" class="patient-history-soon-btn" disabled aria-disabled="true">
+                <span data-i18n="medical_workspace_tab_ai">{% if qs_is_en %}AI consult{% else %}ייעוץ עם AI{% endif %}</span>
+                <span class="patient-history-soon" data-i18n="medical_workspace_soon">{% if qs_is_en %}Soon{% else %}בקרוב{% endif %}</span>
+            </button>
+            <a id="patient-history-close-btn" class="personal-close-btn" href="/medical" data-i18n="personal_close_window">סגור וחזור לתמלול</a>
+        </div>
     </div>
     <p class="patient-history-lead" data-i18n="patient_history_lead">חפשו מטופל לפי ת.ז. כדי לראות הקלטות ומסמכים לפי תאריך.</p>
-    <p class="patient-history-lead" data-i18n="medical_mfa_history_note">גישה להיסטוריית מטופלים מחייבת אימות באפליקציית מאמת. האימות נשאר בתוקף 12 שעות.</p>
+    <p class="patient-history-mfa-note" data-i18n="medical_mfa_history_note">גישה להיסטוריית מטופלים מחייבת אימות באפליקציית מאמת. האימות נשאר בתוקף 12 שעות.</p>
     <p id="patient-history-guest-msg" style="display: none; color: #6b7280;" data-i18n="patient_history_guest">התחברו כדי לראות היסטוריית מטופל.</p>
 
     <div id="patient-history-wrap" class="patient-history-wrap" style="display: none;">
@@ -26,6 +36,7 @@
             >
             <button type="submit" class="patient-history-search-btn" data-i18n="patient_history_search">חפש</button>
         </form>
+        <p class="patient-history-empty-state" data-i18n="patient_history_idle">{% if qs_is_en %}Enter an ID number to search visits.{% else %}הזינו ת.ז. כדי לחפש ביקורים.{% endif %}</p>
         <p id="patient-history-status" class="patient-history-status" hidden></p>
         <div id="patient-history-result" class="patient-history-result" hidden>
             <div class="patient-history-patient">
@@ -33,6 +44,7 @@
                 <span id="patient-history-id-label"></span>
             </div>
             <div id="patient-history-list" class="patient-history-list" role="list"></div>
+            <span class="patient-history-count" aria-hidden="true"></span>
         </div>
         <section id="patient-history-detail" class="patient-history-detail" hidden>
             <div class="patient-history-detail-head">

@@ -1,0 +1,502 @@
+/* Patient history chrome. Scoped so the personal area and workspace stay unchanged. */
+html.qs-medical-entry body.medical-mode:has(.patient-history-page) {
+    background: var(--qs-clinic-bg, #F8FAFC);
+    color: var(--qs-clinic-body, #475569);
+    font-family: Heebo, Assistant, "Segoe UI", sans-serif;
+    line-height: 1.65;
+}
+
+/* Same single-row clinic header as the workspace and personal area. */
+html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header.navbar {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    height: var(--qs-clinic-header, 94px) !important;
+    min-height: var(--qs-clinic-header, 94px) !important;
+    max-height: var(--qs-clinic-header, 94px) !important;
+    background: #FFFFFF !important;
+    border-bottom: 1px solid #E2E8F0 !important;
+    box-shadow: none !important;
+}
+
+html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header .navbar-utility,
+html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header .navbar-main {
+    background: transparent !important;
+    border: 0 !important;
+    height: var(--qs-clinic-header, 94px) !important;
+    width: auto !important;
+}
+
+html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header .navbar-main {
+    flex: 1 1 auto;
+    order: 1;
+}
+
+html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header .navbar-utility {
+    flex: 0 0 auto;
+    order: 2;
+}
+
+html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header .navbar-utility-inner,
+html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header .navbar-main-inner {
+    height: var(--qs-clinic-header, 94px) !important;
+    min-height: var(--qs-clinic-header, 94px) !important;
+    padding: 0 16px !important;
+    align-items: center !important;
+}
+
+html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header .nav-logo-image,
+html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header .nav-logo img {
+    height: 100% !important;
+    width: auto !important;
+    max-height: 100% !important;
+}
+
+html.qs-medical-entry body.medical-mode:has(.patient-history-page) .nav-menu-desktop,
+html.qs-medical-entry body.medical-mode:has(.patient-history-page) .nav-legal-link,
+html.qs-medical-entry body.medical-mode:has(.patient-history-page) #nav-dashboard-cta,
+html.qs-medical-entry body.medical-mode:has(.patient-history-page) #nav-patient-history-cta,
+html.qs-medical-entry body.medical-mode:has(.patient-history-page) #nav-new-session-btn,
+html.qs-medical-entry body.medical-mode:has(.patient-history-page) #nav-patient-history-mobile {
+    display: none !important;
+}
+
+html.qs-medical-entry body.medical-mode:has(.patient-history-page) .nav-cta-btn {
+    background: #0F766E !important;
+    color: #FFFFFF !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    border-radius: 10px !important;
+}
+
+html.qs-medical-entry body.medical-mode:has(.patient-history-page) .nav-utility-sign-in,
+html.qs-medical-entry body.medical-mode:has(.patient-history-page) .nav-utility-logout {
+    color: #0F766E !important;
+}
+
+html.qs-medical-entry body.medical-mode:has(.patient-history-page) > footer.site-footer {
+    display: block !important;
+    background: #FFFFFF;
+    border-top: 1px solid #E2E8F0;
+    padding: 10px 16px 12px;
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page {
+    max-width: 860px;
+    margin: 28px auto 36px;
+    padding: 24px 24px 28px;
+    background: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 16px;
+    box-shadow: none;
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page .personal-area-header-row {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 14px;
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page h1 {
+    margin: 0;
+    flex: 0 1 auto;
+    color: #0F172A;
+    font-size: 1.7rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.3;
+    white-space: nowrap;
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-header-actions {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-soon-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 38px;
+    padding: 7px 14px;
+    border: 1px solid #E2E8F0;
+    border-radius: 10px;
+    background: #FFFFFF;
+    color: #0F172A;
+    font: inherit;
+    font-size: 0.88rem;
+    font-weight: 650;
+    cursor: default;
+    opacity: 0.78;
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-soon {
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: #F1F5F9;
+    color: #475569;
+    font-size: 0.68rem;
+    font-weight: 700;
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page .personal-close-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: auto;
+    min-height: 38px;
+    padding: 7px 14px;
+    border: 1px solid #E2E8F0;
+    border-radius: 10px;
+    background: #FFFFFF;
+    color: #0F172A;
+    text-decoration: none;
+    font-size: 0.88rem;
+    font-weight: 650;
+    box-shadow: none;
+    white-space: nowrap;
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page .personal-close-btn:hover {
+    background: #F1F5F9;
+    color: #0F172A;
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-lead {
+    margin: 0 0 10px;
+    color: #475569;
+    font-size: 0.95rem;
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-mfa-note {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    max-width: 100%;
+    margin: 0 0 16px;
+    padding: 6px 10px;
+    border: 1px solid #E2E8F0;
+    border-radius: 999px;
+    background: #F8FAFC;
+    color: #475569;
+    font-size: 0.82rem;
+    line-height: 1.45;
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-mfa-note::before {
+    content: "";
+    flex: 0 0 14px;
+    width: 14px;
+    height: 14px;
+    background: no-repeat center / 14px 14px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' fill='none' stroke='%230F766E' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='6.2' width='8' height='5.6' rx='1.2'/%3E%3Cpath d='M5 6.2V4.6a2 2 0 0 1 4 0v1.6'/%3E%3C/svg%3E");
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page #patient-history-guest-msg {
+    margin: 0 0 12px;
+    color: #475569 !important;
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-search {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 14px;
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-search label {
+    flex: 0 0 auto;
+    color: #0F172A;
+    font-weight: 700;
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-search .personal-search-input {
+    flex: 1 1 180px;
+    max-width: 240px;
+    min-height: 42px;
+    padding: 8px 12px;
+    border: 1px solid #E2E8F0;
+    border-radius: 10px;
+    background: #FFFFFF;
+    color: #0F172A;
+    font: inherit;
+    box-shadow: none;
+    outline: none;
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-search .personal-search-input:focus {
+    border-color: #0F766E;
+    box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.16);
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-search-btn {
+    flex: 0 0 auto;
+    min-height: 42px;
+    padding: 8px 16px;
+    border: 0;
+    border-radius: 10px;
+    background: #0F766E;
+    color: #FFFFFF;
+    font: inherit;
+    font-weight: 700;
+    box-shadow: none;
+    cursor: pointer;
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-search-btn:hover {
+    background: #0D6A63;
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-status,
+html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-empty-state {
+    margin: 8px 0 0;
+    padding: 14px 16px;
+    border: 1px dashed #E2E8F0;
+    border-radius: 12px;
+    background: #F8FAFC;
+    color: #475569;
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-empty-state {
+    display: none;
+}
+
+/* Idle state: search is available, but no lookup has been submitted yet. */
+html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-wrap:has(#patient-history-result[hidden]):has(#patient-history-status[hidden]) .patient-history-empty-state {
+    display: block;
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-result {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px 12px;
+    align-items: center;
+    margin-top: 8px;
+    counter-reset: qs-history-visits;
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-result[hidden] {
+    display: none !important;
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-patient {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px;
+    margin: 0;
+    padding: 12px 14px;
+    border: 1px solid #E2E8F0;
+    border-radius: 12px;
+    background: #F0FDFA;
+    color: #0F172A;
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page #patient-history-name {
+    font-weight: 700;
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page #patient-history-name:not(:empty)::after {
+    content: " · ";
+    color: #475569;
+    font-weight: 500;
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page #patient-history-id-label {
+    color: #475569;
+    font-weight: 600;
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-list {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-item {
+    counter-increment: qs-history-visits;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 14px 16px;
+    border: 1px solid #E2E8F0;
+    border-radius: 12px;
+    background: #FFFFFF;
+    color: #0F172A;
+    text-align: start;
+    box-shadow: none;
+    cursor: pointer;
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-item > span:first-child {
+    font-weight: 700;
+    color: #0F172A;
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-item-kind {
+    margin-inline-start: auto;
+    color: #475569;
+    font-size: 0.85rem;
+    font-weight: 600;
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-item::after {
+    content: "";
+    flex: 0 0 8px;
+    width: 8px;
+    height: 8px;
+    border-inline-end: 1.8px solid #94A3B8;
+    border-bottom: 1.8px solid #94A3B8;
+    transform: rotate(135deg);
+}
+
+html[dir="ltr"] body.medical-mode .patient-history-page .patient-history-item::after {
+    transform: rotate(-45deg);
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-item:hover,
+html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-item.is-active {
+    background: #F1F5F9;
+    border-color: #E2E8F0;
+}
+
+/* Count sits after the list in the DOM so the CSS counter can see every row. */
+html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-count {
+    grid-column: 2;
+    grid-row: 1;
+    display: inline-flex;
+    align-items: center;
+    min-height: 28px;
+    padding: 2px 10px;
+    border-radius: 999px;
+    background: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    color: #0F766E;
+    font-size: 0.8rem;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-result:not(:has(.patient-history-item)) .patient-history-count {
+    display: none;
+}
+
+html[lang="he"] body.medical-mode .patient-history-page .patient-history-count::after,
+html:not([lang="en"]) body.medical-mode .patient-history-page .patient-history-count::after {
+    content: counter(qs-history-visits) " ביקורים";
+}
+
+html[lang="en"] body.medical-mode .patient-history-page .patient-history-count::after {
+    content: counter(qs-history-visits) " visits";
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-detail {
+    margin-top: 18px;
+    padding: 16px 18px 18px;
+    border: 1px solid #E2E8F0;
+    border-radius: 16px;
+    background: #FFFFFF;
+    box-shadow: none;
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-detail h2,
+html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-detail h3 {
+    color: #0F172A;
+}
+
+html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-block {
+    background: #F8FAFC;
+    border: 1px solid #E2E8F0;
+    color: #0F172A;
+}
+
+@media (max-width: 900px) {
+    html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header .hamburger-menu {
+        display: inline-flex;
+    }
+    html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header .navbar-utility-inner,
+    html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header .navbar-main-inner {
+        padding: 0 10px !important;
+    }
+}
+
+@media (max-width: 640px) {
+    html.qs-medical-entry body.medical-mode:has(.patient-history-page) {
+        --qs-clinic-header: 80px;
+    }
+    html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header.navbar {
+        height: auto !important;
+        min-height: 0 !important;
+        max-height: none !important;
+        flex-wrap: wrap !important;
+        width: 100% !important;
+        max-width: 100% !important;
+    }
+    html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header .nav-logo-image,
+    html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header .nav-logo img {
+        height: 72px !important;
+        max-height: 72px !important;
+    }
+    html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header .navbar-main {
+        order: 1;
+        width: 100% !important;
+        height: var(--qs-clinic-header, 80px) !important;
+        min-height: var(--qs-clinic-header, 80px) !important;
+        max-height: var(--qs-clinic-header, 80px) !important;
+    }
+    html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header .navbar-utility {
+        order: 2;
+        width: 100% !important;
+        height: auto !important;
+        min-height: 44px !important;
+        max-height: none !important;
+        border-top: 1px solid #E2E8F0 !important;
+    }
+    html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header .navbar-main-inner {
+        height: var(--qs-clinic-header, 80px) !important;
+        min-height: var(--qs-clinic-header, 80px) !important;
+        gap: 8px !important;
+    }
+    html.qs-medical-entry body.medical-mode:has(.patient-history-page) .site-header .navbar-utility-inner {
+        height: auto !important;
+        min-height: 44px !important;
+        gap: 8px !important;
+        padding-top: 6px !important;
+        padding-bottom: 6px !important;
+        flex-wrap: wrap !important;
+    }
+    html.qs-medical-entry body.medical-mode .patient-history-page {
+        margin: 16px 12px 24px;
+        padding: 18px 14px 20px;
+    }
+    html.qs-medical-entry body.medical-mode .patient-history-page .personal-area-header-row {
+        flex-wrap: wrap;
+    }
+    html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-search {
+        flex-wrap: wrap;
+    }
+    html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-search .personal-search-input {
+        max-width: none;
+        flex: 1 1 140px;
+    }
+    html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-result {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-count {
+        grid-column: 1;
+        grid-row: 2;
+        justify-self: start;
+    }
+    html.qs-medical-entry body.medical-mode .patient-history-page .patient-history-list {
+        grid-row: 3;
+    }
+}
