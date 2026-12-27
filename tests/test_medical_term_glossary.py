@@ -35,6 +35,19 @@ class MedicalTermGlossaryTests(unittest.TestCase):
             "הצד הימנית",
         )
 
+    def test_fixes_inhalations_missing_lamed(self):
+        text = "סימביקורט ניתן בעבר באינהציות."
+        out = siteapp._apply_medical_term_glossary(text)
+        self.assertEqual(out, "סימביקורט ניתן בעבר באינהלציות.")
+        self.assertEqual(
+            siteapp._apply_medical_term_glossary("ניתנה אינהציה בבוקר"),
+            "ניתנה אינהלציה בבוקר",
+        )
+        self.assertEqual(
+            siteapp._apply_medical_term_glossary("אינהלציות כבר תקינות"),
+            "אינהלציות כבר תקינות",
+        )
+
     def test_fixes_ointment_spelling(self):
         text = "למרוח משכה פעמיים ביום."
         out = siteapp._apply_medical_term_glossary(text)

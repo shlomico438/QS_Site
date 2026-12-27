@@ -106,6 +106,51 @@ class DoctorTemplateInlineHeadingsTest(unittest.TestCase):
         self.assertIn("יש להגיע לביקורת", rec)
         self.assertIn("הטקסט חייב להיבדק", rec)
 
+    def test_page_chrome_selection_is_not_a_template(self):
+        letter = (
+            "**תלונה**\n"
+            "כאב.\n"
+            "\n"
+            "**ממצאים**\n"
+            "בדיקה.\n"
+            "\n"
+            "**סיכום ודיון**\n"
+            "מעקב.\n"
+            "\n"
+            "**המלצות למטופל**\n"
+            "מנוחה.\n"
+            "\n"
+            "חתימה קבועה\n"
+            "תמונת חתימה\n"
+            "בינתיים, הנה מה שמחכה לכם\n"
+            "**כלים חזקים — מוכנים ברגע שהתמלול יסתיים**\n"
+            "Aa\n"
+            "העלאה\n"
+            "ייצוא והורדה\n"
+            "📝 תמלול מלא\n"
+            "**פורמט:**\n"
+            "📄 סיכום\n"
+            "🎬 סרטון עם כתוביות\n"
+            "קובץ וידאו עם התמלול חרוט על הווידאו (זמין רק כשהועלה קובץ וידאו)\n"
+            "🎞️ כתוביות\n"
+            "**פורמט:**\n"
+            "**סיכום**\n"
+            "הפורמט של המכתב נשאר כפי שהוא.\n"
+        )
+        headings = siteapp._extract_doctor_template_headings(letter)
+        self.assertEqual(headings, ["תלונה", "ממצאים", "סיכום ודיון", "המלצות למטופל", "סיכום"])
+        stripped = siteapp._strip_training_page_chrome(letter)
+        self.assertNotIn("כלים חזקים", stripped)
+        self.assertNotIn("ייצוא והורדה", stripped)
+        self.assertNotIn("תמונת חתימה", stripped)
+        self.assertNotIn("**פורמט:**", stripped)
+        self.assertNotIn("📄 סיכום", stripped)
+        self.assertNotIn("קובץ וידאו עם התמלול", stripped)
+        self.assertIn("**סיכום**", stripped)
+        self.assertIn("**תלונה**", stripped)
+        self.assertIn("הפורמט של המכתב נשאר כפי שהוא.", stripped)
+        self.assertIn("חתימה קבועה", stripped)
+
     def test_admin_header_lines_are_not_template_headings(self):
         letter = (
             "**שם: יוסי כהן**\n"

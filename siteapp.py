@@ -515,6 +515,9 @@ _MEDICAL_TERM_GLOSSARY_SEED = (
     ("אובליקווית", "OBLIQUE"),
     ("אובליק", "OBLIQUE"),
     ("oblique", "OBLIQUE"),
+    # Inhalations: ASR drops ל (אינהלציות → אינהציות).
+    ("אינהציות", "אינהלציות"),
+    ("אינהציה", "אינהלציה"),
 )
 
 _HEBREW_LETTER_CLASS = r'[\u0590-\u05FF]'
@@ -16226,6 +16229,71 @@ def _template_titles_are_three_pane_map(titles):
     return roles == ["chief", "exam", "rec"]
 
 
+_TRAINING_PAGE_CHROME_EXACT = frozenset({
+    "aa",
+    "העלאה",
+    "פורמט",
+    "ייצוא והורדה",
+    "export and download",
+    "תמונת חתימה",
+    "הסר תמונה",
+    "עריכת חתימה",
+    "docx",
+    "txt",
+    "srt",
+    "vtt",
+    "כתוביות",
+    "תמלול מלא",
+    "ניתן לבחור כמה תוצאות",
+    "קובץ טקסט של כל הדיבור",
+    "סיכום",
+})
+_TRAINING_PAGE_CHROME_PREFIXES = (
+    "בינתיים, הנה מה שמחכה",
+    "כלים חזקים",
+    "ערכו, עצבו, תרגמו",
+    "מפעיל שרתים מרוחקים",
+    "סיכום ישיבה",
+    "סרטון עם כתוביות",
+    "קבצי כתוביות",
+    "שמור את השורה האחרונה",
+    "קובץ וידאו עם התמלול",
+    "while you wait",
+    "powerful tools",
+)
+
+
+def _training_page_chrome_plain(line):
+    text = str(line or "").replace("*", " ")
+    text = re.sub(r"[\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F\u200D]", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    text = re.sub(r"[\s:：.\-–—]+$", "", text).strip().lower()
+    return text
+
+
+def _training_line_is_page_chrome(line):
+    """True for regular-site and signature-control lines swept in by a wide selection."""
+    plain = _training_page_chrome_plain(line)
+    if not plain:
+        return False
+    if plain in _TRAINING_PAGE_CHROME_EXACT:
+        # ``סיכום`` is also a real note heading. Drop it only on the export card.
+        if plain == "סיכום" and "📄" not in str(line or "") and "סיכום ישיבה" not in str(line or ""):
+            return False
+        return True
+    return any(plain == prefix or plain.startswith(prefix) for prefix in _TRAINING_PAGE_CHROME_PREFIXES)
+
+
+def _strip_training_page_chrome(text):
+    """Drop page-chrome lines from a training letter. Clinical lines stay."""
+    kept = []
+    for raw in str(text or "").splitlines():
+        if _training_line_is_page_chrome(raw):
+            continue
+        kept.append(raw.rstrip())
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
+
+
 def _extract_doctor_template_headings(text):
     """Ordered section labels the doctor marked in the training letter.
 
@@ -16235,7 +16303,7 @@ def _extract_doctor_template_headings(text):
     """
     headings = []
     seen = set()
-    for raw in str(text or "").splitlines():
+    for raw in _strip_training_page_chrome(text).splitlines():
         line = raw.strip()
         if "**" not in line:
             continue
@@ -16282,7 +16350,7 @@ def _latest_doctor_training_letter(user_id):
         rows = r.json() if r.text else []
         if not rows:
             return ""
-        return str((rows[0] or {}).get("doctor_summary") or "")
+        return _strip_training_page_chrome(str((rows[0] or {}).get("doctor_summary") or ""))
     except Exception:
         logging.warning("doctor training letter lookup failed")
         return ""
@@ -16311,7 +16379,7 @@ def _training_section_bullets(letter, headings):
         return {}
     counts = {title: {} for title in titles}
     current = None
-    for raw in str(letter or "").splitlines():
+    for raw in _strip_training_page_chrome(letter).splitlines():
         probe = raw.replace("*", "").strip()
         if not probe:
             continue
@@ -19319,7 +19387,9 @@ def _execute_medical_training_learn(data):
     """Run optimizer learn step (may take 1–3 min). Returns JSON-serializable dict."""
     user_id = str(data.get('userId') or data.get('user_id') or '').strip()
     transcript = str(data.get('transcript') or '').strip()
-    doctor_summary = str(data.get('doctor_summary') or data.get('doctorSummary') or '').strip()
+    doctor_summary = _strip_training_page_chrome(
+        str(data.get('doctor_summary') or data.get('doctorSummary') or '')
+    )
     ai_summary = data.get('ai_summary') if isinstance(data.get('ai_summary'), dict) else {}
     if not user_id:
         raise ValueError("userId required")

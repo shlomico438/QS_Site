@@ -5858,7 +5858,6 @@ supabase.auth.onAuthStateChange((event, session) => {
             const signForCopy = String(sessionStorage.getItem('qs_medical_sign_in_for_copy') || '').trim() === '1';
             if (signForCopy) {
                 try { sessionStorage.removeItem('qs_medical_sign_in_for_copy'); } catch (_) {}
-                try { sessionStorage.setItem('qs_medical_show_feedback_on_next_copy', '1'); } catch (_) {}
             }
         } catch (_) {}
         // Session was not ready on the first DOMContentLoaded tick (email magic link, PKCE) — run ?open= now.
@@ -15726,6 +15725,102 @@ function _qsMedicalTrainingExtractClipboardHtml(html) {
     return raw;
 }
 
+/** Product chrome that can sit under the summary and get swept into a selection. */
+function _qsMedicalTrainingChromePlain(text) {
+    return String(text || '')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .replace(/[*_#]/g, ' ')
+        .replace(/[\u{1F300}-\u{1FAFF}\u2600-\u27BF\uFE0F\u200D]/gu, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .replace(/[:：.\-–—]+$/g, '')
+        .trim()
+        .toLowerCase();
+}
+
+function _qsMedicalTrainingLineIsPageChrome(text) {
+    const plain = _qsMedicalTrainingChromePlain(text);
+    if (!plain) return false;
+    const exact = {
+        aa: true,
+        'העלאה': true,
+        'פורמט': true,
+        'ייצוא והורדה': true,
+        'export and download': true,
+        'תמונת חתימה': true,
+        'הסר תמונה': true,
+        'עריכת חתימה': true,
+        docx: true,
+        txt: true,
+        srt: true,
+        vtt: true,
+        'כתוביות': true,
+        'תמלול מלא': true,
+        'ניתן לבחור כמה תוצאות': true,
+        'קובץ טקסט של כל הדיבור': true,
+        'סיכום ישיבה: החלטות ושורות תחתונות': true,
+    };
+    if (plain === 'סיכום') return /📄/.test(String(text || ''));
+    if (exact[plain]) return true;
+    const prefixes = [
+        'בינתיים, הנה מה שמחכה',
+        'כלים חזקים',
+        'ערכו, עצבו, תרגמו',
+        'מפעיל שרתים מרוחקים',
+        'סיכום ישיבה',
+        'סרטון עם כתוביות',
+        'קבצי כתוביות',
+        'שמור את השורה האחרונה',
+        'קובץ וידאו עם התמלול',
+        'while you wait',
+        'powerful tools',
+    ];
+    return prefixes.some((prefix) => plain === prefix || plain.startsWith(prefix));
+}
+
+function _qsMedicalTrainingElementIsPageChrome(el) {
+    if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
+    if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true') return true;
+    const blob = `${el.id || ''} ${el.getAttribute('class') || ''}`.toLowerCase();
+    return /qs-feature-showcase|processing-state|processing-unified|export-panel|download-menu|medical-default-signature|medical-save-signature|subtitle-style|controls-bar|btn-download|generate-btn|qs-pipeline/.test(blob);
+}
+
+function _qsMedicalTrainingDropChromeHtml(html) {
+    const parts = String(html || '').split(/<br\s*\/?>/i);
+    const kept = parts.filter((part) => !_qsMedicalTrainingLineIsPageChrome(part));
+    return kept.join('<br>')
+        .replace(/(?:<br>\s*){3,}/gi, '<br><br>')
+        .replace(/^(?:<br>)+|(?:<br>)+$/gi, '');
+}
+
+/** Keep a copy inside the summary window when the selection runs into the page below it. */
+function _qsClipRangeToNode(range, root) {
+    if (!range || !root) return null;
+    try {
+        const clipped = range.cloneRange();
+        const startIn = root.contains(range.startContainer);
+        const endIn = root.contains(range.endContainer);
+        if (startIn && endIn) return clipped;
+        if (!startIn && !endIn) return null;
+        const edge = document.createRange();
+        edge.selectNodeContents(root);
+        if (startIn) {
+            edge.collapse(false);
+            clipped.setEnd(edge.endContainer, edge.endOffset);
+        } else {
+            edge.collapse(true);
+            clipped.setStart(edge.startContainer, edge.startOffset);
+        }
+        return clipped.collapsed ? null : clipped;
+    } catch (_) {
+        return null;
+    }
+}
+
 /** Clipboard HTML → safe editor HTML with visible <strong> for bold runs. */
 function _qsMedicalTrainingSanitizePasteHtml(html) {
     const fragment = _qsMedicalTrainingExtractClipboardHtml(html);
@@ -15754,7 +15849,8 @@ function _qsMedicalTrainingSanitizePasteHtml(html) {
         if (node.nodeType !== Node.ELEMENT_NODE) return;
         const tag = node.tagName;
         if (tag === 'STYLE' || tag === 'SCRIPT' || tag === 'META' || tag === 'LINK' || tag === 'XML') return;
-        if (tag === 'BUTTON' || tag === 'SVG' || tag === 'PATH' || tag === 'IMG') return;
+        if (tag === 'BUTTON' || tag === 'SVG' || tag === 'PATH' || tag === 'IMG' || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+        if (_qsMedicalTrainingElementIsPageChrome(node)) return;
         if (tag === 'BR') {
             out += '<br>';
             return;
@@ -15774,7 +15870,7 @@ function _qsMedicalTrainingSanitizePasteHtml(html) {
         .replace(/<\/strong>(\s*)<strong>/gi, '$1')
         .replace(/(?:<br>\s*){3,}/gi, '<br><br>')
         .replace(/^(?:<br>)+|(?:<br>)+$/gi, '');
-    return out;
+    return _qsMedicalTrainingDropChromeHtml(out);
 }
 
 function _qsMedicalTrainingInsertHtmlAtCaret(editor, html) {
@@ -15822,7 +15918,7 @@ function _qsMedicalTrainingHandlePaste(editor, e) {
     if (htmlRaw && /<(b|strong|span|p|div|h[1-6]|li|table|font)\b/i.test(htmlRaw)) {
         fromHtml = _qsMedicalTrainingSanitizePasteHtml(htmlRaw);
     }
-    const fromPlain = plain ? _qsMedicalTrainingPlainToHtml(plain) : '';
+    const fromPlain = plain ? _qsMedicalTrainingDropChromeHtml(_qsMedicalTrainingPlainToHtml(plain)) : '';
     const countStrong = (s) => ((String(s || '').match(/<strong\b/gi) || []).length);
     // Prefer clipboard HTML when it already carries bold; otherwise use plain+heading detection
     // (summary copy often yields class-styled headers or plain text only).
@@ -15830,7 +15926,14 @@ function _qsMedicalTrainingHandlePaste(editor, e) {
     if (!insertHtml || (countStrong(fromPlain) > countStrong(fromHtml))) {
         insertHtml = fromPlain || fromHtml;
     }
-    if (!insertHtml) return false;
+    if (!insertHtml) {
+        if (htmlRaw || plain) {
+            e.preventDefault();
+            e.stopPropagation();
+            return true;
+        }
+        return false;
+    }
     e.preventDefault();
     e.stopPropagation();
     _qsMedicalTrainingInsertHtmlAtCaret(editor, insertHtml);
@@ -17679,7 +17782,18 @@ async function markUserSubmittedPostExportFeedback(user) {
  * After a file is delivered to the user, optionally show feedback for first-time subscribers.
  * Existing medical users are never interrupted while working.
  */
+function qsMedicalFeedbackPromptDisabled() {
+    try {
+        if (typeof isMedicalModeEnabled === 'function' && isMedicalModeEnabled()) return true;
+    } catch (_) {}
+    try {
+        if (document.documentElement && document.documentElement.classList.contains('qs-medical-entry')) return true;
+    } catch (_) {}
+    return false;
+}
+
 function maybeQueuePostExportFeedbackPrompt(safeFilename, kind) {
+    if (qsMedicalFeedbackPromptDisabled()) return;
     const name = String(safeFilename || '').toLowerCase();
     if (!name || name === 'download.bin') return;
     if (!/\.(srt|vtt|txt|docx?|mp4|mov|webm|m4a|mp3|zip)$/i.test(name)) {
@@ -17700,6 +17814,7 @@ function maybeQueuePostExportFeedbackPrompt(safeFilename, kind) {
 
 /** @param {'export'|'medical_copy'|'medical_download'} kind */
 async function maybeShowPostExportFeedbackModal(kind) {
+    if (qsMedicalFeedbackPromptDisabled()) return;
     if (String(sessionStorage.getItem('qs_pefb_shown') || '') === '1') return;
     const hp = document.getElementById('post-exp-fb-website');
     if (hp && String(hp.value || '').trim()) return;
@@ -17718,8 +17833,18 @@ async function maybeShowPostExportFeedbackModal(kind) {
             ? 'medical_copy'
             : (kind === 'medical_download' ? 'medical_download' : 'post_export');
     } catch (_) {}
-    m.style.display = 'flex';
-    m.setAttribute('aria-hidden', 'false');
+    if (typeof window.qsA11yOpenDialog === 'function') {
+        window.qsA11yOpenDialog(m, {
+            focusSelector: '#post-exp-fb-like',
+            onEscape: closePostExportFeedbackModal,
+        });
+    } else {
+        m.hidden = false;
+        m.removeAttribute('hidden');
+        try { m.inert = false; } catch (_) {}
+        m.style.display = 'flex';
+        m.setAttribute('aria-hidden', 'false');
+    }
     const pl = document.getElementById('post-exp-fb-like');
     const pi = document.getElementById('post-exp-fb-improve');
     if (pl) pl.value = '';
@@ -17733,10 +17858,15 @@ async function maybeShowPostExportFeedbackModal(kind) {
 
 function closePostExportFeedbackModal() {
     const m = document.getElementById('post-export-feedback-modal');
-    if (m) {
-        m.style.display = 'none';
-        m.setAttribute('aria-hidden', 'true');
+    if (!m) return;
+    if (typeof window.qsA11yCloseDialog === 'function') {
+        window.qsA11yCloseDialog(m);
+        return;
     }
+    m.style.display = 'none';
+    m.setAttribute('aria-hidden', 'true');
+    m.hidden = true;
+    try { m.inert = true; } catch (_) {}
 }
 
 async function deliverBlobToUser(blob, filename, mimeType) {
@@ -28298,13 +28428,11 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                 } catch (_) {}
                 try {
-                    const allowMedicalCopyRating = String(sessionStorage.getItem('qs_medical_show_feedback_on_next_copy') || '') === '1';
                     const isMedicalCopy = (typeof isMedicalModeEnabled === 'function' && isMedicalModeEnabled());
-                    if (!isMedicalCopy || allowMedicalCopyRating) {
+                    if (!isMedicalCopy) {
                         setTimeout(() => {
                             try {
-                                const kind = isMedicalCopy ? 'medical_copy' : 'export';
-                                void maybeShowPostExportFeedbackModal(kind);
+                                void maybeShowPostExportFeedbackModal('export');
                             } catch (_) {}
                         }, 400);
                     }
@@ -33578,11 +33706,12 @@ function _wireMedicalSummarySectionCopyButtonsOnce() {
             if (!el.closest(
                 '[data-medical-section], #medical-summary-chief, #medical-summary-exam, #medical-summary-rec, #medical-summary-content, #medical-summary-overview'
             )) return;
-            const range = sel.getRangeAt(0);
+            const range = _qsClipRangeToNode(sel.getRangeAt(0), container);
+            if (!range) return;
             const wrap = document.createElement('div');
             wrap.appendChild(range.cloneContents());
             let html = _qsMedicalTrainingSanitizePasteHtml(wrap.innerHTML || '');
-            const plain = String(sel.toString() || '').replace(/\u00a0/g, ' ');
+            const plain = String(range.toString() || '').replace(/\u00a0/g, ' ');
             if (!html) html = _qsMedicalTrainingPlainToHtml(plain);
             else if (!/<strong\b/i.test(html) && plain) {
                 const fromPlain = _qsMedicalTrainingPlainToHtml(plain);
