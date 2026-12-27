@@ -5239,10 +5239,11 @@ def _worker_callback_urls(public_base, job_id=None):
 
 
 def _presign_bucket_for_key(user_id, s3_key, data=None):
-    """S3 bucket for presigned GET/HEAD: key layout wins over client isMedical.
+    """S3 bucket for presigned GET/HEAD from the key layout only.
 
-    Medical keys: probe primary (IL audio/docs) then legacy EU so Personal still
-    opens pre-migration objects without rewriting jobs rows.
+    Client isMedical is ignored. Medical keys: probe primary (IL audio/docs)
+    then legacy EU so Personal still opens pre-migration objects without
+    rewriting jobs rows.
     """
     key = str(s3_key or '').strip()
     path_medical = _is_medical_s3_key(key)
@@ -5261,14 +5262,43 @@ def _presign_bucket_for_key(user_id, s3_key, data=None):
                     exc_info=True,
                 )
         return _medical_primary_bucket_for_key(key)
-    # Never force the HIPAA bucket for clearly standard keys (users/{id}/input|output/...).
-    if key.startswith('users/') and not path_medical:
-        medical = False
-    else:
-        explicit = _request_json_is_medical(data) if isinstance(data, dict) else False
-        medical = path_medical or explicit
-    prof = _resolve_storage_profile(user_id, input_s3_key=s3_key, is_medical=medical)
+    prof = _resolve_storage_profile(user_id, input_s3_key=s3_key, is_medical=False)
     return prof['bucket']
+
+
+def _trigger_server_bucket(user_id, s3_key):
+    """Write bucket for trigger_processing, derived from the key layout only."""
+    key = str(s3_key or '').strip()
+    if _is_medical_s3_key(key):
+        prof = _resolve_storage_profile(user_id, input_s3_key=key, is_medical=True)
+        return str(_storage_profile_write_bucket(prof, key) or '').strip()
+    return _standard_s3_bucket_name()
+
+
+def _trigger_regular_request_denied(s3_key):
+    """Regular trigger ownership. Foreign keys return 404.
+
+    Guests may trigger anonymous regular keys. Signed-in keys need the token
+    owner. Medical-layout keys are refused on the regular path.
+    """
+    key = str(s3_key or '').strip().replace('\\', '/')
+    if not key or key.startswith('/') or '..' in key.split('/'):
+        return jsonify({"status": "error", "error": "Not found"}), 404
+    if _is_medical_s3_key(key):
+        return jsonify({"status": "error", "error": "Not found"}), 404
+    if _is_profile_vtt_s3_key(key):
+        return None
+    owner = _s3_key_owner_id(key)
+    if owner == 'anonymous':
+        return None
+    if not owner:
+        return jsonify({"status": "error", "error": "Not found"}), 404
+    token_uid = _supabase_user_id_from_request()
+    if not token_uid:
+        return jsonify({"status": "error", "error": "Authorization required"}), 401
+    if token_uid != owner or not _s3_key_allowed_for_user(key, token_uid):
+        return jsonify({"status": "error", "error": "Not found"}), 404
+    return None
 
 
 def _s3_key_needs_same_origin_stream(s3_key):
@@ -7171,7 +7201,9 @@ def save_job_result():
         if stage == 'raw':
             stage = 'gpt'
         key_s = str(input_s3_key or '')
-        is_medical = bool(data.get('isMedical')) or _is_medical_s3_key(key_s)
+        # Bucket and write profile follow the key layout only. Client isMedical
+        # cannot move a regular input key onto a medical bucket.
+        is_medical = _is_medical_s3_key(key_s)
         if not user_id or not input_s3_key:
             return jsonify({"error": "userId and input_s3_key (or s3Key) required"}), 400
         _require_medical_kms_or_raise(is_medical)
@@ -24181,13 +24213,32 @@ def trigger_processing():
                 return denied
             data['userId'] = authenticated_medical_user
             data['user_id'] = authenticated_medical_user
-        storage_profile = _resolve_storage_profile((data.get('userId') or data.get('user_id') or _extract_user_id_from_s3_key(s3_key)), input_s3_key=s3_key, is_medical=is_medical)
-        target_bucket = str(
-            data.get('bucket')
-            or _storage_profile_write_bucket(storage_profile, s3_key)
-            or storage_profile.get('bucket')
-            or ''
-        ).strip() or None
+        elif s3_key:
+            denied = _trigger_regular_request_denied(s3_key)
+            if denied:
+                return denied
+            token_uid = _supabase_user_id_from_request()
+            key_owner = _s3_key_owner_id(s3_key)
+            if token_uid and key_owner and key_owner != 'anonymous':
+                data['userId'] = token_uid
+                data['user_id'] = token_uid
+            elif key_owner == 'anonymous' or _is_profile_vtt_s3_key(s3_key):
+                verified_uid = key_owner or _PROFILE_VTT_USER_ID
+                data['userId'] = verified_uid
+                data['user_id'] = verified_uid
+        verified_user = (
+            data.get('userId')
+            or data.get('user_id')
+            or _extract_user_id_from_s3_key(s3_key)
+        )
+        target_bucket = _trigger_server_bucket(verified_user, s3_key) or None
+        client_bucket = str(data.get('bucket') or '').strip()
+        if client_bucket and target_bucket and client_bucket != target_bucket:
+            return jsonify({"status": "error", "message": "Bucket mismatch"}), 400
+        if (not is_medical) and target_bucket and _is_medical_managed_bucket(target_bucket):
+            return jsonify({"status": "error", "error": "Not found"}), 404
+        if is_medical and s3_key and not _is_medical_s3_key(s3_key):
+            return jsonify({"status": "error", "error": "Not found"}), 404
         _require_medical_kms_or_raise(is_medical)
         audio_profile_info = {"profile": "unknown", "reason": "disabled"}
         audio_profile_source = None
@@ -24227,7 +24278,6 @@ def trigger_processing():
             if _as:
                 _audio_profile_api_fields["audio_profile_ffmpeg_stderr_tail"] = _as[-500:]
         logging.info("trigger_processing request: job_id=%s has_s3_key=%s", data.get('jobId'), bool(data.get('s3Key')))
-        print(f"📩 Received Trigger Request: {data}")
 
         job_id = data.get('jobId')
         if is_medical and job_id:

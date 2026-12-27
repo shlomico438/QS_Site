@@ -7132,6 +7132,7 @@ async function qsSupabaseAccessToken() {
         || url.indexOf('/api/check_status/') >= 0
         || url.indexOf('/api/trigger_status') >= 0
         || url.indexOf('/api/retry_trigger') >= 0
+        || url.indexOf('/api/trigger_processing') >= 0
         || url.indexOf('/api/runpod_scale') >= 0
         || url.indexOf('/api/medical_training/') >= 0
         || url.indexOf('/api/delete_job') >= 0
