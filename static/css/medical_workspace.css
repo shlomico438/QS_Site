@@ -17,6 +17,13 @@ html.qs-medical-entry body.medical-mode {
     line-height: 1.65;
 }
 
+html.qs-medical-entry body.medical-onboarding-pending #nav-dashboard-cta,
+html.qs-medical-entry body.medical-onboarding-pending #nav-patient-history-cta,
+html.qs-medical-entry body.medical-onboarding-pending #nav-new-session-btn,
+html.qs-medical-entry body.medical-onboarding-pending #nav-patient-history-mobile {
+    display: none !important;
+}
+
 html.qs-medical-entry body.medical-mode h1,
 html.qs-medical-entry body.medical-mode h2,
 html.qs-medical-entry body.medical-mode h3 {

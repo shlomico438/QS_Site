@@ -2566,8 +2566,13 @@ async function qsPromptInvoiceBillingIfNeeded() {
             cancelBtn && cancelBtn.removeEventListener('click', onCancel);
             closeBtn && closeBtn.removeEventListener('click', onCancel);
             modal.removeEventListener('click', onBackdrop);
-            modal.style.display = 'none';
-            modal.setAttribute('aria-hidden', 'true');
+            if (typeof window.qsA11yCloseDialog === 'function') {
+                window.qsA11yCloseDialog(modal);
+            } else {
+                modal.style.display = 'none';
+                modal.setAttribute('aria-hidden', 'true');
+                modal.hidden = true;
+            }
             resolve(value);
         };
         const onCancel = () => cleanup(null);
@@ -2606,9 +2611,18 @@ async function qsPromptInvoiceBillingIfNeeded() {
         cancelBtn && cancelBtn.addEventListener('click', onCancel);
         closeBtn && closeBtn.addEventListener('click', onCancel);
         modal.addEventListener('click', onBackdrop);
-        modal.style.display = 'flex';
-        modal.setAttribute('aria-hidden', 'false');
-        setTimeout(() => { try { taxInput.focus(); } catch (_) {} }, 50);
+        if (typeof window.qsA11yOpenDialog === 'function') {
+            window.qsA11yOpenDialog(modal, {
+                focusSelector: '#invoice-tax-id-input',
+                onEscape: onCancel,
+            });
+        } else {
+            modal.hidden = false;
+            modal.style.display = 'flex';
+            modal.setAttribute('aria-hidden', 'false');
+            try { modal.inert = false; } catch (_) {}
+            setTimeout(() => { try { taxInput.focus(); } catch (_) {} }, 50);
+        }
     });
 }
 
@@ -9763,7 +9777,12 @@ function qsSyncNavWorkspaceCta(isSignedIn) {
     const mobile = document.getElementById('nav-new-session-btn');
     const historyDesktop = document.getElementById('nav-patient-history-cta');
     const historyMobile = document.getElementById('nav-patient-history-mobile');
-    if (qsHideWorkspaceNavOnPage()) {
+    const medicalLandingPending = !!(
+        document.documentElement.classList.contains('qs-medical-entry')
+        && document.body
+        && document.body.classList.contains('medical-onboarding-pending')
+    );
+    if (medicalLandingPending || qsHideWorkspaceNavOnPage()) {
         [desktop, mobile, historyDesktop, historyMobile].forEach((el) => {
             if (!el) return;
             el.style.display = 'none';

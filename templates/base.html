@@ -188,10 +188,16 @@
       html.qs-medical-entry #seo-home-content,
       html.qs-medical-entry #main-btn,
       html.qs-medical-entry #regular-record-wrap,
-      html.qs-medical-entry #regular-record-btn { display: none !important; }
+      html.qs-medical-entry #regular-record-btn,
+      html.qs-medical-entry #mobile-new-session-btn { display: none !important; }
       html.qs-medical-entry #medical-session-header { display: flex !important; }
       html.qs-medical-entry #medical-recording-wrap { display: block !important; }
       html.qs-medical-entry body.medical-onboarding-pending .medical-header-tools { display: none !important; }
+      /* Signed-in nav CTAs stay hidden on the medical landing so the regular purple buttons never flash. */
+      html.qs-medical-entry body.medical-onboarding-pending #nav-dashboard-cta,
+      html.qs-medical-entry body.medical-onboarding-pending #nav-patient-history-cta,
+      html.qs-medical-entry body.medical-onboarding-pending #nav-new-session-btn,
+      html.qs-medical-entry body.medical-onboarding-pending #nav-patient-history-mobile { display: none !important; }
     </style>
     {% endif %}
     <title>{% block page_title %}{% if is_medical_head %}{% if qs_is_en %}Visit transcription and clinical summaries for doctors in Hebrew | QuickScribe Medical{% else %}תמלול וסיכום ביקורים לרופאים בעברית | QuickScribe Medical{% endif %}{% else %}{% if qs_is_en %}AI transcription that understands you — in any language you speak, even if you switch mid-recording | QuickScribe{% else %}תמלול AI שמבין אתכם - בכל שפה שתדברו גם אם החלפתם שפה באמצע ההקלטה | QuickScribe{% endif %}{% endif %}{% endblock %}</title>
@@ -211,6 +217,10 @@
     <link rel="alternate" hreflang="x-default" href="{{ qs_hreflang_default }}">
     {% endblock %}
 
+    <style>
+      /* Hide the unused session shortcut before app_custom.css arrives. */
+      #mobile-new-session-btn { display: none !important; }
+    </style>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ static_asset_version }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/app_custom.css') }}?v={{ static_asset_version }}">
     {% if medical_entry | default(false) %}
