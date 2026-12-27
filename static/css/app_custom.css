@@ -2625,6 +2625,20 @@ body.medical-onboarding-pending .main-app-container {
 .medical-pricing-page-wrap .medical-pricing-section {
     margin-top: 12px;
 }
+.medical-pricing-page-message {
+    margin: 16px auto 0;
+    max-width: 640px;
+    text-align: center;
+    color: #0f766e;
+    font-weight: 700;
+    line-height: 1.45;
+}
+.medical-pricing-page-message.is-error {
+    color: #b91c1c;
+}
+.medical-pricing-page-message[hidden] {
+    display: none !important;
+}
 
 /* Burn video progress overlay (replaces long-lived toast during movie export) */
 #burn-progress-overlay {

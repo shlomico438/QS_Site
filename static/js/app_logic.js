@@ -1716,11 +1716,25 @@ function qsMedicalRenderUsage(account) {
 window.qsMedicalRenderUsage = qsMedicalRenderUsage;
 
 function qsMedicalSetPricingMessage(message, isError = false) {
-    const el = document.getElementById('medical-pricing-modal-message');
-    if (!el) return;
     const T = typeof window.t === 'function' ? window.t : (k) => k;
-    el.textContent = String(message || T('medical_pricing_modal_intro'));
-    el.classList.toggle('is-error', !!isError);
+    const text = String(message || T('medical_pricing_modal_intro'));
+    const modalEl = document.getElementById('medical-pricing-modal-message');
+    if (modalEl) {
+        modalEl.textContent = text;
+        modalEl.classList.toggle('is-error', !!isError);
+    }
+    const pageEl = document.getElementById('medical-pricing-page-message');
+    if (pageEl) {
+        const showPageMessage = !!message;
+        pageEl.textContent = showPageMessage ? text : '';
+        pageEl.classList.toggle('is-error', !!isError);
+        pageEl.hidden = !showPageMessage;
+    }
+    const modal = document.getElementById('medical-pricing-modal');
+    const modalVisible = !!(modal && !modal.hidden && modal.getAttribute('aria-hidden') !== 'true');
+    if (message && !modalVisible && !pageEl && typeof showStatus === 'function') {
+        showStatus(text, !!isError, { duration: 5000 });
+    }
 }
 
 function qsMedicalApplyPricingTranslations(root) {
@@ -1887,6 +1901,8 @@ function qsMedicalWirePlanButtons(root = document) {
             } else {
                 selectCard(card);
             }
+            const planButton = card.querySelector('[data-medical-plan]');
+            if (planButton) planButton.click();
         });
     });
     const preselected = cards.find((card) => {
@@ -2537,7 +2553,11 @@ async function qsPromptInvoiceBillingIfNeeded() {
     const continueBtn = document.getElementById('invoice-billing-continue-btn');
     const cancelBtn = document.getElementById('invoice-billing-cancel-btn');
     const closeBtn = document.getElementById('invoice-billing-close');
-    if (!modal || !taxInput || !cityInput) return null;
+    if (!modal || !taxInput || !cityInput) {
+        const missing = 'נדרשים ת.ז. / ח.פ. וישוב להפקת חשבונית.';
+        if (typeof qsMedicalSetPricingMessage === 'function') qsMedicalSetPricingMessage(missing, true);
+        return null;
+    }
     taxInput.value = taxId;
     cityInput.value = city;
     return await new Promise((resolve) => {
@@ -2603,10 +2623,32 @@ async function qsStartMedicalPlanCheckout(plan, billingChoice) {
     const T = typeof window.t === 'function' ? window.t : (k) => k;
     try {
         qsMedicalSetPricingMessage(T('medical_pricing_checking_plan'));
-        const account = await qsMedicalAccountFetch();
+        let account = null;
+        try {
+            account = await qsMedicalAccountFetch();
+        } catch (accountErr) {
+            if (/medical_account_http_401/.test(String(accountErr && accountErr.message || accountErr))) {
+                account = null;
+            } else {
+                throw accountErr;
+            }
+        }
         if (!account || account.onboardingRequired) {
-            qsMedicalSetOnboardingMessage(T('medical_pricing_activate_trial_first'), true);
-            document.getElementById('medical-activation-card')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            const activateMsg = T('medical_pricing_activate_trial_first');
+            qsMedicalSetPricingMessage(activateMsg, true);
+            qsMedicalSetOnboardingMessage(activateMsg, true);
+            try { qsCloseMedicalPricingModal(); } catch (_) {}
+            const activationCard = document.getElementById('medical-activation-card');
+            if (activationCard) {
+                activationCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+            try {
+                window.__QS_AUTH_MODAL_USER_OPENED = true;
+                document.documentElement.classList.add('qs-auth-explicit-open');
+                isSignUpMode = true;
+                if (typeof applyAuthModalMode === 'function') applyAuthModalMode();
+                if (typeof window.toggleModal === 'function') window.toggleModal(true);
+            } catch (_) {}
             return;
         }
         if (String(account.subscriptionPlan || 'trial') === 'trial') {
