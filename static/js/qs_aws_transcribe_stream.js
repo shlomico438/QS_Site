@@ -1458,8 +1458,41 @@ export class MedicalAwsTranscribeStream {
             void this._audioCtx.resume().catch(() => {});
         }
         if (wasPaused) {
+            this._sessionWanted = true;
+            this._armStarvationWatch();
             console.info('[transcribe-stream] feed resumed');
         }
+    }
+
+    /**
+     * User pause keeps this capture graph and Socket.IO sid.
+     * The server parks AWS (Soniox stays open) and the next PCM chunk continues
+     * the same transcript. Tearing the client down waits for a new ready and is
+     * what left live text frozen after pause → record again.
+     * Returns false when the caller must start a fresh stream.
+     */
+    resumeAfterUserPause() {
+        this.resume();
+        if (this._audioCtx && this._audioCtx.state === 'closed') return false;
+        const sock = this._socket;
+        if (!sock || !sock.connected) {
+            console.info('[transcribe-stream] resume after pause: socket down');
+            return false;
+        }
+        if (!this._hadLiveSession || !this._ready || !this._transportArmed) {
+            console.info('[transcribe-stream] resume after pause: re-issuing start on existing socket');
+            try { this._armTransport(); } catch (_) {}
+            try {
+                this._emitStartConfig();
+            } catch (e) {
+                console.warn('[transcribe-stream] resume after pause start failed', e);
+                return false;
+            }
+        } else {
+            console.info('[transcribe-stream] resume after pause: keeping live session');
+        }
+        this._armStarvationWatch();
+        return true;
     }
 
     /**

@@ -25433,7 +25433,7 @@ document.addEventListener('DOMContentLoaded', () => {
     async function startMedicalAwsTranscribeStream(mediaStream, options = {}) {
         // Soft abort previous session first (bumps generation). Then take a fresh
         // generation for this start so abort-from-commit can still supersede us later.
-        abortMedicalAwsTranscribeStream({ emitStop: false });
+        await abortMedicalAwsTranscribeStream({ emitStop: false });
         const generation = ++_medicalAwsStreamGeneration;
         if (!isMedicalModeEnabled() || !qsMedicalUseAwsTranscribeStream()) {
             try {
@@ -27583,21 +27583,31 @@ document.addEventListener('DOMContentLoaded', () => {
                 return;
             }
             if (stream && !qsMedicalStreamOnlyMode()) startMedicalWaveform(stream);
-            // AWS Transcribe dies after ~15s with no audio. Restart the live session on
-            // resume so pause → talk again keeps producing partials.
+            // Keep the paused live session. The server parks AWS on pause and the
+            // next audio chunk continues the same transcript. A full restart here
+            // tears the socket down and is what froze live text after resume.
             if (stream && isMedicalModeEnabled() && qsMedicalUseAwsTranscribeStream()) {
                 try { qsSyncMedicalLiveStreamTextFromDom(); } catch (_) {}
-                const transcriptPrefix = String(window._medicalLiveStreamText || '').trim();
-                void startMedicalAwsTranscribeStream(stream, { transcriptPrefix }).catch((err) => {
-                    if (qsMedicalAwsStreamStartFailureShouldIgnore(err)) {
-                        console.warn('[medical] AWS Transcribe restart after pause ignored', err);
-                        return;
-                    }
-                    console.error('[medical] AWS Transcribe restart failed after pause', err);
-                    try {
-                        if (window._medicalAwsTranscribeStream) window._medicalAwsTranscribeStream.resume();
-                    } catch (_) {}
-                });
+                const live = window._medicalAwsTranscribeStream;
+                let keptLiveSession = false;
+                if (live && typeof live.resumeAfterUserPause === 'function') {
+                    try { keptLiveSession = live.resumeAfterUserPause() === true; } catch (_) { keptLiveSession = false; }
+                } else if (live && typeof live.resume === 'function') {
+                    try { live.resume(); keptLiveSession = true; } catch (_) { keptLiveSession = false; }
+                }
+                if (!keptLiveSession) {
+                    const transcriptPrefix = String(window._medicalLiveStreamText || '').trim();
+                    void startMedicalAwsTranscribeStream(stream, { transcriptPrefix }).catch((err) => {
+                        if (qsMedicalAwsStreamStartFailureShouldIgnore(err)) {
+                            console.warn('[medical] AWS Transcribe restart after pause ignored', err);
+                            return;
+                        }
+                        console.error('[medical] AWS Transcribe restart failed after pause', err);
+                        try {
+                            if (window._medicalAwsTranscribeStream) window._medicalAwsTranscribeStream.resume();
+                        } catch (_) {}
+                    });
+                }
             } else if (window._medicalAwsTranscribeStream) {
                 window._medicalAwsTranscribeStream.resume();
             }
