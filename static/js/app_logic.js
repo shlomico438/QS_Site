@@ -9826,9 +9826,11 @@ function qsSyncNavWorkspaceCta(isSignedIn) {
         }
     });
     const showHistory = !!(isSignedIn && typeof qsShouldPreferMedicalAppShell === 'function' && qsShouldPreferMedicalAppShell());
-    const historyHref = (String(window.currentLocale || document.documentElement.lang || 'he').toLowerCase().startsWith('en'))
-        ? '/en/medical/patients'
-        : '/medical/patients';
+    const historyHref = (typeof qsMedicalPatientHistoryHref === 'function')
+        ? qsMedicalPatientHistoryHref()
+        : ((String(window.currentLocale || document.documentElement.lang || 'he').toLowerCase().startsWith('en'))
+            ? '/en/medical/patients'
+            : '/medical/patients');
     [historyDesktop, historyMobile].forEach((el) => {
         if (!el) return;
         if (showHistory) {
@@ -9842,6 +9844,7 @@ function qsSyncNavWorkspaceCta(isSignedIn) {
             el.hidden = true;
         }
     });
+    try { qsWireNavPatientHistoryPrefill(); } catch (_) {}
 }
 window.qsSyncNavWorkspaceCta = qsSyncNavWorkspaceCta;
 
@@ -11589,6 +11592,47 @@ function qsPatientHistoryPath() {
     return isEn ? '/en/medical/patients' : '/medical/patients';
 }
 
+function qsMedicalPatientHistoryHref() {
+    const base = qsPatientHistoryPath();
+    let patientId = '';
+    try {
+        if (typeof qsReadMedicalPatientIdNumber === 'function') {
+            patientId = qsReadMedicalPatientIdNumber();
+        }
+    } catch (_) {}
+    if (!patientId) return base;
+    return `${base}?id=${encodeURIComponent(patientId)}`;
+}
+
+function qsSyncNavPatientHistoryHref() {
+    const href = qsMedicalPatientHistoryHref();
+    ['nav-patient-history-cta', 'nav-patient-history-mobile'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.href = href;
+    });
+}
+
+function qsWireNavPatientHistoryPrefill() {
+    if (window._qsNavPatientHistoryPrefillWired) return;
+    window._qsNavPatientHistoryPrefillWired = true;
+    const applyHref = (ev) => {
+        const el = ev && ev.currentTarget;
+        if (!el) return;
+        try { el.href = qsMedicalPatientHistoryHref(); } catch (_) {}
+    };
+    ['nav-patient-history-cta', 'nav-patient-history-mobile'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.addEventListener('click', applyHref);
+        el.addEventListener('auxclick', applyHref);
+    });
+    const idInput = document.getElementById('medical-patient-id');
+    if (idInput) {
+        idInput.addEventListener('input', qsSyncNavPatientHistoryHref);
+        idInput.addEventListener('change', qsSyncNavPatientHistoryHref);
+    }
+}
+
 function qsMedicalPersonalPath() {
     const isEn = String(window.currentLocale || document.documentElement.lang || 'he').toLowerCase().startsWith('en');
     return isEn ? '/en/medical/personal' : '/medical/personal';
@@ -11637,6 +11681,10 @@ async function initMedicalPatientHistoryPage() {
     const closeBtn = document.getElementById('patient-history-close-btn');
     if (!wrap || !form || !idInput || !listEl) return;
     if (closeBtn) closeBtn.href = '/medical';
+    try {
+        const presetId = String(new URLSearchParams(window.location.search || '').get('id') || '').trim();
+        if (presetId) idInput.value = presetId;
+    } catch (_) {}
 
     const t = (key, fallback) => ((typeof window.t === 'function' ? window.t(key) : '') || fallback);
     const setStatus = (text, show) => {
@@ -27930,6 +27978,9 @@ document.addEventListener('DOMContentLoaded', () => {
             });
             medicalPatientIdInput.addEventListener('blur', () => {
                 qsWarnMedicalPatientIdIfInvalid(medicalPatientIdInput);
+            });
+            medicalPatientIdInput.addEventListener('input', () => {
+                try { qsSyncNavPatientHistoryHref(); } catch (_) {}
             });
         }
         try { qsWireMedicalPatientRosterUi(); } catch (e) {
