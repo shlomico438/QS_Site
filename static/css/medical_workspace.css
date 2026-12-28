@@ -235,6 +235,19 @@ html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #medica
     display: none;
 }
 
+/* Summary already shows the visit text; keep patient fields and the beta bar on the transcript screen. */
+html.qs-medical-entry body.medical-mode.medical-summary-tab:not(.medical-onboarding-pending) #medical-session-header .medical-helper-promo--session,
+html.qs-medical-entry body.medical-mode.medical-summary-tab:not(.medical-onboarding-pending) #medical-session-header .medical-patient-name-wrap,
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#medical-tab-summary.is-active) #medical-session-header .medical-helper-promo--session,
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):has(#medical-tab-summary.is-active) #medical-session-header .medical-patient-name-wrap {
+    display: none !important;
+}
+
+html.qs-medical-entry body.medical-mode.medical-summary-tab:not(.medical-onboarding-pending):not(.medical-dictate-only) #medical-session-header,
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending):not(.medical-dictate-only):has(#medical-tab-summary.is-active) #medical-session-header {
+    display: none !important;
+}
+
 html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #medical-session-header .medical-patient-name-wrap {
     display: grid;
     grid-template-columns: minmax(0, 2.4fr) minmax(132px, 1fr) minmax(148px, 0.95fr);
@@ -415,6 +428,34 @@ html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .main-a
     align-items: center;
     justify-content: space-between;
     gap: 12px;
+    flex-wrap: wrap;
+}
+
+.medical-transcript-panel-head .medical-transcript-top-actions {
+    display: inline-flex;
+    position: static;
+    top: auto;
+    right: auto;
+    left: auto;
+    inset-inline-end: auto;
+    inset-inline-start: auto;
+    z-index: auto;
+    margin-inline-start: auto;
+}
+
+html[dir="rtl"] .medical-transcript-panel-head .medical-transcript-top-actions,
+html[lang="he"] .medical-transcript-panel-head .medical-transcript-top-actions {
+    order: -1;
+    margin-inline-start: 0;
+}
+
+.medical-transcript-panel-head .medical-transcript-expand-btn {
+    margin-inline-start: auto;
+}
+
+html[dir="rtl"] .medical-transcript-panel-head .medical-transcript-expand-btn,
+html[lang="he"] .medical-transcript-panel-head .medical-transcript-expand-btn {
+    margin-inline-start: auto;
 }
 
 .medical-transcript-expand-btn {
@@ -571,6 +612,13 @@ html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .medica
     inset-inline-start: auto;
 }
 
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .medical-transcript-panel-head .medical-transcript-top-actions {
+    position: static;
+    top: auto;
+    inset-inline-end: auto;
+    inset-inline-start: auto;
+}
+
 html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #medical-result-tabs {
     margin: 0 0 8px;
     padding: 0;
@@ -697,7 +745,7 @@ html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) #medica
 }
 
 /* While the dock is visible, Copy lives there. After a session result the dock is hidden, so the transcript Copy stays. */
-html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .main-app-container.medical-mode:not(.medical-has-session-result) .medical-transcript-shell > .medical-transcript-top-actions #medical-copy-btn {
+html.qs-medical-entry body.medical-mode:not(.medical-onboarding-pending) .main-app-container.medical-mode:not(.medical-has-session-result) .medical-transcript-shell .medical-transcript-top-actions #medical-copy-btn {
     display: none !important;
 }
 

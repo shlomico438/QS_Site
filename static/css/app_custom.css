@@ -5172,6 +5172,7 @@ body.medical-mode .medical-live-status-banner:not([hidden]),
 }
 
 .main-app-container.medical-mode .medical-transcript-shell > .medical-transcript-top-actions,
+.main-app-container.medical-mode .medical-transcript-panel-head .medical-transcript-top-actions,
 body.has-transcript-actions:not(.medical-mode) .medical-transcript-shell > .medical-transcript-top-actions {
   display: inline-flex;
 }

@@ -153,6 +153,15 @@
                 <div class="medical-transcript-panel-head">
                     <div class="medical-transcript-panel-head-row">
                         <h2 class="medical-transcript-panel-title" data-i18n="medical_workspace_panel_title">תיעוד הביקור</h2>
+                        <div class="medical-transcript-top-actions">
+                            <button type="button" id="medical-typo-fix-btn" class="medical-typo-fix-btn" data-i18n-aria-label="medical_fix_typos" data-i18n-title="medical_fix_typos_tooltip" title="ממיר מונחים רפואיים שנכתבו פונטית בעברית לאיות האנגלי הנכון, ומתקן שגיאות כתיב" hidden>
+                                <span class="medical-typo-fix-icon" aria-hidden="true">🪄</span>
+                                <span class="medical-typo-fix-label" data-i18n="medical_fix_typos">התאמה רפואית</span>
+                            </button>
+                            <button type="button" id="medical-copy-btn" class="medical-copy-btn" data-i18n-aria-label="medical_copy_all" aria-label="Copy all" title="Copy all">
+                                <span class="medical-copy-icon" aria-hidden="true"></span>
+                            </button>
+                        </div>
                         <button type="button" id="medical-transcript-expand-btn" class="medical-transcript-expand-btn" aria-pressed="false" data-i18n-aria-label="medical_expand_transcript" data-i18n-title="medical_expand_transcript" title="הגדל חלון" aria-label="הגדל חלון">
                             <span class="medical-transcript-expand-icon is-expand" aria-hidden="true"></span>
                             <span class="medical-transcript-expand-icon is-collapse" aria-hidden="true"></span>
@@ -161,18 +170,13 @@
                     </div>
                     <p class="medical-transcript-panel-hint" data-i18n="medical_workspace_panel_hint">לחצו על המיקרופון כדי להתחיל הקלטה. התמלול יופיע כאן.</p>
                 </div>
-                {% endif %}
+                {% else %}
                 <div class="medical-transcript-top-actions">
-{% if medical_entry | default(false) %}
-                    <button type="button" id="medical-typo-fix-btn" class="medical-typo-fix-btn" data-i18n-aria-label="medical_fix_typos" data-i18n-title="medical_fix_typos_tooltip" title="ממיר מונחים רפואיים שנכתבו פונטית בעברית לאיות האנגלי הנכון, ומתקן שגיאות כתיב" hidden>
-                        <span class="medical-typo-fix-icon" aria-hidden="true">🪄</span>
-                        <span class="medical-typo-fix-label" data-i18n="medical_fix_typos">התאמה רפואית</span>
-                    </button>
-{% endif %}
                     <button type="button" id="medical-copy-btn" class="medical-copy-btn" data-i18n-aria-label="medical_copy_all" aria-label="Copy all" title="Copy all">
                         <span class="medical-copy-icon" aria-hidden="true"></span>
                     </button>
                 </div>
+                {% endif %}
                 <div id="transcript-window" contenteditable="false"></div>
                 {% if medical_entry | default(false) %}
 <div id="medical-recording-timer-slot" class="medical-recording-timer-slot" style="display:none;" aria-live="polite"></div>

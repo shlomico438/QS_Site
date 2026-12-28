@@ -21937,8 +21937,28 @@ document.addEventListener('DOMContentLoaded', () => {
         return hasLive && !saved;
     }
 
+    function qsSyncMedicalPanelTitle() {
+        const titleEl = document.querySelector('.medical-transcript-panel-title');
+        if (!titleEl) return;
+        const isSummary = String(window.medicalActiveTab || 'transcript') === 'summary';
+        const key = isSummary ? 'medical_workspace_panel_title_summary' : 'medical_workspace_panel_title';
+        const T = typeof window.t === 'function' ? window.t : (k) => k;
+        const isEn = String(window.currentLocale || document.documentElement.lang || 'he')
+            .toLowerCase()
+            .startsWith('en');
+        const fallback = isSummary
+            ? (isEn ? 'Visit summary' : 'סיכום הביקור')
+            : (isEn ? 'Visit documentation' : 'תיעוד הביקור');
+        titleEl.setAttribute('data-i18n', key);
+        titleEl.textContent = T(key) || fallback;
+    }
+
     function updateMedicalTabUi() {
-        if (!medicalTabsWrap) return;
+        try { qsSyncMedicalPanelTitle(); } catch (_) {}
+        if (!medicalTabsWrap) {
+            try { document.body.classList.remove('medical-summary-tab'); } catch (_) {}
+            return;
+        }
         const hasSegments = Array.isArray(window.currentSegments) && window.currentSegments.length > 0;
         const hasWordModel = Array.isArray(window.currentWords) && window.currentWords.length > 0
             && Array.isArray(window.currentCaptions) && window.currentCaptions.length > 0;
@@ -21980,12 +22000,16 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         try { qsBindMedicalDefaultSignatureUi(); } catch (_) {}
         try { qsSyncMedicalDefaultSignatureUi(); } catch (_) {}
-        if (!showTabs && !hasLiveStream) return;
+        if (!showTabs && !hasLiveStream) {
+            try { document.body.classList.remove('medical-summary-tab'); } catch (_) {}
+            return;
+        }
         // Transcript is the default; summary is optional and only if the doctor opens that tab.
         if (!window.medicalActiveTab) {
             window.medicalActiveTab = 'transcript';
         }
         const isSummary = String(window.medicalActiveTab || 'transcript') === 'summary';
+        try { document.body.classList.toggle('medical-summary-tab', !!isSummary); } catch (_) {}
         const syncMedicalTab = (btn, active) => {
             if (!btn) return;
             btn.classList.toggle('is-active', active);
