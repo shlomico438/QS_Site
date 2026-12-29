@@ -17543,6 +17543,90 @@ def _format_transcript_cleanup_openai(
     return {"clean_transcript": clean}
 
 
+def _medical_summary_heading_rule(personal_task2=False, specialty="", template_bullets=None):
+    """Site heading rule for a medical summary.
+
+    A trained doctor already carries the note headings in the personal template.
+    The site does not reprint an extracted heading list for that doctor, because
+    the extract keeps short Hebrew titles and can drop labels such as DIAGNOSIS.
+    Untrained doctors keep the specialty or stock site heading rule.
+    """
+    if personal_task2:
+        bullets = template_bullets if isinstance(template_bullets, dict) else {}
+        bullet_lines = "\n".join(
+            f"- {heading}: start every fact with {marker!r} on its own line"
+            for heading, marker in bullets.items()
+        )
+        bullet_clause = (
+            "The training letter writes these sections as bullet lists. Use the same bullet, one fact per line. "
+            "Do not join those facts into a paragraph:\n"
+            f"{bullet_lines}\n"
+            if bullet_lines
+            else ""
+        )
+        return (
+            "CRITICAL — the doctor's personal template is the only note structure. Do not combine it with a specialty template, an older template, or a stock heading list.\n"
+            "chief_complaint, examination_transcript, and patient_recommendations are storage fields only. "
+            "Do NOT write a title that names a field, a box, or a merged pane.\n"
+            "Use only the section headings written in the doctor's personal template, copied exactly and in that order.\n"
+            "Write each fact on its own line. Do not merge several facts into one paragraph.\n"
+            f"{bullet_clause}"
+            "Never add סיבת הפנייה, תלונה עיקרית, תלונה, בדיקה, בדיקה נוירולוגית, "
+            "היסטוריה, תרופות ובדיקה נוירולוגית, אלרגיה, הערכה ותוכנית, המלצות והמשך, המלצות למטופל, ממצאים, "
+            "הנדון, ברקע, המלצות, Chief Complaint, HPI, History of Present Illness, Neurological Examination, Assessment, or Plan "
+            "unless that exact heading is in the doctor's personal template.\n"
+            "Fill the body from this recording only. Keep every clinical fact that was dictated today, "
+            "including follow-up to a previous visit, prior visit dates, previous diagnoses, and previous injuries. "
+            "If the training letter has no history heading, still write that history as opening facts "
+            "before the first heading — do not omit it and do not invent ברקע / הנדון.\n"
+        )
+    psych = _is_psychology_specialty(specialty)
+    neuro = _is_neurology_specialty(specialty)
+    ortho = _is_orthopedics_specialty(specialty)
+    if neuro or ortho:
+        if neuro:
+            forbidden_labels = (
+                "'תלונה עיקרית / HPI:', 'היסטוריה, תרופות ובדיקה נוירולוגית:', 'הערכה ותוכנית:', "
+                "'תלונה:', 'ממצאים:', 'המלצות למטופל:', "
+            )
+            internal_headings = (
+                "(e.g. Chief Complaint (CC):, History of Present Illness (HPI):, Mental Status:, Plan:)"
+            )
+            specialty_name = "neurology"
+        else:
+            forbidden_labels = (
+                "'תלונה עיקרית / אנמנזה:', 'בדיקה אורתופדית:', 'הערכה ותוכנית:', "
+                "'תלונה:', 'ממצאים:', 'המלצות למטופל:', "
+            )
+            internal_headings = (
+                "(e.g. תלונה עיקרית:, אנמנזה:, בדיקה אורתופדית:, טווח תנועה:, "
+                "Chief Complaint:, Range of Motion:, Assessment:, Plan:)"
+            )
+            specialty_name = "orthopedics"
+        return (
+            "CRITICAL: Do NOT prefix JSON field values with the outer UI labels "
+            f"({forbidden_labels} or English equivalents). "
+            f"DO include the internal {specialty_name} subsection headings required by Task 2 "
+            f"{internal_headings}. "
+        )
+    if psych:
+        forbidden_labels = (
+            "'תכנים מרכזיים:', 'התרשמות רגשית:', 'דגשים להמשך:', "
+            "'תלונה:', 'ממצאים:', 'המלצות למטופל:', "
+        )
+        return (
+            f"CRITICAL: Do NOT include any section title or label (such as {forbidden_labels}"
+            "or any English equivalent) inside the JSON string values. "
+            "Start each summary field value directly with the clinical content, without any heading prefix. "
+        )
+    forbidden_labels = "'תלונה:', 'ממצאים:', 'המלצות למטופל:', "
+    return (
+        f"CRITICAL: Do NOT include any section title or label (such as {forbidden_labels}"
+        "or any English equivalent) inside the JSON string values. "
+        "Start each summary field value directly with the clinical content, without any heading prefix. "
+    )
+
+
 def _medical_prior_formatted_prompt_block(prior_formatted):
     """Build continue-visit instructions from a prior medical summary snapshot."""
     if not isinstance(prior_formatted, dict):
@@ -17654,9 +17738,6 @@ def _format_unified_transcript_openai(
     output_lang_label = 'Hebrew' if want_hebrew else target_lang
     if is_medical:
         specialty = _medical_professional_specialty(user_id)
-        psych = _is_psychology_specialty(specialty)
-        neuro = _is_neurology_specialty(specialty)
-        ortho = _is_orthopedics_specialty(specialty)
         # Personal/candidate Task 2 must win over specialty structure (neurology and
         # orthopedics defaults otherwise force their section headings even after the
         # doctor trained a private template).
@@ -17670,84 +17751,11 @@ def _format_unified_transcript_openai(
             training_letter = _latest_doctor_training_letter(user_id)
             template_headings = _extract_doctor_template_headings(training_letter)
             template_bullets = _training_section_bullets(training_letter, template_headings)
-            heading_lines = "\n".join(f"- {heading}" for heading in template_headings)
-            bullet_lines = "\n".join(
-                f"- {heading}: start every fact with {marker!r} on its own line"
-                for heading, marker in template_bullets.items()
-            )
-            bullet_clause = (
-                "The training letter writes these sections as bullet lists. Use the same bullet, one fact per line. "
-                "Do not join those facts into a paragraph:\n"
-                f"{bullet_lines}\n"
-                if bullet_lines
-                else ""
-            )
-            heading_clause = (
-                "The doctor's training letter uses these section headings, in this order, and no others:\n"
-                f"{heading_lines}\n"
-                "Copy each heading exactly onto its own line. Do not rename one and do not add a heading that is not in this list.\n"
-                "Write each fact on its own line. Do not merge several facts into one paragraph.\n"
-                f"{bullet_clause}"
-                if len(template_headings) >= 2
-                else "Use only the section headings written in the doctor's training letter, copied exactly and in that order.\n"
-            )
-            summary_heading_rule = (
-                "CRITICAL — the doctor's training letter is the only note structure. Do not combine it with a specialty template, an older template, or a stock heading list.\n"
-                "chief_complaint, examination_transcript, and patient_recommendations are storage fields only. "
-                "Do NOT write a title that names a field, a box, or a merged pane.\n"
-                f"{heading_clause}"
-                "Never add סיבת הפנייה, תלונה עיקרית, תלונה, בדיקה, בדיקה נוירולוגית, "
-                "היסטוריה, תרופות ובדיקה נוירולוגית, אלרגיה, הערכה ותוכנית, המלצות והמשך, המלצות למטופל, ממצאים, "
-                "הנדון, ברקע, המלצות, Chief Complaint, HPI, History of Present Illness, Neurological Examination, Assessment, or Plan "
-                "unless that exact word is one of the training headings listed above.\n"
-                "Fill the body from this recording only. Keep every clinical fact that was dictated today, "
-                "including follow-up to a previous visit, prior visit dates, previous diagnoses, and previous injuries. "
-                "If the training letter has no history heading, still write that history as opening facts "
-                "before the first heading — do not omit it and do not invent ברקע / הנדון.\n"
-            )
-        elif (neuro or ortho):
-            if neuro:
-                forbidden_labels = (
-                    "'תלונה עיקרית / HPI:', 'היסטוריה, תרופות ובדיקה נוירולוגית:', 'הערכה ותוכנית:', "
-                    "'תלונה:', 'ממצאים:', 'המלצות למטופל:', "
-                )
-                internal_headings = (
-                    "(e.g. Chief Complaint (CC):, History of Present Illness (HPI):, Mental Status:, Plan:)"
-                )
-                specialty_name = "neurology"
-            else:
-                forbidden_labels = (
-                    "'תלונה עיקרית / אנמנזה:', 'בדיקה אורתופדית:', 'הערכה ותוכנית:', "
-                    "'תלונה:', 'ממצאים:', 'המלצות למטופל:', "
-                )
-                internal_headings = (
-                    "(e.g. תלונה עיקרית:, אנמנזה:, בדיקה אורתופדית:, טווח תנועה:, "
-                    "Chief Complaint:, Range of Motion:, Assessment:, Plan:)"
-                )
-                specialty_name = "orthopedics"
-            summary_heading_rule = (
-                "CRITICAL: Do NOT prefix JSON field values with the outer UI labels "
-                f"({forbidden_labels} or English equivalents). "
-                f"DO include the internal {specialty_name} subsection headings required by Task 2 "
-                f"{internal_headings}. "
-            )
-        elif psych:
-            forbidden_labels = (
-                "'תכנים מרכזיים:', 'התרשמות רגשית:', 'דגשים להמשך:', "
-                "'תלונה:', 'ממצאים:', 'המלצות למטופל:', "
-            )
-            summary_heading_rule = (
-                f"CRITICAL: Do NOT include any section title or label (such as {forbidden_labels}"
-                "or any English equivalent) inside the JSON string values. "
-                "Start each summary field value directly with the clinical content, without any heading prefix. "
-            )
-        else:
-            forbidden_labels = "'תלונה:', 'ממצאים:', 'המלצות למטופל:', "
-            summary_heading_rule = (
-                f"CRITICAL: Do NOT include any section title or label (such as {forbidden_labels}"
-                "or any English equivalent) inside the JSON string values. "
-                "Start each summary field value directly with the clinical content, without any heading prefix. "
-            )
+        summary_heading_rule = _medical_summary_heading_rule(
+            personal_task2=personal_task2,
+            specialty=specialty,
+            template_bullets=template_bullets,
+        )
         system_prompt = (
             "You are an expert transcript editor for clinical encounters. "
             "Return ONLY valid JSON with exactly these keys: "
