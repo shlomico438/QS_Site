@@ -9626,15 +9626,26 @@ html[dir="rtl"] .upload-status {
   order: 2;
 }
 html[dir="ltr"] .medical-summary-section-head,
-html[lang="en"] .medical-summary-section-head {
+html[lang="en"] .medical-summary-section-head,
+#medical-summary-content[dir="ltr"] .medical-summary-section-head,
+#medical-summary-content[style*="direction:ltr"] .medical-summary-section-head,
+#medical-summary-content[style*="direction: ltr"] .medical-summary-section-head {
   direction: ltr;
   justify-content: space-between;
 }
 html[dir="ltr"] .medical-summary-section-title,
-html[lang="en"] .medical-summary-section-title {
+html[lang="en"] .medical-summary-section-title,
+#medical-summary-content[dir="ltr"] .medical-summary-section-title,
+#medical-summary-content[style*="direction:ltr"] .medical-summary-section-title,
+#medical-summary-content[style*="direction: ltr"] .medical-summary-section-title {
   text-align: left;
   direction: ltr;
   order: 0;
+}
+#medical-summary-content[dir="ltr"],
+#standard-summary-content[dir="ltr"] {
+  direction: ltr;
+  text-align: left;
 }
 .medical-summary-patient-name {
   margin: 0 0 14px;
@@ -9739,6 +9750,7 @@ html[lang="en"] .medical-summary-section-copy {
   margin-top: 10px;
 }
 #transcript-window[dir="ltr"] .medical-summary-subhead,
+#medical-summary-content[dir="ltr"] .medical-summary-subhead,
 #medical-summary-content[style*="direction:ltr"] .medical-summary-subhead,
 #medical-summary-content[style*="direction: ltr"] .medical-summary-subhead {
   text-align: left;

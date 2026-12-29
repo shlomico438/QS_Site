@@ -983,6 +983,51 @@ function qsTranscriptContentLayout() {
 window.qsTranscriptContentLayout = qsTranscriptContentLayout;
 window.qsRememberTranscriptLanguageFromPayload = qsRememberTranscriptLanguageFromPayload;
 
+function qsCollectSummaryPlainText(fmt) {
+    const doc = (fmt && typeof fmt === 'object') ? fmt : {};
+    const parts = [
+        doc.medical_chief_complaint,
+        doc.medical_examination_transcript,
+        doc.medical_patient_recommendations,
+        doc.overview,
+    ];
+    if (Array.isArray(doc.key_points)) parts.push(doc.key_points.join('\n'));
+    if (Array.isArray(doc.action_items)) parts.push(doc.action_items.join('\n'));
+    return parts.map((part) => String(part || '')).join('\n');
+}
+
+/**
+ * Direction for a summary pane. An English summary is LTR even when the page
+ * chrome stays Hebrew. Hebrew summaries stay RTL when Hebrew is the main script.
+ */
+function qsSummaryContentLayout(sampleText) {
+    const sample = String(sampleText || '');
+    const rtlChars = (sample.match(/[\u0590-\u05FF\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/g) || []).length;
+    const ltrChars = (sample.match(/[A-Za-z\u00C0-\u024F]/g) || []).length;
+    let isRtl;
+    let source = 'ui';
+    if (ltrChars >= 12 && rtlChars <= Math.max(8, Math.floor(ltrChars * 0.45))) {
+        isRtl = false;
+        source = 'script';
+    } else if (rtlChars >= 8) {
+        isRtl = true;
+        source = 'script';
+    } else {
+        const locale = String(
+            typeof qsResolveAppLocale === 'function' ? qsResolveAppLocale() : (window.currentLocale || 'he')
+        ).toLowerCase();
+        isRtl = locale.startsWith('he') || locale.startsWith('ar');
+    }
+    return {
+        isRtl,
+        textDirection: isRtl ? 'rtl' : 'ltr',
+        textAlign: isRtl ? 'right' : 'left',
+        source,
+    };
+}
+window.qsCollectSummaryPlainText = qsCollectSummaryPlainText;
+window.qsSummaryContentLayout = qsSummaryContentLayout;
+
 /** True if this browser should return to the medical (HIPAA) product surface after sign-out. */
 function _qsWantsPostLogoutMedical() {
     try {
@@ -9216,7 +9261,18 @@ function qsUserIsRecentRegistration(user, maxAgeMs) {
     }
 }
 
+function qsRegularCreditsApplyHere() {
+    try {
+        if (typeof qsShouldShowCreditBalance === 'function') return qsShouldShowCreditBalance();
+    } catch (_) {}
+    try {
+        if (typeof isMedicalModeEnabled === 'function' && isMedicalModeEnabled()) return false;
+    } catch (_) {}
+    return true;
+}
+
 async function qsEnsureWelcomeCredits() {
+    if (!qsRegularCreditsApplyHere()) return null;
     try {
         const { data: { session } } = await supabase.auth.getSession();
         const token = session && session.access_token ? session.access_token : '';
@@ -9267,6 +9323,7 @@ async function qsEnsureWelcomeCredits() {
 async function qsRefreshUserCredits(options = {}) {
     options = options || {};
     const silent = !!options.silent;
+    if (!qsRegularCreditsApplyHere()) return null;
     try {
         const { data: { session } } = await supabase.auth.getSession();
         const token = session && session.access_token ? session.access_token : '';
@@ -9491,6 +9548,8 @@ window.qsTrackGa4Event = qsTrackGa4Event;
 window.qsTrackGa4FileUpload = qsTrackGa4FileUpload;
 window.qsTrackGa4Purchase = qsTrackGa4Purchase;
 window.qsRefreshUserCredits = qsRefreshUserCredits;
+window.qsShouldShowCreditBalance = qsShouldShowCreditBalance;
+window.qsRegularCreditsApplyHere = qsRegularCreditsApplyHere;
 window.qsSyncUserCreditsUi = qsSyncUserCreditsUi;
 window.qsApplyDefaultPlanFromCredits = qsApplyDefaultPlanFromCredits;
 window.qsGetSelectedPlan = qsGetSelectedPlan;
@@ -10498,7 +10557,7 @@ async function loadUserMenuProfile(user) {
             const { displayName: d, email: em } = getAuthUserDisplayInfo(userToShow);
             nameInput.value = d === 'Account' ? '' : d;
             emailInput.value = em || '';
-            if (typeof qsEnsureWelcomeCredits === 'function') {
+            if (typeof qsEnsureWelcomeCredits === 'function' && qsRegularCreditsApplyHere()) {
                 qsEnsureWelcomeCredits().catch((err) => console.warn('profile name sync to user_credits failed:', err));
             }
         } catch (e) {
@@ -20683,10 +20742,12 @@ function renderStandardSummaryView() {
     if (!container) return;
     const T = typeof window.t === 'function' ? window.t : (k) => k;
     const fmt = (window.currentFormattedDoc && typeof window.currentFormattedDoc === 'object') ? window.currentFormattedDoc : {};
-    const locale = String(typeof qsResolveAppLocale === 'function' ? qsResolveAppLocale() : (window.currentLocale || 'he')).toLowerCase();
-    const isRtl = locale.startsWith('he') || locale.startsWith('ar');
-    const summaryDirection = isRtl ? 'rtl' : 'ltr';
-    const summaryAlign = isRtl ? 'right' : 'left';
+    const summaryLayout = (typeof qsSummaryContentLayout === 'function')
+        ? qsSummaryContentLayout(qsCollectSummaryPlainText(fmt))
+        : { isRtl: true, textDirection: 'rtl', textAlign: 'right' };
+    const isRtl = !!summaryLayout.isRtl;
+    const summaryDirection = summaryLayout.textDirection;
+    const summaryAlign = summaryLayout.textAlign;
     const esc = (s) => String(s || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const overview = String(fmt.overview || '').trim();
     const points = Array.isArray(fmt.key_points) ? fmt.key_points.map((p) => String(p || '').trim()).filter(Boolean) : [];
@@ -20703,7 +20764,7 @@ function renderStandardSummaryView() {
         ? `<ul id="standard-summary-actions" style="margin:8px 0 0; padding-inline-start:20px;">${actions.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>`
         : `<div style="color:#6b7280;">${esc(emptyMsg)}</div>`;
     container.innerHTML = `
-        <div id="standard-summary-content" style="direction:${summaryDirection}; text-align:${summaryAlign}; line-height:1.72;">
+        <div id="standard-summary-content" dir="${summaryDirection}" style="direction:${summaryDirection}; text-align:${summaryAlign}; line-height:1.72;">
             <div style="font-weight:700; margin-bottom:6px;">${esc(T('summary_overview') || 'Overview')}</div>
             <div id="standard-summary-overview">${esc(overview || emptyMsg)}</div>
             <div style="font-weight:700; margin:14px 0 6px;">${esc(T('summary_key_points') || 'Key points')}</div>
@@ -20711,6 +20772,9 @@ function renderStandardSummaryView() {
             <div style="font-weight:700; margin:14px 0 6px;">${esc(T('summary_action_items') || 'Action items')}</div>
             ${actionsHtml}
         </div>`;
+    container.classList.toggle('qs-rtl', !!isRtl);
+    container.style.direction = summaryDirection;
+    container.style.textAlign = summaryAlign;
     container.contentEditable = 'false';
 }
 
@@ -33797,9 +33861,12 @@ function _formatMedicalSummaryBodyHtml(text, esc, emptyFallback, opts) {
         parts.push(
             (() => {
                 const plain = String(chunk || '').replace(/[\u200e\u200f\u202a-\u202e]/g, '');
-                const locale = String(typeof qsResolveAppLocale === 'function' ? qsResolveAppLocale() : (window.currentLocale || 'he')).toLowerCase();
-                const hebrewSummary = locale.startsWith('he') || locale.startsWith('ar');
-                const dir = /^\s*:?\s*DIAGNOSIS\b/i.test(plain) ? 'ltr' : (hebrewSummary ? 'rtl' : 'ltr');
+                const summaryDir = (options.summaryDir === 'ltr' || options.summaryDir === 'rtl')
+                    ? options.summaryDir
+                    : ((typeof qsSummaryContentLayout === 'function')
+                        ? qsSummaryContentLayout(plain).textDirection
+                        : 'rtl');
+                const dir = /^\s*:?\s*DIAGNOSIS\b/i.test(plain) ? 'ltr' : summaryDir;
                 return `<textarea class="medical-summary-body-text qs-medical-summary-field" spellcheck="true" rows="1" dir="${dir}">${esc(chunk)}</textarea>`;
             })()
         );
@@ -34745,8 +34812,12 @@ function renderTranscriptFromCues(cues) {
         const esc = (s) => String(s || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
         const emptyMsg = _medicalText('medical_summary_empty', 'No medical summary is available yet.');
         const notSpecifiedMsg = _medicalText('medical_summary_not_specified', 'Not specified.');
-        const summaryDirection = uiRtl ? 'rtl' : 'ltr';
-        const summaryAlign = uiRtl ? 'right' : 'left';
+        const summaryLayout = (typeof qsSummaryContentLayout === 'function')
+            ? qsSummaryContentLayout(qsCollectSummaryPlainText(fmt))
+            : { isRtl: uiRtl, textDirection: uiRtl ? 'rtl' : 'ltr', textAlign: uiRtl ? 'right' : 'left' };
+        const summaryDirection = summaryLayout.textDirection;
+        const summaryAlign = summaryLayout.textAlign;
+        const summaryBodyOpts = { summaryDir: summaryDirection };
         if (hasStructured) {
             try { qsApplyPatientNameToCurrentFormattedDoc(); } catch (_) {}
             const fmtNamed = (window.currentFormattedDoc && typeof window.currentFormattedDoc === 'object')
@@ -34770,9 +34841,9 @@ function renderTranscriptFromCues(cues) {
                 || /(?:^|\n)\s*(רגישות|תרופות|לסיכום)\s*\n/m.test(String(exam || ''));
             const hideExamOuter = !!(window._medicalPersonalTemplateActive && examHasOwnHeads);
             if (personalNote) {
-                const noteHtml = _formatMedicalSummaryBodyHtml(personalNote, esc, emptyMsg);
+                const noteHtml = _formatMedicalSummaryBodyHtml(personalNote, esc, emptyMsg, summaryBodyOpts);
                 container.innerHTML = `
-            <div id="medical-summary-content" style="direction:${summaryDirection}; text-align:${summaryAlign}; line-height:1.72;" contenteditable="false">
+            <div id="medical-summary-content" dir="${summaryDirection}" style="direction:${summaryDirection}; text-align:${summaryAlign}; line-height:1.72;" contenteditable="false">
                 ${patientHeadHtml}
                 <div id="medical-summary-chief" data-medical-section="chief">${noteHtml}</div>
             </div>
@@ -34780,15 +34851,18 @@ function renderTranscriptFromCues(cues) {
             } else {
             const chiefHtml = _formatMedicalSummaryBodyHtml(chief || emptyMsg, esc, emptyMsg, {
                 skipFirstHeadingIfMatches: chiefLabel,
+                summaryDir: summaryDirection,
             });
             const examHtml = _formatMedicalSummaryBodyHtml(exam || notSpecifiedMsg, esc, notSpecifiedMsg, {
                 skipFirstHeadingIfMatches: hideExamOuter ? '' : examLabel,
+                summaryDir: summaryDirection,
             });
             const recHtml = _formatMedicalSummaryBodyHtml(rec || notSpecifiedMsg, esc, notSpecifiedMsg, {
                 skipFirstHeadingIfMatches: recLabel,
+                summaryDir: summaryDirection,
             });
             container.innerHTML = `
-            <div id="medical-summary-content" style="direction:${summaryDirection}; text-align:${summaryAlign}; line-height:1.72;" contenteditable="false">
+            <div id="medical-summary-content" dir="${summaryDirection}" style="direction:${summaryDirection}; text-align:${summaryAlign}; line-height:1.72;" contenteditable="false">
                 ${patientHeadHtml}
                 ${_medicalSummarySectionHeadHtml(chiefLabel, 'chief', esc)}
                 <div id="medical-summary-chief" data-medical-section="chief">${chiefHtml}</div>
@@ -34813,7 +34887,7 @@ function renderTranscriptFromCues(cues) {
             const overviewLabel = _medicalText('medical_summary_overview', 'Overview');
             const keyPointsLabel = _medicalText('medical_summary_key_points', 'Key points');
             container.innerHTML = `
-            <div id="medical-summary-content" style="direction:${summaryDirection}; text-align:${summaryAlign}; line-height:1.72;" contenteditable="false">
+            <div id="medical-summary-content" dir="${summaryDirection}" style="direction:${summaryDirection}; text-align:${summaryAlign}; line-height:1.72;" contenteditable="false">
                 ${patientHeadHtml}
                 ${_medicalSummarySectionHeadHtml(overviewLabel, 'overview', esc)}
                 <div id="medical-summary-overview" data-medical-section="overview"><textarea class="medical-summary-body-text qs-medical-summary-field" spellcheck="true" rows="1" dir="${summaryDirection}">${esc(overview || emptyMsg)}</textarea></div>
@@ -34830,6 +34904,9 @@ function renderTranscriptFromCues(cues) {
         try { qsSyncMedicalStyleTrainingBadge(); } catch (_) {}
         try { qsBindMedicalStyleTrainingUiOnce(); } catch (_) {}
         try { renderMedicalTrainingOnboardingCta(container); } catch (e) { console.warn('[medical training] onboarding cta failed', e); }
+        container.classList.toggle('qs-rtl', !!summaryLayout.isRtl);
+        container.style.direction = summaryDirection;
+        container.style.textAlign = summaryAlign;
         container.contentEditable = 'false';
         return;
     }

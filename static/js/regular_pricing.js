@@ -492,7 +492,10 @@
             });
         });
 
-        if (typeof window.qsRefreshUserCredits === 'function') {
+        const medicalPage = typeof window.qsShouldShowCreditBalance === 'function'
+            ? !window.qsShouldShowCreditBalance()
+            : false;
+        if (!medicalPage && typeof window.qsRefreshUserCredits === 'function') {
             void window.qsRefreshUserCredits({ ensureWelcome: true }).then(() => {
                 if (typeof window.qsSyncStarterPlanUploadGate === 'function') {
                     window.qsSyncStarterPlanUploadGate();
