@@ -15311,8 +15311,30 @@ function rerenderTranscriptAfterTranslation() {
     if (typeof window.render === 'function') window.render();
 }
 
+function getMedicalTranscriptBodyForTranslation() {
+    try {
+        if (typeof qsCollectMedicalTranscriptBoxTexts === 'function') {
+            const boxes = qsCollectMedicalTranscriptBoxTexts()
+                .map((t) => String(t || '').trim())
+                .filter(Boolean);
+            if (boxes.length) return boxes.join('\n\n');
+        }
+    } catch (_) {}
+    const live = String(window._medicalLiveStreamText || '').trim();
+    if (live) return live;
+    const snap = Array.isArray(window._medicalUnsavedBoxes)
+        ? window._medicalUnsavedBoxes.map((t) => String(t || '').trim()).filter(Boolean)
+        : [];
+    if (snap.length) return snap.join('\n\n');
+    return String(buildTranscriptPlainBodyForExport() || '').trim();
+}
+
 function getCurrentTextForTranslation() {
     if (typeof isMedicalModeEnabled === 'function' && isMedicalModeEnabled()) {
+        if (String(window.medicalActiveTab || 'transcript') === 'transcript') {
+            const body = getMedicalTranscriptBodyForTranslation();
+            if (body) return body;
+        }
         const medicalText = String(getMedicalActiveTabTextForCopy() || '').trim();
         if (medicalText) return medicalText;
     }
@@ -15580,6 +15602,63 @@ async function translateSegmentsInClientBatches(segments, target, isMedical) {
     };
 }
 
+async function qsTranslateMedicalSummaryFields(target) {
+    const fmt = (window.currentFormattedDoc && typeof window.currentFormattedDoc === 'object')
+        ? window.currentFormattedDoc
+        : {};
+    const next = { ...fmt };
+    const fieldKeys = [
+        'medical_chief_complaint',
+        'medical_examination_transcript',
+        'medical_patient_recommendations',
+        'overview',
+    ];
+    const jobs = [];
+    fieldKeys.forEach((key) => {
+        const src = String(fmt[key] || '').trim();
+        if (!src) return;
+        jobs.push(
+            translatePlainTextInClientBatches(src, target, true).then((data) => {
+                const translated = String((data && data.translation) || '').trim();
+                if (translated) next[key] = translated;
+            })
+        );
+    });
+    const points = Array.isArray(fmt.key_points) ? fmt.key_points : [];
+    const translatedPoints = points.map((p) => String(p || ''));
+    points.forEach((point, idx) => {
+        const src = String(point || '').trim();
+        if (!src) return;
+        jobs.push(
+            translatePlainTextInClientBatches(src, target, true).then((data) => {
+                const translated = String((data && data.translation) || '').trim();
+                if (translated) translatedPoints[idx] = translated;
+            })
+        );
+    });
+    const actions = Array.isArray(fmt.action_items) ? fmt.action_items : [];
+    const translatedActions = actions.map((p) => String(p || ''));
+    actions.forEach((item, idx) => {
+        const src = String(item || '').trim();
+        if (!src) return;
+        jobs.push(
+            translatePlainTextInClientBatches(src, target, true).then((data) => {
+                const translated = String((data && data.translation) || '').trim();
+                if (translated) translatedActions[idx] = translated;
+            })
+        );
+    });
+    if (!jobs.length) throw new Error('No text to translate.');
+    await Promise.all(jobs);
+    if (points.length) next.key_points = translatedPoints;
+    if (actions.length) next.action_items = translatedActions;
+    window.currentFormattedDoc = next;
+    window._qsMedicalSummaryEditorDirty = false;
+    const container = document.getElementById('transcript-window');
+    if (container) container.innerHTML = '';
+    return next;
+}
+
 async function runUserRequestedTranslation() {
     const translateBtn = document.getElementById('btn-translate');
     const sourceText = getCurrentTextForTranslation();
@@ -15591,18 +15670,43 @@ async function runUserRequestedTranslation() {
     const target = String(targetLang || '').trim();
     if (!target) return;
     const originalLabel = translateBtn ? translateBtn.textContent : '';
-    const canTranslateSegments = !(
-        typeof isMedicalModeEnabled === 'function' &&
-        isMedicalModeEnabled() &&
-        String(window.medicalActiveTab || 'summary') === 'summary'
-    ) && Array.isArray(window.currentSegments) && window.currentSegments.some((s) => String((s && s.text) || '').trim());
     const isMedical = typeof isMedicalModeEnabled === 'function' ? isMedicalModeEnabled() : false;
+    const medicalTab = String(window.medicalActiveTab || 'transcript');
+    const canTranslateSegments = !(isMedical && medicalTab === 'summary')
+        && !(isMedical && medicalTab === 'transcript')
+        && Array.isArray(window.currentSegments)
+        && window.currentSegments.some((s) => String((s && s.text) || '').trim());
     try {
         if (translateBtn) {
             translateBtn.disabled = true;
             translateBtn.textContent = '…';
         }
         showTranslationProgressBar(target);
+        if (isMedical && medicalTab === 'transcript') {
+            const data = await translatePlainTextInClientBatches(sourceText, target, true);
+            const translated = String(data.translation || '').trim();
+            if (!translated) throw new Error('Translation returned empty text');
+            window.currentTranslationText = translated;
+            window.currentTranslationTargetLang = target;
+            if (typeof qsMedicalApplyTranscriptPlainText === 'function') {
+                qsMedicalApplyTranscriptPlainText(translated);
+            } else {
+                applyTranslatedDocumentText(translated);
+                rerenderTranscriptAfterTranslation();
+            }
+            if (typeof setTranscriptActionButtonsVisible === 'function') setTranscriptActionButtonsVisible(true);
+            if (typeof showStatus === 'function') showStatus(`Translated to ${target}.`, false, { duration: 5000 });
+            return;
+        }
+        if (isMedical && medicalTab === 'summary') {
+            await qsTranslateMedicalSummaryFields(target);
+            window.currentTranslationTargetLang = target;
+            window.currentTranslationText = String(getMedicalActiveTabTextForCopy() || '').trim();
+            rerenderTranscriptAfterTranslation();
+            if (typeof setTranscriptActionButtonsVisible === 'function') setTranscriptActionButtonsVisible(true);
+            if (typeof showStatus === 'function') showStatus(`Translated to ${target}.`, false, { duration: 5000 });
+            return;
+        }
         if (canTranslateSegments) {
             const docSourceHe = getDocumentSourceForTranslation();
             const [segmentResult, docResult] = await Promise.all([
