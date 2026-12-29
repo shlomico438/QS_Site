@@ -1,6 +1,6 @@
 /** Public client config only — no service-role / AWS / OpenAI secrets. */
 
-export const EXTENSION_VERSION = '1.0.0';
+export const EXTENSION_VERSION = '1.0.13';
 
 /** Production API. Change for local backend testing. */
 export const API_BASE = 'https://www.getquickscribe.com';

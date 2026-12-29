@@ -206,39 +206,104 @@ els.stopBtn.addEventListener('click', async () => {
   }
 });
 
-els.fillBtn.addEventListener('click', async () => {
-  if (!latestSections) return;
-  els.fillStatus.textContent = 'ממלא…';
+function tabOriginPattern(url) {
+  try {
+    const parsed = new URL(url || '');
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    return `${parsed.origin}/*`;
+  } catch (_) {
+    return '';
+  }
+}
+
+// permissions.request must start during the click, before any await.
+let activeTabOriginPattern = '';
+
+async function refreshActiveTabOrigin() {
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab?.id) throw new Error('no_active_tab');
-    let response;
+    activeTabOriginPattern = tabOriginPattern(tab?.url || '');
+  } catch (_) {
+    activeTabOriginPattern = '';
+  }
+}
+
+chrome.tabs.onActivated.addListener(() => { void refreshActiveTabOrigin(); });
+chrome.tabs.onUpdated.addListener((_tabId, info) => {
+  if (info.url || info.status === 'complete') void refreshActiveTabOrigin();
+});
+chrome.windows.onFocusChanged.addListener(() => { void refreshActiveTabOrigin(); });
+void refreshActiveTabOrigin();
+
+async function ensureClinicPageAccess(pattern) {
+  if (!pattern) return false;
+  if (await chrome.permissions.contains({ origins: [pattern] })) return true;
+  return chrome.permissions.request({ origins: [pattern] });
+}
+
+async function fillActiveTab(sections) {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.id) throw new Error('no_active_tab');
+  try {
+    return await chrome.tabs.sendMessage(tab.id, {
+      type: 'qs_fill_clicks',
+      sections,
+    });
+  } catch (_) {
     try {
-      response = await chrome.tabs.sendMessage(tab.id, {
-        type: 'qs_fill_clicks',
-        sections: latestSections,
-      });
-    } catch (_) {
       await chrome.scripting.executeScript({
         target: { tabId: tab.id, allFrames: true },
         files: ['content/clicks.js'],
       });
-      response = await chrome.tabs.sendMessage(tab.id, {
-        type: 'qs_fill_clicks',
-        sections: latestSections,
+    } catch (_) {
+      await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        files: ['content/clicks.js'],
       });
     }
-    if (response?.ok) {
-      const filled = response.filled || {};
-      const okCount = Object.values(filled).filter(Boolean).length;
-      els.fillStatus.textContent = `מולאו ${okCount} שדות בדף הפעיל.`;
-    } else {
-      els.fillStatus.textContent = 'לא נמצאו שדות תואמים בדף. בדקו ש-Clicks פתוח בטאב הפעיל, או העתיקו ידנית.';
-    }
-  } catch (err) {
-    els.fillStatus.textContent = 'לא ניתן למלא את הדף. העתיקו את הטקסט ידנית.';
-    console.warn('[qs-ext] fill failed', err);
+    return chrome.tabs.sendMessage(tab.id, {
+      type: 'qs_fill_clicks',
+      sections,
+    });
   }
+}
+
+els.fillBtn.addEventListener('click', () => {
+  if (!latestSections) return;
+  const pattern = activeTabOriginPattern;
+  const accessPromise = pattern
+    ? chrome.permissions.request({ origins: [pattern] })
+    : Promise.resolve(false);
+  els.fillStatus.textContent = 'ממלא…';
+  void (async () => {
+    try {
+      let allowed = false;
+      try {
+        allowed = await accessPromise;
+      } catch (_) {
+        allowed = false;
+      }
+      if (!allowed && !pattern) {
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        allowed = await ensureClinicPageAccess(tabOriginPattern(tab?.url || ''));
+      }
+      if (!allowed) {
+        els.fillStatus.textContent = 'כדי למלא את הדף צריך לאשר גישה לאתר המרפאה. אפשר גם להעתיק את הטקסט ידנית.';
+        return;
+      }
+      const response = await fillActiveTab(latestSections);
+      if (response?.ok) {
+        const filled = response.filled || {};
+        const okCount = Object.values(filled).filter(Boolean).length;
+        els.fillStatus.textContent = `מולאו ${okCount} שדות בדף הפעיל.`;
+      } else {
+        els.fillStatus.textContent = 'לא נמצאו שדות תואמים בדף. בדקו ש-Clicks פתוח בטאב הפעיל, או העתיקו ידנית.';
+      }
+    } catch (err) {
+      els.fillStatus.textContent = 'לא ניתן למלא את הדף. העתיקו את הטקסט ידנית.';
+      console.warn('[qs-ext] fill failed', err);
+    }
+  })();
 });
 
 els.saveApiBtn.addEventListener('click', async () => {

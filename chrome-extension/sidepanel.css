@@ -29,14 +29,14 @@ body { padding: 14px; }
   margin-bottom: 14px;
 }
 .brand {
-  font-size: 1.55rem;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-  color: var(--teal-deep);
+  display: block;
+  width: 156px;
+  height: auto;
 }
 .sub {
   color: var(--muted);
   font-size: 0.9rem;
+  margin-top: 2px;
 }
 
 .card, #auth-view {

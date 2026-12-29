@@ -15369,8 +15369,14 @@ function askTranslationLanguage() {
         const close = (value) => {
             if (done) return;
             done = true;
-            modal.style.display = 'none';
-            modal.setAttribute('aria-hidden', 'true');
+            if (typeof window.qsA11yCloseDialog === 'function') {
+                window.qsA11yCloseDialog(modal);
+            } else {
+                modal.style.display = 'none';
+                modal.setAttribute('aria-hidden', 'true');
+                modal.hidden = true;
+                try { modal.inert = true; } catch (_) {}
+            }
             input.removeEventListener('input', render);
             confirmBtn.removeEventListener('click', onConfirm);
             cancelBtn.removeEventListener('click', onCancel);
@@ -15419,15 +15425,26 @@ function askTranslationLanguage() {
         };
         selected = 'English';
         input.value = '';
-        modal.style.display = 'flex';
-        modal.setAttribute('aria-hidden', 'false');
         input.addEventListener('input', render);
         confirmBtn.addEventListener('click', onConfirm);
         cancelBtn.addEventListener('click', onCancel);
         modal.addEventListener('click', onBackdrop);
         document.addEventListener('keydown', onKeydown);
         render();
-        setTimeout(() => { try { input.focus(); } catch (_) {} }, 0);
+        if (typeof window.qsA11yOpenDialog === 'function') {
+            window.qsA11yOpenDialog(modal, {
+                display: 'flex',
+                focusSelector: '#translation-language-input',
+                onEscape: onCancel,
+            });
+        } else {
+            modal.hidden = false;
+            modal.removeAttribute('hidden');
+            try { modal.inert = false; } catch (_) {}
+            modal.style.display = 'flex';
+            modal.setAttribute('aria-hidden', 'false');
+            setTimeout(() => { try { input.focus(); } catch (_) {} }, 0);
+        }
     });
 }
 

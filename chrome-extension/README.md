@@ -34,7 +34,7 @@ MEDICAL_EXTENSION_IDS=<that-id>
 2. Open Clicks (or the clinic page) in a normal tab
 3. Press **התחל** — live raw transcript appears in the panel
 4. Press **עצור** — backend finalizes and returns sections
-5. Press **מלא בשדות** — fills matching fields in the active tab
+5. Press **מלא בשדות** — the first time on a clinic site, Chrome asks to allow access to that site only, then fills matching fields in the active tab
 
 If Socket.IO drops, recording continues locally; on Stop the extension archives
 the blob, recovers gaps, then finalizes the same way as the website.
@@ -60,5 +60,6 @@ page socket). Only the **login session** is imported from the open site.
 - No AWS / OpenAI / service-role secrets in the extension
 - Mic diagnostics reuse `/api/medical/mic-event` with `client_source=extension`
 - Clicks DOM differs by site/version; if auto-fill misses, copy from the panel
+- The extension does not request access to every website at install. Clinic-page access is optional and granted per site when the doctor presses **מלא בשדות**
 - For local backend testing, set API base under **הגדרות מתקדמות** to
   `http://127.0.0.1:8000` (origin only — no `/medical` path)

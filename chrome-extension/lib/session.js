@@ -193,6 +193,8 @@ export class VisitSession {
           placeholder,
         }],
         locale: 'he',
+        engine: 'soniox',
+        speaker_diarization: false,
       });
       transcript = String(recovered.transcript || transcript || '').trim();
     }

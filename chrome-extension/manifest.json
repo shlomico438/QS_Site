@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "QuickScribe Medical",
-  "version": "1.0.9",
+  "version": "1.0.13",
   "description": "Record clinic visits, generate medical summary sections, and fill Clicks fields.",
   "action": {
     "default_title": "QuickScribe Medical",
@@ -40,16 +40,13 @@
     "http://127.0.0.1:8000/*",
     "http://localhost:8000/*",
     "http://127.0.0.1:5000/*",
-    "http://localhost:5000/*",
-    "<all_urls>"
+    "http://localhost:5000/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
   ],
   "content_scripts": [
-    {
-      "matches": ["<all_urls>"],
-      "js": ["content/clicks.js"],
-      "run_at": "document_idle",
-      "all_frames": true
-    },
     {
       "matches": [
         "https://www.getquickscribe.com/*",
@@ -63,12 +60,6 @@
       ],
       "js": ["content/site-bridge.js"],
       "run_at": "document_idle"
-    }
-  ],
-  "web_accessible_resources": [
-    {
-      "resources": ["vendor/socket.io.min.js"],
-      "matches": ["<all_urls>"]
     }
   ]
 }

@@ -50,6 +50,7 @@ export class MedicalLiveStream {
     this._httpQueue = [];
     this._chunksSent = 0;
     this._acksWithText = 0;
+    this._stopping = false;
   }
 
   async start(clientConfig) {
@@ -57,6 +58,7 @@ export class MedicalLiveStream {
     this.failed = false;
     this.ready = false;
     this.started = false;
+    this._stopping = false;
     this.transcript = '';
     this._chunksSent = 0;
     this._acksWithText = 0;
@@ -89,7 +91,7 @@ export class MedicalLiveStream {
 
     this.socket.on('medical_transcribe_event', (payload) => this._onEvent(payload));
     this.socket.on('disconnect', () => {
-      if (!this.failed) {
+      if (!this.failed && !this._stopping) {
         this.failed = true;
         this.onStatus('disconnected');
       }
@@ -106,6 +108,7 @@ export class MedicalLiveStream {
       identify_multiple_languages: true,
       language_options: ['he-IL', 'en-US'],
       preferred_language: 'he-IL',
+      engine: 'soniox',
     });
     this.started = true;
     this.onStatus('starting');
@@ -169,7 +172,7 @@ export class MedicalLiveStream {
 
   sendPcm(arrayBuffer) {
     // Not armed yet — ignore without failing (capture may start first).
-    if (!this.started || !this.ready || this.failed) return true;
+    if (!this.started || !this.ready || this.failed || this._stopping) return true;
     if (!this.socket?.connected || !this.socket?.id) return true;
 
     const view = toUint8(arrayBuffer);
@@ -203,6 +206,9 @@ export class MedicalLiveStream {
     const sid = this.socket && this.socket.id;
     if (!sid || this.failed) return;
     this._chunksSent += 1;
+    // A hung POST blocks every queued chunk behind it (and Stop waits on the queue).
+    const abort = new AbortController();
+    const abortTimer = setTimeout(() => abort.abort(), 10000);
     try {
       const headers = { 'Content-Type': 'application/octet-stream' };
       if (this._accessToken) headers.Authorization = 'Bearer ' + this._accessToken;
@@ -213,6 +219,7 @@ export class MedicalLiveStream {
           cache: 'no-store',
           headers,
           body: view,
+          signal: abort.signal,
         },
       );
       if (res.status === 409) {
@@ -234,15 +241,18 @@ export class MedicalLiveStream {
       }
     } catch (err) {
       console.warn('[qs-ext] audio POST failed', err);
+    } finally {
+      clearTimeout(abortTimer);
     }
   }
 
   async stop() {
-    // Drain queued PCM first.
-    while (this._httpQueue.length || this._httpBusy) {
+    // Stop accepting new PCM, then drain what is already queued (bounded).
+    this._stopping = true;
+    const drainDeadline = Date.now() + 15000;
+    while ((this._httpQueue.length || this._httpBusy) && Date.now() < drainDeadline) {
       this._pumpHttp();
       await new Promise((r) => setTimeout(r, 40));
-      if (!this._httpQueue.length && !this._httpBusy) break;
     }
 
     if (!this.socket) {
