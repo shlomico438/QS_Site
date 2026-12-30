@@ -218,6 +218,9 @@ class DoctorTemplateInlineHeadingsTest(unittest.TestCase):
         self.assertIn("פציעה בכתף שמאל", letter)
         self.assertIn("כתף שמאל רגישה", letter)
         self.assertNotIn("\nברקע\n", "\n" + letter.replace("*", "") + "\n")
+        self.assertLess(letter.find("22/06/2025"), letter.find("בבדיקה"))
+        self.assertLess(letter.find("פציעה בכתף שמאל"), letter.find("בבדיקה"))
+        self.assertLess(letter.find("בבדיקה"), letter.find("כתף שמאל רגישה"))
 
     def test_vitals_and_strength_slashes_are_kept(self):
         headings = ["בבדיקה", "המלצות"]
@@ -225,6 +228,47 @@ class DoctorTemplateInlineHeadingsTest(unittest.TestCase):
         letter, _, _ = siteapp._enforce_doctor_template_headings(chief, "", "", headings)
         self.assertIn("120/80", letter)
         self.assertIn("5/5", letter)
+        self.assertLess(letter.find("בבדיקה"), letter.find("120/80"))
+
+    def test_anamnesis_stays_before_exam_heading(self):
+        headings = ["בבדיקה", "המלצות"]
+        chief = (
+            "בן 40 בריא בדרך כלל.\n"
+            "כאב בשורש כף היד לאחר חבלה.\n"
+            "נפיחות קלה.\n"
+            "בבדיקה\n"
+            "הסתכלות תקינה.\n"
+            "רגישות מקומית.\n"
+            "המלצות\n"
+            "מנוחה."
+        )
+        letter, _, _ = siteapp._enforce_doctor_template_headings(chief, "", "", headings)
+        self.assertLess(letter.find("בן 40"), letter.find("בבדיקה"))
+        self.assertLess(letter.find("כאב בשורש"), letter.find("בבדיקה"))
+        self.assertLess(letter.find("נפיחות קלה"), letter.find("בבדיקה"))
+        self.assertLess(letter.find("בבדיקה"), letter.find("הסתכלות"))
+        self.assertNotRegex(letter.split("בבדיקה", 1)[0], r"(?m)^בבדיקה$")
+        history = letter.split("בבדיקה", 1)[0]
+        self.assertNotIn("\n", history.strip())
+
+    def test_short_history_lines_reflow_into_one_paragraph(self):
+        headings = ["בבדיקה", "המלצות"]
+        chief = (
+            "בן 40 בריא בדרך כלל.\n"
+            "כאב לאחר חבלה.\n"
+            "בבדיקה\n"
+            "הסתכלות תקינה.\n"
+            "רגישות מקומית.\n"
+            "DIAGNOSIS: WRIST SPRAIN\n"
+            "המלצות\n"
+            "מנוחה.\n"
+            "ביקורת."
+        )
+        letter, _, _ = siteapp._enforce_doctor_template_headings(chief, "", "", headings)
+        self.assertIn("בן 40 בריא בדרך כלל. כאב לאחר חבלה.", letter)
+        self.assertIn("הסתכלות תקינה. רגישות מקומית.", letter)
+        self.assertIn("DIAGNOSIS: WRIST SPRAIN", letter)
+        self.assertIn("מנוחה. ביקורת.", letter)
 
     def test_combined_slash_heading_still_dropped(self):
         headings = ["בבדיקה", "המלצות"]

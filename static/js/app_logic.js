@@ -13327,6 +13327,67 @@ function qsTightenMedicalSummarySpacing(text) {
         .join('\n');
 }
 
+function _qsSummaryLinePlain(line) {
+    return String(line || '')
+        .replace(/[\u200e\u200f\u202a-\u202e]/g, '')
+        .replace(/\*/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function _qsSummaryLineIsDiagnosis(line) {
+    return /^\s*:?\s*(?:DIAGNOSIS|DIGNOSIS)\b/i.test(_qsSummaryLinePlain(line));
+}
+
+function _qsSummaryLineIsBullet(line) {
+    return /^[·•∙▪◦‣]\s*\S/.test(String(line || '').trim()) || /^[-–—]\s+\S/.test(String(line || '').trim());
+}
+
+function _qsSummaryLineIsExactHeading(line, titles) {
+    const probe = _qsSummaryLinePlain(line).replace(/[\s:：.\-–—]+$/u, '').trim();
+    if (!probe) return false;
+    const norm = _normalizePersonalTemplateHeading(probe);
+    const list = Array.isArray(titles) ? titles : [];
+    if (list.some((title) => _normalizePersonalTemplateHeading(title) === norm)) return true;
+    return typeof _medicalSummaryLineLooksLikeSubheading === 'function'
+        && _medicalSummaryLineLooksLikeSubheading(probe);
+}
+
+/** Join hard-wrapped clinical lines so a Hebrew note uses the full line width. */
+function qsReflowMedicalSummaryParagraphs(text, titles) {
+    const raw = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    if (!raw.trim()) return raw.trim();
+    const headings = Array.isArray(titles)
+        ? titles
+        : (Array.isArray(window._medicalTemplateHeadings) ? window._medicalTemplateHeadings : []);
+    const out = [];
+    let buf = [];
+    const flush = () => {
+        if (!buf.length) return;
+        out.push(buf.join(' '));
+        buf = [];
+    };
+    raw.split('\n').forEach((rawLine) => {
+        const line = String(rawLine || '').replace(/[ \t\u00a0]+/g, ' ').trim();
+        if (!line) {
+            flush();
+            return;
+        }
+        if (
+            _qsSummaryLineIsExactHeading(line, headings)
+            || _qsSummaryLineIsDiagnosis(line)
+            || _qsSummaryLineIsBullet(line)
+        ) {
+            flush();
+            out.push(line);
+            return;
+        }
+        buf.push(line);
+    });
+    flush();
+    return out.join('\n').trim();
+}
+
 /** Wrap Latin+number spans (PIPJ 10) in LRE…PDF so RTL fields do not show PIP, 10. */
 function qsProtectLtrLatinNumberSpans(text) {
     const raw = String(text || '').replace(/[\u200e\u202a-\u202e\u2066-\u2069]/g, '');
@@ -14644,6 +14705,53 @@ function _qsRepairExamLinesLeakedIntoMeds(buckets, titles) {
     buckets[examTitle] = examPlaceholder ? leaked : leaked.concat(exam);
 }
 
+function _qsLineLooksLikePhysicalExam(line) {
+    const text = _qsSummaryLinePlain(line);
+    if (!text || text.length > 280) return false;
+    if (/הסתכלות|מישוש|רגישות|טווח|כיפוף|יישור|פרונצ|סופינ|בדיקת|מבחן|לחץ\s*דם|דופק|grind|radius|ulna|swelling|tenderness|\brom\b|דיבור\s*תקין|טונוס|ריגידיות|שדות\s*ראייה|החזרים|רומברג|כוח\s*גס|\bCN\b/i.test(text)) {
+        return true;
+    }
+    return /^[A-Za-z]/.test(text) && !/^diagnosis\b/i.test(text);
+}
+
+function _qsLineLooksLikeOpeningHistory(line) {
+    const text = _qsSummaryLinePlain(line);
+    if (!text || text.length > 320) return false;
+    if (_qsLineLooksLikePhysicalExam(text)) return false;
+    return /^(?:בן|בת)(?:\s|$)|מגיע|הגיע|הגיעה|מתלונן|מתלוננת|תלונ|כאב|חבלה|נפיל|טראומ|נפיחות|בצקת|ברקע|בהמשך\s+לביקור|אבחנה\s+קודמת|צילום|רנטגן|\d{1,2}\/\d{1,2}\/\d{2,4}/i.test(text);
+}
+
+function _qsSplitOpeningHistoryFromExam(lines) {
+    const src = (Array.isArray(lines) ? lines : []).map((line) => String(line || '').replace(/\s+$/u, '')).filter((line) => line.trim());
+    const history = [];
+    let idx = 0;
+    let started = false;
+    while (idx < src.length) {
+        const line = src[idx];
+        if (_qsLineLooksLikePhysicalExam(line)) break;
+        if (_qsLineLooksLikeOpeningHistory(line)) {
+            started = true;
+            history.push(line);
+            idx += 1;
+            continue;
+        }
+        if (started) {
+            history.push(line);
+            idx += 1;
+            continue;
+        }
+        break;
+    }
+    const rest = src.slice(idx);
+    if (!history.length || !rest.length) return { history: [], rest: src };
+    return { history, rest };
+}
+
+function _qsHeadingIsExam(title) {
+    const norm = _normalizePersonalTemplateHeading(title);
+    return norm === 'בבדיקה' || norm === 'בדיקה';
+}
+
 function _qsApplyDoctorTemplateHeadings(text, headings) {
     const titles = (Array.isArray(headings) ? headings : []).map((h) => String(h || '').trim()).filter(Boolean);
     if (titles.length < 2) return String(text || '').trim();
@@ -14671,19 +14779,34 @@ function _qsApplyDoctorTemplateHeadings(text, headings) {
         if (current) buckets[current].push(raw.replace(/\s+$/u, ''));
         else preamble.push(raw.replace(/\s+$/u, ''));
     }
-    if (preamble.length) buckets[titles[0]] = preamble.concat(buckets[titles[0]]);
+    const opening = [];
+    if (preamble.length) {
+        const preambleIsExam = preamble.every((line) => _qsLineLooksLikePhysicalExam(line));
+        if (_qsHeadingIsExam(titles[0]) && !preambleIsExam) opening.push(...preamble);
+        else buckets[titles[0]] = preamble.concat(buckets[titles[0]]);
+    }
     _qsRepairExamLinesLeakedIntoMeds(buckets, titles);
+    const examTitle = titles.find((title) => _qsHeadingIsExam(title)) || '';
+    if (examTitle && (_qsHeadingIsExam(titles[0]) || opening.length)) {
+        const split = _qsSplitOpeningHistoryFromExam(buckets[examTitle]);
+        if (split.history.length) {
+            opening.push(...split.history);
+            buckets[examTitle] = split.rest;
+        }
+    }
     const bullets = window._medicalTemplateBullets && typeof window._medicalTemplateBullets === 'object'
         ? window._medicalTemplateBullets
         : {};
-    return titles.map((title) => {
+    const sections = titles.map((title) => {
         let lines = buckets[title].filter((line) => String(line || '').trim());
         const marker = String(bullets[title] || '').trim();
         if (marker) lines = _qsBulletizeSectionLines(lines, marker);
         else lines = lines.flatMap((line) => _qsSplitFactLines(line));
         const body = lines.join('\n').trim();
         return body ? `${title}\n${body}` : title;
-    }).join('\n\n');
+    });
+    const letter = (opening.length ? [opening.join('\n')].concat(sections) : sections).join('\n\n');
+    return qsReflowMedicalSummaryParagraphs(letter, titles);
 }
 
 function _qsSplitFactLines(text) {
@@ -18978,7 +19101,7 @@ window.downloadFile = async function(type, bypassUser = null, options = {}) {
                                 headings
                             )
                         );
-                        return withPatient(qsTightenMedicalSummarySpacing(note));
+                        return withPatient(qsReflowMedicalSummaryParagraphs(qsTightenMedicalSummarySpacing(note), headings));
                     }
                     const lines = [];
                     lines.push(`${_medicalSummarySectionLabel('chief')}:`);
@@ -33842,7 +33965,8 @@ function _medicalSummarySubheadCopyHtml(title, esc, isFirst) {
 function _formatMedicalSummaryBodyHtml(text, esc, emptyFallback, opts) {
     const options = opts && typeof opts === 'object' ? opts : {};
     const skipFirstIfMatches = String(options.skipFirstHeadingIfMatches || '').trim().toLowerCase();
-    const raw = qsTightenMedicalSummarySpacing(String(text || '').replace(/\r\n/g, '\n'));
+    const tightened = qsTightenMedicalSummarySpacing(String(text || '').replace(/\r\n/g, '\n'));
+    const raw = qsReflowMedicalSummaryParagraphs(tightened);
     if (!raw.trim()) return esc(emptyFallback || '');
     const lines = raw.split('\n');
     const parts = [];
@@ -33866,13 +33990,23 @@ function _formatMedicalSummaryBodyHtml(text, esc, emptyFallback, opts) {
                     : ((typeof qsSummaryContentLayout === 'function')
                         ? qsSummaryContentLayout(plain).textDirection
                         : 'rtl');
-                const dir = /^\s*:?\s*DIAGNOSIS\b/i.test(plain) ? 'ltr' : summaryDir;
+                const diagnosisPlain = plain.replace(/^\s+/, '');
+                const diagnosisEnglish = /^\s*:?\s*DIAGNOSIS\b/i.test(diagnosisPlain)
+                    && /[A-Za-z]/.test(diagnosisPlain)
+                    && !/[\u0590-\u05FF]/.test(diagnosisPlain.replace(/DIAGNOSIS\s*:?/ig, ''));
+                const dir = diagnosisEnglish ? 'ltr' : summaryDir;
                 return `<textarea class="medical-summary-body-text qs-medical-summary-field" spellcheck="true" rows="1" dir="${dir}">${esc(chunk)}</textarea>`;
             })()
         );
         sawContent = true;
     };
     lines.forEach((line) => {
+        if (_qsSummaryLineIsDiagnosis(line)) {
+            flushBuffer();
+            buffer.push(line);
+            flushBuffer();
+            return;
+        }
         if (_medicalSummaryLineLooksLikeSubheading(line)) {
             flushBuffer();
             const title = String(line || '').trim().replace(/[:：.\s]+$/u, '').trim();

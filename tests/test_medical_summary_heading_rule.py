@@ -13,6 +13,8 @@ class MedicalSummaryHeadingRuleTest(unittest.TestCase):
         self.assertNotIn("- המלצות", rule)
         self.assertIn("doctor's personal template", rule)
         self.assertIn("Use only the section headings written in the doctor's personal template", rule)
+        self.assertIn("flowing sentences that use the full line width", rule)
+        self.assertIn("write the anamnesis before that heading", rule)
 
     def test_untrained_default_keeps_site_heading_rule(self):
         rule = siteapp._medical_summary_heading_rule(personal_task2=False, specialty="")

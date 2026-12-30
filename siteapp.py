@@ -1060,10 +1060,13 @@ _PERSONAL_TEMPLATE_RUNTIME_RULES = (
     "Chief Complaint, HPI, Neurological Examination, Assessment, or Plan, unless that exact heading is in the letter.\n"
     "- Keep a spoken half duration as words, including כשנה וחצי, שבועיים וחצי, and חצי שעה. Never replace וחצי with 0.5.\n"
     "- An oblique x-ray view is written OBLIQUE, not אובליק.\n"
-    "- Each examination finding starts its own line with the examined joint or region, for example MCPJ 5.\n"
+    "- Keep the examined joint or region with its finding, for example MCPJ 5.\n"
     "- Keep בעוד and the follow-up interval on the same line, with one space: בעוד 3 שבועות.\n"
     "- Use one space between words. Write a date as 16/12/2026, with no extra spaces.\n"
-    "- Do not leave a blank line between consecutive lines. Each fact stays on the next line.\n"
+    "- Write each section as flowing sentences that use the full line width. "
+    "Keep each section heading on its own line. Do not hard-wrap the note into a narrow column.\n"
+    "- If the first heading is בבדיקה, write the anamnesis before that heading. "
+    "בבדיקה starts only when the examination starts.\n"
 )
 
 
@@ -16638,6 +16641,141 @@ def _repair_exam_lines_leaked_into_meds(buckets, titles):
         buckets[exam_title] = leaked + exam
 
 
+_PHYSICAL_EXAM_LINE_RE = re.compile(
+    r"(?i)("
+    r"הסתכלות|מישוש|רגישות|טווח|כיפוף|יישור|פרונצ|סופינ|"
+    r"בדיקת|מבחן|לחץ\s*דם|דופק|"
+    r"grind|radius|ulna|swelling|tenderness|\brom\b|"
+    r"דיבור\s*תקין|טונוס|ריגידיות|שדות\s*ראייה|"
+    r"החזרים|רומברג|כוח\s*גס|\bCN\b"
+    r")"
+)
+_OPENING_HISTORY_LINE_RE = re.compile(
+    r"(?i)("
+    r"^(?:בן|בת)\b|"
+    r"מגיע|הגיע|הגיעה|מתלונן|מתלוננת|תלונ|"
+    r"כאב|חבלה|נפיל|טראומ|נפיחות|בצקת|ברקע|בהמשך\s+לביקור|"
+    r"אבחנה\s+קודמת|צילום|רנטגן|"
+    r"\d{1,2}/\d{1,2}/\d{2,4}"
+    r")"
+)
+
+
+def _summary_line_plain(line):
+    text = re.sub(r"[\u200e\u200f\u202a-\u202e]", "", str(line or ""))
+    return re.sub(r"\s+", " ", text.replace("*", " ")).strip()
+
+
+def _line_looks_like_physical_exam(line):
+    text = _summary_line_plain(line)
+    if not text or len(text) > 280:
+        return False
+    if _PHYSICAL_EXAM_LINE_RE.search(text):
+        return True
+    return bool(re.match(r"^[A-Za-z]", text) and not re.match(r"(?i)diagnosis\b", text))
+
+
+def _line_looks_like_opening_history(line):
+    text = _summary_line_plain(line)
+    if not text or len(text) > 320:
+        return False
+    if _line_looks_like_physical_exam(text):
+        return False
+    return bool(_OPENING_HISTORY_LINE_RE.search(text))
+
+
+def _split_opening_history_from_exam(lines):
+    """Peel anamnesis that was stored under a leading בבדיקה heading."""
+    src = [str(line or "").rstrip() for line in (lines or []) if str(line or "").strip()]
+    history = []
+    idx = 0
+    started = False
+    while idx < len(src):
+        line = src[idx]
+        if _line_looks_like_physical_exam(line):
+            break
+        if _line_looks_like_opening_history(line):
+            started = True
+            history.append(line)
+            idx += 1
+            continue
+        if started:
+            history.append(line)
+            idx += 1
+            continue
+        break
+    rest = src[idx:]
+    if not history or not rest:
+        return [], src
+    return history, rest
+
+
+def _summary_line_is_diagnosis(line):
+    return bool(re.match(r"(?i)^\s*:?\s*(?:DIAGNOSIS|DIGNOSIS)\b", _summary_line_plain(line)))
+
+
+def _summary_line_is_bullet(line):
+    text = str(line or "").strip()
+    return bool(_TRAINING_BULLET_RE.match(text) or re.match(r"^[-–—]\s+\S", text))
+
+
+def _summary_line_is_exact_heading(line, titles):
+    probe = _summary_line_plain(line)
+    probe = re.sub(r"[\s:：.\-–—]+$", "", probe).strip()
+    if not probe:
+        return False
+    norms = {_normalize_template_heading(title) for title in (titles or []) if str(title or "").strip()}
+    return _normalize_template_heading(probe) in norms
+
+
+def _reflow_medical_summary_paragraphs(text, titles=None):
+    """Join hard-wrapped clinical lines so a Hebrew note uses the full line width."""
+    raw = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+    if not raw.strip():
+        return raw.strip()
+    out = []
+    buf = []
+
+    def flush():
+        if not buf:
+            return
+        out.append(" ".join(part for part in buf if part))
+        buf.clear()
+
+    for raw_line in raw.split("\n"):
+        line = re.sub(r"[ \t\u00a0]+", " ", raw_line).strip()
+        if not line:
+            flush()
+            continue
+        if (
+            _summary_line_is_exact_heading(line, titles)
+            or _summary_line_is_diagnosis(line)
+            or _summary_line_is_bullet(line)
+        ):
+            flush()
+            out.append(line)
+            continue
+        buf.append(line)
+    flush()
+    return "\n".join(out).strip()
+
+
+def _training_letter_diagnosis_is_english(letter):
+    """True when the training letter writes the DIAGNOSIS value in English."""
+    values = []
+    for raw in str(letter or "").splitlines():
+        probe = _summary_line_plain(raw)
+        match = re.match(r"(?i)^:?\s*(?:DIAGNOSIS|DIGNOSIS)\s*:?\s*(.*)$", probe)
+        if match and match.group(1).strip():
+            values.append(match.group(1).strip())
+    if not values:
+        return False
+    blob = " ".join(values)
+    hebrew = len(re.findall(r"[\u0590-\u05FF]", blob))
+    latin = len(re.findall(r"[A-Za-z]", blob))
+    return latin >= 8 and hebrew == 0
+
+
 def _enforce_doctor_template_headings(chief, exam, rec, headings, bullets=None):
     """Rebuild the note so its section headings are exactly the training letter's, in that order."""
     titles = [str(h).strip() for h in (headings or []) if str(h).strip()]
@@ -16674,10 +16812,24 @@ def _enforce_doctor_template_headings(chief, exam, rec, headings, bullets=None):
         else:
             preamble.append(raw.rstrip())
     three_pane = _template_titles_are_three_pane_map(titles)
+    opening = []
+    first_role = _template_heading_pane_role(titles[0]) if titles else None
     if preamble and not three_pane:
-        buckets[titles[0]] = preamble + buckets[titles[0]]
+        preamble_is_exam = all(
+            _line_looks_like_physical_exam(line) for line in preamble if str(line).strip()
+        )
+        if first_role == "exam" and not preamble_is_exam:
+            opening = list(preamble)
+        else:
+            buckets[titles[0]] = preamble + buckets[titles[0]]
     _repair_exam_lines_leaked_into_meds(buckets, titles)
     _repair_recommendation_lines_leaked(buckets, titles)
+    exam_title = _title_for_norm(titles, "בבדיקה", "בדיקה")
+    if not three_pane and exam_title and (first_role == "exam" or opening):
+        history, rest = _split_opening_history_from_exam(buckets.get(exam_title) or [])
+        if history:
+            opening.extend(history)
+            buckets[exam_title] = rest
     bullet_map = bullets if isinstance(bullets, dict) else {}
 
     def _render_section(title):
@@ -16706,14 +16858,18 @@ def _enforce_doctor_template_headings(chief, exam, rec, headings, bullets=None):
                 [line for line in preamble if str(line).strip()] + [chief_block]
             ).strip()
         return (
-            chief_block,
-            _render_section(by_role["exam"]),
-            _render_section(by_role["rec"]),
+            _reflow_medical_summary_paragraphs(chief_block, titles),
+            _reflow_medical_summary_paragraphs(_render_section(by_role["exam"]), titles),
+            _reflow_medical_summary_paragraphs(_render_section(by_role["rec"]), titles),
         )
 
     blocks = [_render_section(title) for title in titles]
+    if opening:
+        opening_text = "\n".join(line for line in opening if str(line).strip()).strip()
+        if opening_text:
+            blocks = [opening_text] + blocks
     letter = "\n\n".join(blocks).strip()
-    return letter, "", ""
+    return _reflow_medical_summary_paragraphs(letter, titles), "", ""
 
 
 def _medical_summary_from_parsed(parsed, want_hebrew, keep_personal_headings=False):
@@ -17569,7 +17725,9 @@ def _medical_summary_heading_rule(personal_task2=False, specialty="", template_b
             "chief_complaint, examination_transcript, and patient_recommendations are storage fields only. "
             "Do NOT write a title that names a field, a box, or a merged pane.\n"
             "Use only the section headings written in the doctor's personal template, copied exactly and in that order.\n"
-            "Write each fact on its own line. Do not merge several facts into one paragraph.\n"
+            "Write each section as flowing sentences that use the full line width. "
+            "Keep each section heading on its own line. Do not hard-wrap the note into a narrow column.\n"
+            "If the first heading is בבדיקה, write the anamnesis before that heading. בבדיקה starts only when the examination starts.\n"
             f"{bullet_clause}"
             "Never add סיבת הפנייה, תלונה עיקרית, תלונה, בדיקה, בדיקה נוירולוגית, "
             "היסטוריה, תרופות ובדיקה נוירולוגית, אלרגיה, הערכה ותוכנית, המלצות והמשך, המלצות למטופל, ממצאים, "
@@ -17756,6 +17914,14 @@ def _format_unified_transcript_openai(
             specialty=specialty,
             template_bullets=template_bullets,
         )
+        english_diagnosis = bool(
+            personal_task2 and _training_letter_diagnosis_is_english(training_letter)
+        )
+        if english_diagnosis:
+            summary_heading_rule += (
+                "The DIAGNOSIS value is written in English medical wording, "
+                "even if the doctor dictated the diagnosis in Hebrew. Keep the label DIAGNOSIS:.\n"
+            )
         system_prompt = (
             "You are an expert transcript editor for clinical encounters. "
             "Return ONLY valid JSON with exactly these keys: "
@@ -17800,12 +17966,16 @@ def _format_unified_transcript_openai(
         json_tail = "Return as JSON fields only (clean_transcript, overview, key_points, action_items).\n"
     task1_clean = _gpt_task1_clean_transcript_prompt(is_medical=is_medical, is_music=is_music)
     prior_block = _medical_prior_formatted_prompt_block(prior_formatted) if is_medical else ""
+    diagnosis_lang_rule = ""
+    if is_medical and personal_task2 and english_diagnosis:
+        diagnosis_lang_rule = "Exception: the DIAGNOSIS value stays in English medical wording.\n"
     user_prompt = (
         "You are editing a transcript.\n\n"
         f"{task1_clean}"
         f"{task2}"
         f"{json_tail}"
         f"Summary language (overview, key_points, action_items, and medical summary fields): {output_lang_label}.\n"
+        f"{diagnosis_lang_rule}"
         "clean_transcript LANGUAGE LOCK: do not translate. Keep every passage in the language it was spoken. "
         "English stays English. Hebrew stays Hebrew.\n\n"
         f"Language hint: {lang_hint}\n\n"
