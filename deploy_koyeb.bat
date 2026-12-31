@@ -60,12 +60,12 @@ if not "%COMMIT_MSG%"=="" (
     )
 )
 
-echo Rebuilding allied-peggy/qs-site on Koyeb...
-"%KOYEB_EXE%" deploy . allied-peggy/qs-site --archive-builder docker --archive-docker-dockerfile Dockerfile --archive-ignore-dir .git --archive-ignore-dir node_modules --archive-ignore-dir vendor --archive-ignore-dir windows-helper --archive-ignore-dir bin --archive-ignore-dir __pycache__ --archive-ignore-dir .venv --archive-ignore-dir venv --archive-ignore-dir chrome-extension --archive-ignore-dir tmp_docx --wait --wait-timeout 20m
-if errorlevel 1 (
-    echo Error: Koyeb deploy failed.
-    exit /b 1
-)
+@REM echo Rebuilding allied-peggy/qs-site on Koyeb...
+@REM "%KOYEB_EXE%" deploy . allied-peggy/qs-site --archive-builder docker --archive-docker-dockerfile Dockerfile --archive-ignore-dir .git --archive-ignore-dir node_modules --archive-ignore-dir vendor --archive-ignore-dir windows-helper --archive-ignore-dir bin --archive-ignore-dir __pycache__ --archive-ignore-dir .venv --archive-ignore-dir venv --archive-ignore-dir chrome-extension --archive-ignore-dir tmp_docx --wait --wait-timeout 20m
+@REM if errorlevel 1 (
+@REM     echo Error: Koyeb deploy failed.
+@REM     exit /b 1
+@REM )
 
 echo Koyeb rebuild finished.
 exit /b 0

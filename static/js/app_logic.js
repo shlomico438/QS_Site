@@ -28710,13 +28710,11 @@ document.addEventListener('DOMContentLoaded', () => {
             if (medicalRerunSummaryBtn.disabled) return;
             const T = typeof window.t === 'function' ? window.t : (k) => k;
             const labelEl = medicalRerunSummaryBtn.querySelector('.medical-rerun-summary-label');
-            const iconEl = medicalRerunSummaryBtn.querySelector('.medical-rerun-summary-icon');
             const idleLabel = T('medical_rerun_summary') || 'Rerun summary';
             const busyLabel = T('medical_generating_summary') || 'Generating medical summary…';
             medicalRerunSummaryBtn.disabled = true;
             medicalRerunSummaryBtn.classList.add('is-busy');
             if (labelEl) labelEl.textContent = busyLabel;
-            if (iconEl) iconEl.textContent = '…';
             medicalRerunSummaryBtn.setAttribute('aria-label', busyLabel);
             window._qsMedicalSummaryInFlight = true;
             window._qsMedicalSummaryGenerating = true;
@@ -28762,7 +28760,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 medicalRerunSummaryBtn.disabled = false;
                 medicalRerunSummaryBtn.classList.remove('is-busy');
                 if (labelEl) labelEl.textContent = idleLabel;
-                if (iconEl) iconEl.textContent = '↻';
                 medicalRerunSummaryBtn.setAttribute('aria-label', idleLabel);
                 try { updateMedicalTabUi(); } catch (_) {}
             }

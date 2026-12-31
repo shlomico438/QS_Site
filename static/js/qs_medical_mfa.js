@@ -44,6 +44,7 @@ function qsMfaEnsureSheet() {
         !document.getElementById('qs-medical-mfa-loading')
         || !document.getElementById('qs-medical-mfa-rescan')
         || !document.getElementById('qs-medical-mfa-form')
+        || !document.getElementById('qs-medical-mfa-verifying')
     )) {
         root.remove();
         root = null;
@@ -74,6 +75,10 @@ function qsMfaEnsureSheet() {
             </div>
             <label class="qs-medical-mfa-code-label" for="qs-medical-mfa-code" id="qs-medical-mfa-code-label"></label>
             <input id="qs-medical-mfa-code" class="qs-medical-mfa-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" enterkeyhint="go">
+            <p id="qs-medical-mfa-verifying" class="qs-medical-mfa-verifying" hidden role="status" aria-live="polite">
+                <span class="qs-medical-mfa-spinner" aria-hidden="true"></span>
+                <span id="qs-medical-mfa-verifying-text"></span>
+            </p>
             <p id="qs-medical-mfa-status" class="qs-medical-mfa-status" hidden></p>
             <button type="button" id="qs-medical-mfa-rescan" class="qs-medical-mfa-cancel" hidden></button>
             <div class="qs-medical-mfa-actions">
@@ -295,14 +300,37 @@ function qsShowMedicalMfaSheet(status) {
             }
         };
 
+        let verifying = false;
+        let inputLocked = locked;
+        let reselectCode = false;
+        const setVerifying = (on) => {
+            verifying = !!on;
+            const verifyingEl = document.getElementById('qs-medical-mfa-verifying');
+            const verifyingText = document.getElementById('qs-medical-mfa-verifying-text');
+            const verifyingLabel = qsMfaT('medical_mfa_verifying', 'מאמת את הקוד...');
+            if (card) card.classList.toggle('is-verifying', verifying);
+            if (form) form.setAttribute('aria-busy', verifying ? 'true' : 'false');
+            if (verifyingEl) verifyingEl.hidden = !verifying;
+            if (verifyingText) verifyingText.textContent = verifyingLabel;
+            if (codeInput) codeInput.disabled = inputLocked || verifying;
+            if (submitBtn) {
+                submitBtn.disabled = inputLocked || verifying;
+                submitBtn.classList.toggle('is-busy', verifying);
+                submitBtn.textContent = verifying
+                    ? verifyingLabel
+                    : qsMfaT('medical_mfa_submit', 'אמתו והמשיכו');
+            }
+            if (rescanBtn) rescanBtn.disabled = verifying;
+        };
         const submit = async () => {
-            if (locked) return;
+            if (locked || verifying) return;
             const code = String((codeInput && codeInput.value) || '').replace(/\D+/g, '').slice(0, 6);
             if (code.length !== 6) {
                 qsMfaSetStatus(qsMfaT('medical_mfa_need_code', 'הזינו את הקוד בן 6 הספרות.'), true);
                 return;
             }
-            if (submitBtn) submitBtn.disabled = true;
+            qsMfaSetStatus('', false);
+            setVerifying(true);
             try {
                 const headers = await qsMfaHeaders();
                 const rr = await fetch('/api/medical/mfa/verify', {
@@ -317,6 +345,7 @@ function qsShowMedicalMfaSheet(status) {
                         qsMfaT('medical_mfa_locked', 'יותר מדי ניסיונות שגויים. נסו שוב בעוד {minutes} דקות.').replace('{minutes}', String(minutes)),
                         true
                     );
+                    inputLocked = true;
                     if (codeInput) codeInput.disabled = true;
                     return;
                 }
@@ -331,7 +360,7 @@ function qsShowMedicalMfaSheet(status) {
                             : qsMfaT('medical_mfa_bad_code', 'הקוד שגוי. נסו שוב.'),
                         true
                     );
-                    if (codeInput) codeInput.select();
+                    reselectCode = true;
                     return;
                 }
                 await qsMfaApplySession(out);
@@ -339,7 +368,11 @@ function qsShowMedicalMfaSheet(status) {
             } catch (err) {
                 qsMfaSetStatus((err && err.message) || qsMfaT('medical_mfa_bad_code', 'הקוד שגוי. נסו שוב.'), true);
             } finally {
-                if (submitBtn && !(codeInput && codeInput.disabled)) submitBtn.disabled = false;
+                if (!root.hidden) setVerifying(false);
+                if (reselectCode && codeInput && !codeInput.disabled) {
+                    reselectCode = false;
+                    try { codeInput.select(); } catch (_) {}
+                }
             }
         };
 

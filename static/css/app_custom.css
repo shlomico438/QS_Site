@@ -5263,22 +5263,25 @@ body.has-transcript-actions:not(.medical-mode) #transcript-window {
   display: none;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  border: 1px solid #bfdbfe;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid #d1d5db;
   border-radius: 8px;
-  background: #eff6ff;
+  background: #ffffff;
   color: #1d4ed8;
-  font-weight: 700;
-  font-size: 0.85rem;
-  line-height: 1.2;
-  padding: 7px 10px;
   cursor: pointer;
-  white-space: nowrap;
+  flex: 0 0 auto;
 }
 
 .medical-rerun-summary-btn.is-visible,
 .main-app-container.medical-mode .medical-rerun-summary-btn.is-visible {
   display: inline-flex !important;
+}
+
+.medical-rerun-summary-btn:hover:not(:disabled) {
+  background: #eff6ff;
+  border-color: #93c5fd;
 }
 
 .medical-rerun-summary-btn:disabled {
@@ -5287,9 +5290,21 @@ body.has-transcript-actions:not(.medical-mode) #transcript-window {
 }
 
 .medical-rerun-summary-icon {
-  font-size: 1em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
   line-height: 1;
   flex-shrink: 0;
+}
+
+.medical-rerun-summary-btn.is-busy .medical-rerun-summary-icon {
+  animation: medical-rerun-spin 0.8s linear infinite;
+}
+
+@keyframes medical-rerun-spin {
+  to { transform: rotate(360deg); }
 }
 
 .medical-typo-fix-icon {
@@ -10773,6 +10788,46 @@ textarea:focus:not(:focus-visible) {
 .qs-medical-mfa-submit {
     background: #0f766e;
     color: #fff;
+}
+.qs-medical-mfa-submit.is-busy {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    cursor: wait;
+}
+.qs-medical-mfa-submit.is-busy::before,
+.qs-medical-mfa-spinner {
+    content: "";
+    width: 14px;
+    height: 14px;
+    border: 2px solid rgba(15, 118, 110, 0.22);
+    border-top-color: #0f766e;
+    border-radius: 50%;
+    animation: qs-medical-mfa-spin 0.7s linear infinite;
+    flex: 0 0 auto;
+}
+.qs-medical-mfa-submit.is-busy::before {
+    border-color: rgba(255, 255, 255, 0.35);
+    border-top-color: #fff;
+}
+.qs-medical-mfa-verifying {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 10px;
+    color: #0f766e;
+    font-weight: 600;
+    line-height: 1.4;
+}
+.qs-medical-mfa-verifying[hidden] {
+    display: none !important;
+}
+.qs-medical-mfa-card.is-verifying .qs-medical-mfa-code {
+    border-color: #0f766e;
+    background: #f0fdfa;
+}
+@keyframes qs-medical-mfa-spin {
+    to { transform: rotate(360deg); }
 }
 .qs-medical-mfa-cancel,
 .medical-mfa-reset-btn {
