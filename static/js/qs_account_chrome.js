@@ -60,6 +60,7 @@
             <div class="user-menu-profile-medical-training" style="display:none; margin-bottom:12px; padding:10px; border:1px solid #d1fae5; border-radius:10px; background:#f0fdfa;">
                 <div style="font-weight:600; color:#0f766e; margin-bottom:6px;" data-i18n="medical_training_style_title">${T('medical_training_style_title', 'Summary style adaptation')}</div>
                 <div style="font-size:0.85rem; color:#115e59; line-height:1.45; margin-bottom:8px;" data-i18n="medical_training_style_hint">${T('medical_training_style_hint', '')}</div>
+                <button type="button" id="user-menu-medical-training-undo" style="width:100%; padding:8px; margin-bottom:8px; border:1px solid #99f6e4; background:#ffffff; color:#0f766e; border-radius:8px; cursor:pointer; font-weight:600;" data-i18n="medical_training_undo_btn">${T('medical_training_undo_btn', 'Undo last practice')}</button>
                 <button type="button" id="user-menu-medical-training-reset" style="width:100%; padding:8px; border:1px solid #99f6e4; background:#ffffff; color:#0f766e; border-radius:8px; cursor:pointer; font-weight:600;" data-i18n="medical_training_reset_btn">${T('medical_training_reset_btn', 'Reset summary training')}</button>
                 <div id="user-menu-medical-training-status" style="margin-top:6px; font-size:0.8rem; color:#0f766e;"></div>
             </div>

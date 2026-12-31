@@ -92,11 +92,10 @@ def main() -> int:
             md = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
             display = str(md.get("display_name") or "").strip()
             original = str(md.get("original_filename") or "").strip()
-            public = str(md.get("visit_date") or "").strip() or "ביקור"
             already_clean = (
                 not metadata_has_plaintext_phi(md)
-                and display in ("", public, "ביקור")
-                and original in ("", public, "ביקור")
+                and display in ("", "ביקור")
+                and original in ("", "ביקור")
             )
             if already_clean:
                 skipped += 1

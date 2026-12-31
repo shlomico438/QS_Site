@@ -142,8 +142,9 @@ def metadata_has_plaintext_phi(metadata) -> bool:
 
 
 def public_medical_display_name(visit_date=None) -> str:
-    visit = str(visit_date or "").strip()
-    return visit or MEDICAL_PUBLIC_LIST_LABEL
+    # The visit date stays in metadata.visit_date. The public list label is
+    # "ביקור" whenever the doctor did not enter a patient name.
+    return MEDICAL_PUBLIC_LIST_LABEL
 
 
 def open_patient_fields(metadata) -> dict:

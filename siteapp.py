@@ -1176,14 +1176,15 @@ def _medical_task2_uses_personal_prompt(user_id=None, prompt_override=None):
     return not _prompt_belongs_to_other_specialty(prompt, specialty)
 
 
-def _resolve_medical_task2_prompt(output_lang_label, lang_hint, user_id=None, prompt_override=None, single_shot=False):
+def _resolve_medical_task2_prompt(output_lang_label, lang_hint, user_id=None, prompt_override=None, single_shot=False, ignore_doctor_profile=False):
     prompt, _source = _resolve_medical_task2_prompt_with_source(
-        output_lang_label, lang_hint, user_id=user_id, prompt_override=prompt_override, single_shot=single_shot
+        output_lang_label, lang_hint, user_id=user_id, prompt_override=prompt_override, single_shot=single_shot,
+        ignore_doctor_profile=ignore_doctor_profile,
     )
     return prompt
 
 
-def _resolve_medical_task2_prompt_with_source(output_lang_label, lang_hint, user_id=None, prompt_override=None, single_shot=False):
+def _resolve_medical_task2_prompt_with_source(output_lang_label, lang_hint, user_id=None, prompt_override=None, single_shot=False, ignore_doctor_profile=False):
     """Return (prompt_text, source) where source is request_candidate|doctor_profile|env|psychology|neurology|orthopedics|default."""
     specialty = _medical_professional_specialty(user_id)
 
@@ -1204,7 +1205,7 @@ def _resolve_medical_task2_prompt_with_source(output_lang_label, lang_hint, user
             logging.info("medical Task 2 prompt source=request_candidate chars=%s", len(rendered))
             return rendered, "request_candidate"
         logging.warning("medical Task 2 request override present but rendered empty; continuing lookup")
-    doctor_prompt = _doctor_prompt_profile_active_prompt(user_id)
+    doctor_prompt = "" if ignore_doctor_profile else _doctor_prompt_profile_active_prompt(user_id)
     if doctor_prompt and _foreign_specialty_prompt(doctor_prompt):
         doctor_prompt = ""
     if doctor_prompt:
@@ -10982,6 +10983,214 @@ def _doctor_prompt_insert_example(user_id, fields):
     return rows[0] if rows else payload
 
 
+def _training_example_preview_meta(example):
+    preview = (example or {}).get("candidate_preview") if isinstance(example, dict) else None
+    return preview if isinstance(preview, dict) else {}
+
+
+def _training_example_is_undone(example):
+    return bool(_training_example_preview_meta(example).get("undone"))
+
+
+def _doctor_prompt_list_examples(user_id, limit=80):
+    """Newest-first training examples. Callers must not log letter or prompt text."""
+    user_id = str(user_id or "").strip()
+    if not user_id:
+        return []
+    from urllib.parse import quote
+    supabase_url, _service_key, headers = _supabase_rest_config()
+    uid = quote(user_id, safe="")
+    lim = max(1, min(int(limit or 80), 200))
+    url = (
+        f"{supabase_url}/rest/v1/doctor_prompt_training_examples"
+        f"?user_id=eq.{uid}"
+        f"&select=id,created_at,accepted,candidate_prompt,candidate_preview,doctor_summary"
+        f"&order=created_at.desc&limit={lim}"
+    )
+    r = requests.get(url, headers=headers, timeout=15)
+    if r.status_code != 200:
+        raise RuntimeError(r.text or f"Supabase example list HTTP {r.status_code}")
+    rows = r.json() if r.text else []
+    return rows if isinstance(rows, list) else []
+
+
+def _doctor_prompt_live_examples(examples):
+    live = []
+    for ex in examples or []:
+        if not isinstance(ex, dict):
+            continue
+        if _training_example_is_undone(ex):
+            continue
+        if not str(ex.get("id") or "").strip():
+            continue
+        live.append(ex)
+    return live
+
+
+def _doctor_prompt_latest_live_example(user_id):
+    try:
+        live = _doctor_prompt_live_examples(_doctor_prompt_list_examples(user_id, limit=40))
+    except Exception:
+        logging.warning("doctor training live example lookup failed")
+        return None
+    return live[0] if live else None
+
+
+def _doctor_prompt_undo_plan(profile, examples):
+    """Decide which saved practice to undo and which prompt to restore. No I/O."""
+    empty = {
+        "can_undo": False,
+        "reason": "no_active_training",
+        "undo_example_id": "",
+        "restore_example_id": "",
+        "restore_prompt": "",
+        "restore_letter": "",
+        "restore_disabled": False,
+        "remaining_count": 0,
+    }
+    profile = profile if isinstance(profile, dict) else {}
+    status = str(profile.get("status") or "").strip().lower()
+    active = str(profile.get("active_prompt") or "").strip()
+    candidate = str(profile.get("candidate_prompt") or "").strip()
+    if status == "disabled" or not (active or candidate):
+        return empty
+    live = _doctor_prompt_live_examples(examples)
+    if not live:
+        empty["reason"] = "no_practice"
+        return empty
+    current = live[0]
+    restore = None
+    restore_prompt = ""
+    for ex in live[1:]:
+        prompt = str(ex.get("candidate_prompt") or "").strip()
+        if prompt:
+            restore = ex
+            restore_prompt = prompt
+            break
+    remaining_count = max(0, len(live) - 1)
+    if restore and restore_prompt:
+        return {
+            "can_undo": True,
+            "reason": "",
+            "undo_example_id": str(current.get("id") or ""),
+            "restore_example_id": str(restore.get("id") or ""),
+            "restore_prompt": restore_prompt,
+            "restore_letter": _strip_training_page_chrome(str(restore.get("doctor_summary") or "")),
+            "restore_disabled": False,
+            "remaining_count": remaining_count,
+        }
+    return {
+        "can_undo": True,
+        "reason": "",
+        "undo_example_id": str(current.get("id") or ""),
+        "restore_example_id": "",
+        "restore_prompt": "",
+        "restore_letter": "",
+        "restore_disabled": True,
+        "remaining_count": 0,
+    }
+
+
+def _doctor_prompt_undo_plan_for_user(user_id):
+    profile = _doctor_prompt_get_profile(user_id) or {}
+    examples = _doctor_prompt_list_examples(user_id)
+    return _doctor_prompt_undo_plan(profile, examples), profile, examples
+
+
+def _doctor_prompt_public_undo_plan(plan):
+    plan = plan if isinstance(plan, dict) else {}
+    return {
+        "can_undo": bool(plan.get("can_undo")),
+        "restore_disabled": bool(plan.get("restore_disabled")),
+        "remaining_count": int(plan.get("remaining_count") or 0),
+        "reason": str(plan.get("reason") or ""),
+    }
+
+
+def _doctor_prompt_patch_example(user_id, example_id, fields):
+    user_id = str(user_id or "").strip()
+    example_id = str(example_id or "").strip()
+    if not user_id or not example_id:
+        raise ValueError("example id required")
+    from urllib.parse import quote
+    supabase_url, _service_key, headers = _supabase_rest_config()
+    patched = requests.patch(
+        f"{supabase_url}/rest/v1/doctor_prompt_training_examples"
+        f"?id=eq.{quote(example_id, safe='')}&user_id=eq.{quote(user_id, safe='')}",
+        headers={**headers, "Prefer": "return=representation"},
+        json=fields or {},
+        timeout=12,
+    )
+    if patched.status_code not in (200, 204):
+        raise RuntimeError(patched.text or f"Supabase example patch HTTP {patched.status_code}")
+    rows = patched.json() if patched.text else []
+    return rows[0] if isinstance(rows, list) and rows else (fields or {})
+
+
+def _doctor_prompt_mark_example_undone(user_id, example):
+    example = example if isinstance(example, dict) else {}
+    preview = dict(_training_example_preview_meta(example))
+    preview["undone"] = True
+    preview["undone_at"] = datetime.utcnow().isoformat() + "Z"
+    return _doctor_prompt_patch_example(user_id, example.get("id"), {
+        "accepted": False,
+        "candidate_preview": preview,
+    })
+
+
+def _doctor_prompt_mark_all_examples_undone(user_id):
+    try:
+        examples = _doctor_prompt_list_examples(user_id, limit=200)
+    except Exception:
+        logging.warning("doctor training mark-all-undone lookup failed")
+        return
+    for ex in examples:
+        if not isinstance(ex, dict) or _training_example_is_undone(ex):
+            continue
+        try:
+            _doctor_prompt_mark_example_undone(user_id, ex)
+        except Exception:
+            logging.warning("doctor training mark undone failed")
+
+
+def _apply_doctor_prompt_undo(user_id):
+    plan, profile, examples = _doctor_prompt_undo_plan_for_user(user_id)
+    if not plan.get("can_undo"):
+        raise ValueError("no_practice_to_undo")
+    undo_id = str(plan.get("undo_example_id") or "").strip()
+    current = None
+    for ex in examples:
+        if str((ex or {}).get("id") or "") == undo_id:
+            current = ex
+            break
+    if not current:
+        raise ValueError("no_practice_to_undo")
+    _doctor_prompt_mark_example_undone(user_id, current)
+    version = int((profile or {}).get("version") or 0) + 1
+    if plan.get("restore_disabled"):
+        updated = _doctor_prompt_upsert_profile(user_id, {
+            "status": "disabled",
+            "active_prompt": "",
+            "candidate_prompt": "",
+            "approved_at": None,
+            "examples_count": 0,
+            "version": version,
+        })
+    else:
+        restore_prompt = str(plan.get("restore_prompt") or "").strip()
+        if not restore_prompt:
+            raise ValueError("no_practice_to_undo")
+        updated = _doctor_prompt_upsert_profile(user_id, {
+            "status": "active",
+            "active_prompt": restore_prompt,
+            "candidate_prompt": restore_prompt,
+            "approved_at": datetime.utcnow().isoformat() + "Z",
+            "examples_count": int(plan.get("remaining_count") or 0),
+            "version": version,
+        })
+    return plan, updated
+
+
 def _doctor_prompt_current_base(user_id, candidate_prompt=None):
     specialty = _medical_professional_specialty(user_id)
     cand = str(candidate_prompt or '').strip()
@@ -16345,15 +16554,17 @@ def _latest_doctor_training_letter(user_id):
         uid = quote(user_id, safe="")
         url = (
             f"{supabase_url}/rest/v1/doctor_prompt_training_examples"
-            f"?user_id=eq.{uid}&select=doctor_summary&order=created_at.desc&limit=1"
+            f"?user_id=eq.{uid}&select=doctor_summary,candidate_preview&order=created_at.desc&limit=40"
         )
         r = requests.get(url, headers=headers, timeout=12)
         if r.status_code != 200:
             return ""
         rows = r.json() if r.text else []
-        if not rows:
-            return ""
-        return _strip_training_page_chrome(str((rows[0] or {}).get("doctor_summary") or ""))
+        for row in rows or []:
+            if _training_example_is_undone(row):
+                continue
+            return _strip_training_page_chrome(str((row or {}).get("doctor_summary") or ""))
+        return ""
     except Exception:
         logging.warning("doctor training letter lookup failed")
         return ""
@@ -17841,6 +18052,8 @@ def _format_unified_transcript_openai(
     timeout_sec=None,
     read_retries=None,
     prior_formatted=None,
+    medical_ignore_doctor_profile=False,
+    medical_training_letter_override=None,
 ):
     """One OpenAI call: Task 1 (clean transcript) + Task 2 (summary) in the same prompt."""
     transcript_text = _hebrew_number_words_to_digits(str(transcript_text or "").strip())
@@ -17899,14 +18112,19 @@ def _format_unified_transcript_openai(
         # Personal/candidate Task 2 must win over specialty structure (neurology and
         # orthopedics defaults otherwise force their section headings even after the
         # doctor trained a private template).
-        personal_task2 = _medical_task2_uses_personal_prompt(
+        ignore_personal = bool(medical_ignore_doctor_profile)
+        personal_task2 = False if ignore_personal else _medical_task2_uses_personal_prompt(
             user_id=user_id,
             prompt_override=medical_task2_prompt_override,
         )
         template_headings = []
         template_bullets = {}
+        training_letter = ""
         if personal_task2:
-            training_letter = _latest_doctor_training_letter(user_id)
+            if medical_training_letter_override is not None:
+                training_letter = _strip_training_page_chrome(str(medical_training_letter_override or ""))
+            else:
+                training_letter = _latest_doctor_training_letter(user_id)
             template_headings = _extract_doctor_template_headings(training_letter)
             template_bullets = _training_section_bullets(training_letter, template_headings)
         summary_heading_rule = _medical_summary_heading_rule(
@@ -17938,6 +18156,7 @@ def _format_unified_transcript_openai(
             user_id=user_id,
             prompt_override=medical_task2_prompt_override,
             single_shot=True,
+            ignore_doctor_profile=ignore_personal,
         )
         json_tail = (
             "Return as JSON fields only: clean_transcript, chief_complaint, examination_transcript, patient_recommendations.\n"
@@ -18109,7 +18328,7 @@ def _format_transcript_and_summary_single_shot(transcript_text, target_lang='he'
     )
 
 
-def _format_transcript_and_summary_via_openai(transcript_text, target_lang='he', is_medical=False, is_music=False, user_id=None, medical_task2_prompt_override=None, gpt_model=None, prior_formatted=None):
+def _format_transcript_and_summary_via_openai(transcript_text, target_lang='he', is_medical=False, is_music=False, user_id=None, medical_task2_prompt_override=None, gpt_model=None, prior_formatted=None, medical_ignore_doctor_profile=False, medical_training_letter_override=None):
     """Generate clean transcript + summary in a single GPT request (truncates very long input)."""
     transcript_text = str(transcript_text or "").strip()
     if not transcript_text:
@@ -18130,6 +18349,8 @@ def _format_transcript_and_summary_via_openai(transcript_text, target_lang='he',
         medical_task2_prompt_override=medical_task2_prompt_override,
         gpt_model=gpt_model,
         prior_formatted=prior_formatted,
+        medical_ignore_doctor_profile=medical_ignore_doctor_profile,
+        medical_training_letter_override=medical_training_letter_override,
     )
 
 
@@ -19459,32 +19680,26 @@ def api_medical_training_profile():
         latest_example = None
         template_headings = []
         template_bullets = {}
+        can_undo_last_practice = False
         try:
-            from urllib.parse import quote
-            supabase_url, _service_key, headers = _supabase_rest_config()
-            uid = quote(user_id, safe='')
-            url = (
-                f"{supabase_url}/rest/v1/doctor_prompt_training_examples"
-                f"?user_id=eq.{uid}&select=id,created_at,accepted,candidate_preview,doctor_summary"
-                f"&order=created_at.desc&limit=1"
-            )
-            r = requests.get(url, headers=headers, timeout=12)
-            if r.status_code == 200:
-                rows = r.json() if r.text else []
-                if rows:
-                    ex = rows[0] or {}
-                    preview_meta = ex.get('candidate_preview') if isinstance(ex.get('candidate_preview'), dict) else {}
-                    template_headings = _extract_doctor_template_headings(ex.get("doctor_summary"))
-                    template_bullets = _training_section_bullets(ex.get("doctor_summary"), template_headings)
-                    latest_example = {
-                        "id": ex.get("id"),
-                        "created_at": ex.get("created_at"),
-                        "accepted": ex.get("accepted"),
-                        "learned_rules": preview_meta.get("learned_rules") if isinstance(preview_meta.get("learned_rules"), list) else [],
-                        "rationale": str(preview_meta.get("rationale") or ''),
-                        "section_labels": preview_meta.get("section_labels") if isinstance(preview_meta.get("section_labels"), dict) else {},
-                        "doctor_summary_preview": str(ex.get("doctor_summary") or '')[:1200],
-                    }
+            examples = _doctor_prompt_list_examples(user_id, limit=40)
+            live = _doctor_prompt_live_examples(examples)
+            undo_plan = _doctor_prompt_undo_plan(profile, examples)
+            can_undo_last_practice = bool(undo_plan.get("can_undo"))
+            if live:
+                ex = live[0] or {}
+                preview_meta = _training_example_preview_meta(ex)
+                template_headings = _extract_doctor_template_headings(ex.get("doctor_summary"))
+                template_bullets = _training_section_bullets(ex.get("doctor_summary"), template_headings)
+                latest_example = {
+                    "id": ex.get("id"),
+                    "created_at": ex.get("created_at"),
+                    "accepted": ex.get("accepted"),
+                    "learned_rules": preview_meta.get("learned_rules") if isinstance(preview_meta.get("learned_rules"), list) else [],
+                    "rationale": str(preview_meta.get("rationale") or ''),
+                    "section_labels": preview_meta.get("section_labels") if isinstance(preview_meta.get("section_labels"), dict) else {},
+                    "doctor_summary_preview": str(ex.get("doctor_summary") or '')[:1200],
+                }
         except Exception as e:
             logging.warning("medical_training profile latest example lookup failed: %s", e)
         return jsonify({
@@ -19528,6 +19743,7 @@ def api_medical_training_profile():
                 )
             ),
             "latest_example": latest_example,
+            "can_undo_last_practice": can_undo_last_practice,
             "hint": (
                 "resolved_task2_source should be doctor_profile after learn/approve. "
                 "resolved_task2_prompt is the exact Task 2 text (including runtime HARD RULES) used for new summaries. "
@@ -19728,11 +19944,14 @@ def _execute_medical_training_preview(data):
     transcript = str(data.get('transcript') or '').strip()
     candidate_prompt = str(data.get('candidate_prompt') or data.get('candidatePrompt') or '').strip()
     target_lang = data.get('target_lang') or data.get('targetLang') or 'he'
+    ignore_profile = bool(data.get('ignore_doctor_profile'))
     if not user_id:
         raise ValueError("userId required")
     if not transcript:
         raise ValueError("transcript required")
-    if not candidate_prompt:
+    if ignore_profile:
+        candidate_prompt = ""
+    elif not candidate_prompt:
         candidate_prompt = _doctor_prompt_current_base(user_id)
     preview_model = _doctor_prompt_preview_model()
     logging.info(
@@ -19742,15 +19961,73 @@ def _execute_medical_training_preview(data):
         len(transcript),
         len(transcript) > int(os.environ.get('FORMAT_SUMMARY_MAX_INPUT_CHARS', '18000') or 18000),
     )
+    format_kwargs = {}
+    if ignore_profile:
+        format_kwargs["medical_ignore_doctor_profile"] = True
+    elif "training_letter_override" in (data or {}):
+        format_kwargs["medical_training_letter_override"] = data.get("training_letter_override")
     out = _format_transcript_and_summary_via_openai(
         transcript,
         target_lang=target_lang,
         is_medical=True,
         user_id=user_id,
-        medical_task2_prompt_override=candidate_prompt,
+        medical_task2_prompt_override=candidate_prompt or None,
         gpt_model=preview_model,
+        **format_kwargs,
     )
     return {"ok": True, "formatted": out, "preview_model": preview_model}
+
+
+def _execute_medical_training_undo_preview(data):
+    user_id = str(data.get('userId') or data.get('user_id') or '').strip()
+    if not user_id:
+        raise ValueError("userId required")
+    plan, _profile, _examples = _doctor_prompt_undo_plan_for_user(user_id)
+    if not plan.get("can_undo"):
+        raise ValueError("no_practice_to_undo")
+    result = {
+        "ok": True,
+        **_doctor_prompt_public_undo_plan(plan),
+        "formatted": None,
+    }
+    transcript = str(data.get('transcript') or '').strip()
+    if not transcript:
+        return result
+    preview_data = {
+        "userId": user_id,
+        "transcript": transcript,
+        "target_lang": data.get('target_lang') or data.get('targetLang') or 'he',
+    }
+    if plan.get("restore_disabled"):
+        preview_data["ignore_doctor_profile"] = True
+    else:
+        preview_data["candidate_prompt"] = str(plan.get("restore_prompt") or "")
+        preview_data["training_letter_override"] = str(plan.get("restore_letter") or "")
+    preview = _execute_medical_training_preview(preview_data)
+    result["formatted"] = preview.get("formatted")
+    result["preview_model"] = preview.get("preview_model")
+    return result
+
+
+def _medical_training_undo_preview_worker(preview_job_id, data):
+    try:
+        result = _execute_medical_training_undo_preview(data)
+        with _medical_learn_async_lock:
+            _medical_learn_async_jobs[preview_job_id] = {
+                "status": "done",
+                "result": result,
+                "finished_at": time.time(),
+                "user_id": str((data or {}).get('userId') or (data or {}).get('user_id') or ''),
+            }
+    except Exception as e:
+        logging.exception("medical_training undo preview async failed preview_job_id=%s", preview_job_id)
+        with _medical_learn_async_lock:
+            _medical_learn_async_jobs[preview_job_id] = {
+                "status": "error",
+                "error": str(e),
+                "user_id": str((data or {}).get('userId') or (data or {}).get('user_id') or ''),
+                "finished_at": time.time(),
+            }
 
 
 def _medical_training_preview_worker(preview_job_id, data):
@@ -19967,9 +20244,91 @@ def api_medical_training_reset():
         if not user_id:
             return jsonify({"error": "Authorization required"}), 401
         updated = _reset_medical_training_profile(user_id)
+        _doctor_prompt_mark_all_examples_undone(user_id)
         return jsonify({"ok": True, "profile": _doctor_prompt_public_profile(updated)}), 200
     except Exception as e:
         logging.exception("medical_training_reset failed")
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/medical_training/undo_status', methods=['POST'])
+def api_medical_training_undo_status():
+    try:
+        data = dict(request.json or {})
+        user_id = _bind_training_user(data)
+        if not user_id:
+            return jsonify({"error": "Authorization required"}), 401
+        plan, _profile, _examples = _doctor_prompt_undo_plan_for_user(user_id)
+        return jsonify({"ok": True, **_doctor_prompt_public_undo_plan(plan)}), 200
+    except Exception as e:
+        logging.exception("medical_training_undo_status failed")
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/medical_training/undo_preview', methods=['POST'])
+def api_medical_training_undo_preview():
+    try:
+        data = dict(request.json or {})
+        user_id = _bind_training_user(data)
+        if not user_id:
+            return jsonify({"error": "Authorization required"}), 401
+        transcript = str(data.get('transcript') or '').strip()
+        if transcript and _medical_preview_async_enabled(data):
+            preview_job_id = f"mu_{uuid.uuid4().hex[:16]}"
+            with _medical_learn_async_lock:
+                _medical_learn_async_jobs[preview_job_id] = {
+                    "status": "running",
+                    "started_at": time.time(),
+                    "user_id": user_id,
+                }
+            t = threading.Thread(
+                target=_medical_training_undo_preview_worker,
+                args=(preview_job_id, dict(data)),
+                daemon=True,
+            )
+            t.start()
+            return jsonify({"ok": True, "async": True, "preview_job_id": preview_job_id}), 202
+        result = _execute_medical_training_undo_preview(data)
+        return jsonify(result), 200
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        logging.exception("medical_training_undo_preview failed")
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route('/api/medical_training/undo', methods=['POST'])
+def api_medical_training_undo():
+    try:
+        data = dict(request.json or {})
+        user_id = _bind_training_user(data)
+        if not user_id:
+            return jsonify({"error": "Authorization required"}), 401
+        plan, updated = _apply_doctor_prompt_undo(user_id)
+        next_plan, _profile, _examples = _doctor_prompt_undo_plan_for_user(user_id)
+        restore_letter = str(plan.get("restore_letter") or "")
+        headings = [] if plan.get("restore_disabled") else _extract_doctor_template_headings(restore_letter)
+        bullets = {} if plan.get("restore_disabled") else _training_section_bullets(restore_letter, headings)
+        labels = {}
+        if not plan.get("restore_disabled"):
+            live = _doctor_prompt_latest_live_example(user_id) or {}
+            preview_meta = _training_example_preview_meta(live)
+            labels = preview_meta.get("section_labels") if isinstance(preview_meta.get("section_labels"), dict) else {}
+            if not labels:
+                labels = _extract_personal_section_labels(restore_letter)
+        return jsonify({
+            "ok": True,
+            "profile": _doctor_prompt_public_profile(updated),
+            "restore_disabled": bool(plan.get("restore_disabled")),
+            "can_undo_last_practice": bool(next_plan.get("can_undo")),
+            "template_headings": headings,
+            "template_bullets": bullets,
+            "section_labels": labels,
+        }), 200
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        logging.exception("medical_training_undo failed")
         return jsonify({"error": str(e)}), 500
 
 

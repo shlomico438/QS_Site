@@ -10342,6 +10342,7 @@ async function loadUserMenuProfile(user) {
     const closeBtn = document.getElementById('user-menu-close');
     const medicalModeInput = document.getElementById('user-menu-medical-mode');
     const medicalTrainingResetBtn = document.getElementById('user-menu-medical-training-reset');
+    const medicalTrainingUndoBtn = document.getElementById('user-menu-medical-training-undo');
     const medicalTrainingStatus = document.getElementById('user-menu-medical-training-status');
     if (!nameInput || !emailInput) return;
 
@@ -10452,6 +10453,23 @@ async function loadUserMenuProfile(user) {
         if (typeof qsSetMedicalStyleConfigured === 'function') qsSetMedicalStyleConfigured(false);
         if (typeof qsCloseMedicalTrainingModal === 'function') qsCloseMedicalTrainingModal();
         if (typeof qsSyncMedicalStyleTrainingBadge === 'function') qsSyncMedicalStyleTrainingBadge();
+    }
+    window.qsClearMedicalPersonalTrainingLocal = qsClearMedicalPersonalTrainingLocal;
+    if (medicalTrainingUndoBtn) {
+        medicalTrainingUndoBtn.onclick = async () => {
+            const T = typeof window.t === 'function' ? window.t : (k) => k;
+            medicalTrainingUndoBtn.disabled = true;
+            try {
+                await qsUndoLastMedicalPractice({ statusEl: medicalTrainingStatus });
+            } catch (e) {
+                const err = String((e && e.message) || e).slice(0, 160);
+                if (medicalTrainingStatus && !String(medicalTrainingStatus.textContent || '').trim()) {
+                    medicalTrainingStatus.textContent = String(T('medical_training_undo_failed')).replace('{error}', err);
+                }
+            } finally {
+                medicalTrainingUndoBtn.disabled = false;
+            }
+        };
     }
     if (medicalTrainingResetBtn) {
         medicalTrainingResetBtn.onclick = async () => {
@@ -11032,7 +11050,8 @@ async function initPersonalPage() {
                 || !!String(md.patient_name || '').trim()
                 || qsIsAutoMedicalRecordingLabel(md.display_name || displayNameFromKey(keyHint))
             );
-            const rawName = String(md.patient_name || md.display_name || '').trim()
+            const rawName = String(md.patient_name || '').trim()
+                || String(md.display_name || '').trim()
                 || displayNameFromKey(keyHint);
             const patientIdNumber = qsNormalizeMedicalPatientIdNumber(
                 md.patient_id_number || md.patientIdNumber || md.national_id || ''
@@ -12045,7 +12064,10 @@ async function initOpenInAppImpl(jobIdStr) {
         try { if (typeof window.applyMedicalModeUi === 'function') window.applyMedicalModeUi(); } catch (_) {}
         try {
             const mdOpen = (job.metadata && typeof job.metadata === 'object') ? job.metadata : {};
-            const patientOpen = String(mdOpen.patient_name || mdOpen.display_name || '').trim();
+            const patientNameOpen = String(mdOpen.patient_name || '').trim();
+            const displayOpen = String(mdOpen.display_name || '').trim();
+            const patientOpen = patientNameOpen
+                || ((displayOpen && !qsIsMedicalPublicVisitLabel(displayOpen)) ? displayOpen : '');
             const patientIdOpen = qsNormalizeMedicalPatientIdNumber(
                 mdOpen.patient_id_number || mdOpen.patientIdNumber || ''
             );
@@ -13883,10 +13905,23 @@ function qsIsAutoMedicalRecordingLabel(name) {
     );
 }
 
+function qsIsMedicalVisitDateLabel(name) {
+    const raw = String(name || '').trim();
+    if (!raw) return false;
+    return !!qsNormalizeMedicalVisitDate(raw);
+}
+
+function qsIsMedicalPublicVisitLabel(name) {
+    const raw = String(name || '').trim();
+    if (!raw) return true;
+    if (qsIsAutoMedicalRecordingLabel(raw) || qsIsMedicalVisitDateLabel(raw)) return true;
+    return /^(?:ביקור|visit|recording|הקלטה)$/i.test(raw);
+}
+
 function qsMedicalPersonalListTitle(name) {
     const patient = String(name || '').trim();
-    if (patient && !qsIsAutoMedicalRecordingLabel(patient)) return patient;
-    return (typeof T === 'function' ? T('personal_medical_recording_fallback') : '') || 'Recording';
+    if (patient && !qsIsMedicalPublicVisitLabel(patient)) return patient;
+    return 'ביקור';
 }
 
 /** Snapshot of the mic used for the current medical visit (label + deviceId). */
@@ -14004,7 +14039,7 @@ async function createJobOnUpload({ jobId, s3Key, displayName, patientName, patie
         || patientId
         || visitDate
     );
-    const medicalPublicLabel = visitDate || 'ביקור';
+    const medicalPublicLabel = 'ביקור';
     const niceName = String(
         isMedicalJobEarly
             ? medicalPublicLabel
@@ -14280,7 +14315,7 @@ async function ensureJobRecordOnExport(opts) {
         ? qsNormalizeMedicalVisitDate(qsReadMedicalVisitDate())
         : '';
     const niceName = medicalExport
-        ? (visitDateExport || 'ביקור')
+        ? 'ביקור'
         : qsRecordingDisplayNameFromUpload();
     const durationSec = (
         (typeof qsRecallMediaDurationSec === 'function' ? qsRecallMediaDurationSec(jobId) : 0)
@@ -16489,6 +16524,236 @@ async function medicalTrainingPreview(payload) {
     throw new Error('התצוגה המקדימה לוקחת יותר מדי זמן — נסה שוב');
 }
 
+function qsMedicalTrainingUndoTranscript() {
+    try {
+        if (typeof buildTranscriptTextForGptFormat === 'function') {
+            return String(buildTranscriptTextForGptFormat() || '').trim();
+        }
+    } catch (_) {}
+    return '';
+}
+
+function qsShortMedicalTrainingUndoPreview(formatted) {
+    const text = (typeof medicalTrainingSummaryText === 'function')
+        ? String(medicalTrainingSummaryText(formatted) || '').trim()
+        : '';
+    if (!text) return '';
+    return text.length > 900 ? (text.slice(0, 900).trim() + '…') : text;
+}
+
+function qsConfirmMedicalTrainingUndoDialog(options) {
+    const T = typeof window.t === 'function' ? window.t : (k) => k;
+    const previewText = String((options && options.previewText) || '').trim();
+    const restoreDisabled = !!(options && options.restoreDisabled);
+    const hasTranscript = !!(options && options.hasTranscript);
+    return new Promise((resolve) => {
+        const existing = document.getElementById('qs-medical-training-undo-overlay');
+        if (existing) existing.remove();
+        const overlay = document.createElement('div');
+        overlay.id = 'qs-medical-training-undo-overlay';
+        overlay.setAttribute('role', 'dialog');
+        overlay.setAttribute('aria-modal', 'true');
+        overlay.style.cssText = 'position:fixed;inset:0;z-index:10050;background:rgba(15,23,42,0.45);display:flex;align-items:center;justify-content:center;padding:16px;';
+        const card = document.createElement('div');
+        const locale = String(window.currentLocale || localStorage.getItem('locale') || 'he').toLowerCase();
+        card.style.cssText = 'width:min(560px,100%);max-height:86vh;overflow:auto;background:#ffffff;border-radius:14px;padding:18px 18px 14px;box-shadow:0 18px 40px rgba(15,23,42,0.22);direction:' + (locale.startsWith('en') ? 'ltr' : 'rtl') + ';text-align:' + (locale.startsWith('en') ? 'left' : 'right') + ';';
+        const title = document.createElement('div');
+        title.style.cssText = 'font-weight:700;color:#0f766e;font-size:1.05rem;margin-bottom:8px;';
+        title.textContent = T('medical_training_undo_confirm_title');
+        const body = document.createElement('div');
+        body.style.cssText = 'color:#134e4a;font-size:0.92rem;line-height:1.5;';
+        body.textContent = restoreDisabled
+            ? T('medical_training_undo_confirm_default')
+            : T('medical_training_undo_confirm_restore');
+        card.appendChild(title);
+        card.appendChild(body);
+        if (previewText) {
+            const label = document.createElement('div');
+            label.style.cssText = 'margin-top:12px;font-weight:700;color:#0f766e;font-size:0.88rem;';
+            label.textContent = T('medical_training_undo_preview_label');
+            const preview = document.createElement('div');
+            preview.style.cssText = 'margin-top:6px;white-space:pre-wrap;background:#f0fdfa;border:1px solid #99f6e4;border-radius:10px;padding:10px;color:#134e4a;font-size:0.88rem;line-height:1.5;';
+            preview.textContent = previewText;
+            card.appendChild(label);
+            card.appendChild(preview);
+        } else if (!hasTranscript) {
+            const note = document.createElement('div');
+            note.style.cssText = 'margin-top:10px;color:#115e59;font-size:0.88rem;';
+            note.textContent = T('medical_training_undo_no_preview');
+            card.appendChild(note);
+        }
+        const actions = document.createElement('div');
+        actions.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;';
+        const confirmBtn = document.createElement('button');
+        confirmBtn.type = 'button';
+        confirmBtn.style.cssText = 'padding:9px 14px;border:none;border-radius:10px;background:#0f766e;color:#ffffff;font-weight:700;cursor:pointer;';
+        confirmBtn.textContent = T('medical_training_undo_confirm_btn');
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.style.cssText = 'padding:9px 14px;border:1px solid #cbd5e1;border-radius:10px;background:#ffffff;color:#475569;font-weight:700;cursor:pointer;';
+        cancelBtn.textContent = T('medical_training_undo_cancel_btn');
+        const finish = (ok) => {
+            overlay.remove();
+            resolve(!!ok);
+        };
+        confirmBtn.onclick = () => finish(true);
+        cancelBtn.onclick = () => finish(false);
+        overlay.addEventListener('click', (e) => {
+            if (e.target === overlay) finish(false);
+        });
+        actions.appendChild(confirmBtn);
+        actions.appendChild(cancelBtn);
+        card.appendChild(actions);
+        overlay.appendChild(card);
+        document.body.appendChild(overlay);
+        confirmBtn.focus();
+    });
+}
+
+async function medicalTrainingUndoPreview(payload) {
+    const transcript = String((payload && payload.transcript) || '').trim();
+    const start = await medicalTrainingApi('/api/medical_training/undo_preview', {
+        ...(payload || {}),
+        async: !!transcript,
+    });
+    const previewJobId = start && start.preview_job_id;
+    if (!previewJobId) {
+        return start;
+    }
+    const pollMs = 2500;
+    const maxPolls = 180;
+    for (let i = 0; i < maxPolls; i++) {
+        await new Promise((r) => setTimeout(r, pollMs));
+        const stRes = await fetch(`/api/medical_training/preview_status?preview_job_id=${encodeURIComponent(previewJobId)}`);
+        const st = await stRes.json().catch(() => ({}));
+        if (st.status === 'done' && st.ok !== false) {
+            return st;
+        }
+        if (st.status === 'error') {
+            throw new Error(st.error || 'התצוגה המקדימה נכשלה');
+        }
+        if (!stRes.ok && stRes.status !== 200) {
+            throw new Error(st.error || `HTTP ${stRes.status}`);
+        }
+    }
+    throw new Error('התצוגה המקדימה לוקחת יותר מדי זמן — נסה שוב');
+}
+
+function qsApplyMedicalTrainingUndoPreview(formatted) {
+    if (!formatted || typeof formatted !== 'object') return;
+    const previewFmt = (typeof normalizeFormattedFields === 'function')
+        ? (normalizeFormattedFields(formatted) || formatted)
+        : formatted;
+    const prevDoc = (window.currentFormattedDoc && typeof window.currentFormattedDoc === 'object')
+        ? window.currentFormattedDoc
+        : {};
+    window.currentFormattedDoc = (typeof normalizeFormattedFields === 'function'
+        ? (normalizeFormattedFields({
+            ...prevDoc,
+            ...previewFmt,
+            clean_transcript: previewFmt.clean_transcript || prevDoc.clean_transcript || '',
+        }) || { ...prevDoc, ...previewFmt })
+        : { ...prevDoc, ...previewFmt });
+    window._medicalHasResult = true;
+    window.medicalActiveTab = 'summary';
+    if (typeof renderTranscriptFromCues === 'function') {
+        try { renderTranscriptFromCues(window.currentSegments || []); } catch (_) {}
+    }
+}
+
+async function qsUndoLastMedicalPractice(options) {
+    const T = typeof window.t === 'function' ? window.t : (k) => k;
+    const statusEl = options && options.statusEl;
+    const setStatus = (text, color) => {
+        if (!statusEl) return;
+        statusEl.textContent = text || '';
+        if (color) statusEl.style.color = color;
+    };
+    if (typeof isMedicalModeEnabled === 'function' && !isMedicalModeEnabled()) {
+        setStatus(T('medical_training_requires_mode'), '#b91c1c');
+        throw new Error(T('medical_training_requires_mode'));
+    }
+    const transcript = qsMedicalTrainingUndoTranscript();
+    setStatus(T('medical_training_undo_previewing'), '#0f766e');
+    if (typeof window.showClinicalTrainingModal === 'function' && transcript) {
+        try { window.showClinicalTrainingModal(); } catch (_) {}
+    }
+    let previewRes;
+    try {
+        previewRes = await medicalTrainingUndoPreview({
+            transcript,
+            target_lang: (typeof getUserTargetLang === 'function' ? getUserTargetLang() : 'he') || 'he',
+        });
+    } catch (e) {
+        if (typeof window.hideClinicalTrainingModal === 'function') {
+            try { window.hideClinicalTrainingModal(); } catch (_) {}
+        }
+        const err = String((e && e.message) || e);
+        if (err === 'no_practice_to_undo') {
+            setStatus(T('medical_training_undo_none'), '#b91c1c');
+        } else {
+            setStatus(String(T('medical_training_undo_failed')).replace('{error}', err.slice(0, 160)), '#b91c1c');
+        }
+        throw e;
+    }
+    if (typeof window.hideClinicalTrainingModal === 'function') {
+        try { window.hideClinicalTrainingModal(); } catch (_) {}
+    }
+    if (!previewRes || previewRes.can_undo === false) {
+        setStatus(T('medical_training_undo_none'), '#b91c1c');
+        return null;
+    }
+    const previewText = qsShortMedicalTrainingUndoPreview(previewRes.formatted);
+    const confirmed = await qsConfirmMedicalTrainingUndoDialog({
+        previewText,
+        restoreDisabled: !!previewRes.restore_disabled,
+        hasTranscript: !!transcript,
+    });
+    if (!confirmed) {
+        setStatus('', '#0f766e');
+        return null;
+    }
+    setStatus(T('medical_training_undoing'), '#0f766e');
+    const undone = await medicalTrainingApi('/api/medical_training/undo', {});
+    window._qsMedicalTrainingEpoch = (Number(window._qsMedicalTrainingEpoch) || 0) + 1;
+    window._medicalPersonalTemplateHydrated = false;
+    window._medicalTrainingCandidatePrompt = '';
+    window._medicalTrainingApprovedCandidatePrompt = '';
+    window._medicalTrainingLastExampleId = '';
+    if (undone && undone.restore_disabled) {
+        if (typeof qsClearMedicalPersonalTrainingLocal === 'function') qsClearMedicalPersonalTrainingLocal();
+        else {
+            window._medicalPersonalTemplateActive = false;
+            try { localStorage.removeItem('qs_medical_personal_template'); } catch (_) {}
+        }
+    } else if (typeof qsApplyMedicalPersonalTemplateMeta === 'function') {
+        qsApplyMedicalPersonalTemplateMeta({
+            resolved_task2_source: 'doctor_profile',
+            profile_status: 'active',
+            section_labels: undone.section_labels,
+            template_headings: undone.template_headings,
+            template_bullets: undone.template_bullets,
+            active_prompt_chars: undone.profile && String(undone.profile.active_prompt || '').length,
+        });
+        if (typeof qsHydrateMedicalPersonalTemplateProfile === 'function') {
+            try { await qsHydrateMedicalPersonalTemplateProfile({ force: true }); } catch (_) {}
+        }
+    }
+    if (previewRes.formatted) qsApplyMedicalTrainingUndoPreview(previewRes.formatted);
+    else if (typeof renderTranscriptFromCues === 'function') {
+        try { renderTranscriptFromCues(window.currentSegments || []); } catch (_) {}
+    }
+    setStatus(
+        undone && undone.restore_disabled ? T('medical_training_undo_done_default') : T('medical_training_undo_done'),
+        '#059669'
+    );
+    if (typeof options.onDone === 'function') {
+        try { options.onDone(undone); } catch (_) {}
+    }
+    return undone;
+}
+window.qsUndoLastMedicalPractice = qsUndoLastMedicalPractice;
+
 /** Ensure server-side training session exists (used when doctor uses the training panel). */
 async function activateMedicalTrainingFlow() {
     const medicalTrainingStatus = document.getElementById('user-menu-medical-training-status');
@@ -16675,6 +16940,7 @@ function renderMedicalTrainingPanel(container) {
         <div class="qs-medical-training-actions">
             ${okBtnHtml}
             <button type="button" id="medical-training-learn-btn" style="${learnBtnStyle}">${learnBtnLabel}</button>
+            <button type="button" id="medical-training-undo-btn" hidden style="padding:10px 14px;border:1px solid #0f766e;border-radius:10px;background:#ffffff;color:#0f766e;font-weight:700;cursor:pointer;">בטל את האימון האחרון</button>
             ${cancelBtnHtml}
             <button type="button" id="medical-training-bold-btn" class="qs-medical-training-bold-btn" title="Ctrl+B" aria-label="Bold">B</button>
         </div>
@@ -16693,9 +16959,29 @@ function renderMedicalTrainingPanel(container) {
     const textarea = panel.querySelector('#medical-training-doctor-summary');
     const message = panel.querySelector('#medical-training-message');
     const learnBtn = panel.querySelector('#medical-training-learn-btn');
+    const undoBtn = panel.querySelector('#medical-training-undo-btn');
     const cancelBtn = panel.querySelector('#medical-training-cancel-btn');
     const okBtn = panel.querySelector('#medical-training-ok-btn');
     const boldBtn = panel.querySelector('#medical-training-bold-btn');
+    if (undoBtn) {
+        medicalTrainingApi('/api/medical_training/undo_status', {}).then((st) => {
+            if (st && st.can_undo) undoBtn.hidden = false;
+        }).catch(() => {});
+        undoBtn.onclick = async () => {
+            undoBtn.disabled = true;
+            try {
+                await qsUndoLastMedicalPractice({
+                    statusEl: message,
+                    onDone: () => {
+                        try { qsRefreshMedicalTrainingModalIfOpen(); } catch (_) {}
+                    },
+                });
+            } catch (_) {
+            } finally {
+                undoBtn.disabled = false;
+            }
+        };
+    }
     if (cancelBtn) {
         cancelBtn.onclick = () => qsCloseMedicalTrainingModal();
     }
@@ -25226,9 +25512,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     md.continued_at = new Date().toISOString();
                     ['patient_name', 'patientName', 'patient_id_number', 'patientIdNumber', 'national_id']
                         .forEach((k) => { try { delete md[k]; } catch (_) {} });
-                    const visitLabel = String(md.visit_date || md.patient_visit_date || '').trim() || 'ביקור';
-                    md.display_name = visitLabel;
-                    md.original_filename = visitLabel;
+                    md.display_name = 'ביקור';
+                    md.original_filename = 'ביקור';
                     try {
                         const micInfo = typeof qsReadMedicalMicInfoForJob === 'function'
                             ? qsReadMedicalMicInfoForJob()

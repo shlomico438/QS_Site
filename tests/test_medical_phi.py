@@ -44,8 +44,9 @@ class MedicalPhiCryptoTests(unittest.TestCase):
         )
         self.assertNotIn("patient_name", sealed)
         self.assertNotIn("patient_id_number", sealed)
-        self.assertEqual(sealed["display_name"], "2026-12-20")
-        self.assertEqual(sealed["original_filename"], "2026-12-20")
+        self.assertEqual(sealed["display_name"], "ביקור")
+        self.assertEqual(sealed["original_filename"], "ביקור")
+        self.assertEqual(sealed["visit_date"], "2026-12-20")
         self.assertTrue(str(sealed["patient_name_enc"]).startswith("qs1:"))
         self.assertTrue(str(sealed["patient_id_number_enc"]).startswith("qs1:"))
         self.assertNotIn("יונתן", str(sealed))
@@ -67,6 +68,18 @@ class MedicalPhiCryptoTests(unittest.TestCase):
         self.assertNotIn("patient_name_enc", safe)
         self.assertNotIn("patient_id_number_enc", safe)
         self.assertFalse(str(safe.get("patient_name") or "").startswith("qs1:"))
+
+    def test_unnamed_visit_public_label_is_bikur_not_the_date(self):
+        sealed = medical_phi.seal_medical_metadata({"visit_date": "2026-12-20"})
+        self.assertEqual(sealed["display_name"], "ביקור")
+        self.assertEqual(sealed["visit_date"], "2026-12-20")
+        legacy = dict(sealed)
+        legacy["display_name"] = "2026-12-20"
+        legacy["original_filename"] = "2026-12-20"
+        safe = medical_phi.client_safe_metadata(legacy, medical=True)
+        self.assertEqual(safe["display_name"], "ביקור")
+        self.assertEqual(safe["visit_date"], "2026-12-20")
+        self.assertFalse(str(safe.get("patient_name") or "").strip())
 
     def test_open_falls_back_to_leftover_plaintext(self):
         opened = medical_phi.open_patient_fields(
