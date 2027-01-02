@@ -303,5 +303,25 @@ class QueueBurnTaskOnEcsTests(unittest.TestCase):
         self.assertIn('"task_id":"t1"', env["BURN_TASK_JSON"])
 
 
+class QueueBurnTaskOnKoyebTests(unittest.TestCase):
+    def test_local_burn_runs_off_the_gevent_threadpool(self):
+        import siteapp
+
+        with patch.object(siteapp, "_resolve_ffmpeg", return_value="ffmpeg"), \
+             patch.object(siteapp, "_save_burn_task"), \
+             patch.object(siteapp, "_spawn_background_os_task") as hub_pool, \
+             patch.object(siteapp, "_spawn_background_real_os_thread") as real_thread:
+            siteapp._queue_burn_task_on_koyeb(
+                task_id="task-local",
+                input_s3_key="users/anonymous/input/clip.mp4",
+                segments=[{"start": 0, "end": 1, "text": "sample"}],
+                user_id="anonymous",
+                callback_url="",
+            )
+        real_thread.assert_called_once()
+        self.assertIs(real_thread.call_args.args[0], siteapp._run_burn_task)
+        hub_pool.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

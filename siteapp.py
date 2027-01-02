@@ -4707,6 +4707,31 @@ def _spawn_background_os_task(fn, *args, **kwargs):
     return gevent.get_hub().threadpool.spawn(_runner)
 
 
+def _spawn_background_real_os_thread(fn, *args, **kwargs):
+    """Fire-and-forget on a true OS thread, outside gevent's threadpool.
+
+    ffmpeg/subprocess on the hub threadpool raises
+    "child watchers are only available on the default loop".
+    """
+    try:
+        RealThread = monkey.get_original('threading', 'Thread')
+    except Exception:
+        RealThread = threading.Thread
+
+    def _runner():
+        _OS_TASK_TLS.off_hub = True
+        try:
+            return fn(*args, **kwargs)
+        except Exception:
+            logging.exception('background real OS thread failed')
+        finally:
+            _OS_TASK_TLS.off_hub = False
+
+    worker = RealThread(target=_runner, name='qs-real-os-bg', daemon=True)
+    worker.start()
+    return worker
+
+
 def _should_preprocess_music_vocals(is_medical, audio_profile_info):
     if is_medical or not _music_vocal_separation_enabled():
         return False
@@ -27025,7 +27050,7 @@ def _queue_burn_task_on_koyeb(task_id, input_s3_key, segments, user_id, callback
     if not (os.path.isfile(ffmpeg_path) or shutil.which(ffmpeg_path)):
         raise RuntimeError('ffmpeg not found on the Koyeb service')
     _save_burn_task(task_id, {'status': 'processing', 'mode': 'koyeb'})
-    _spawn_background_os_task(
+    _spawn_background_real_os_thread(
         _run_burn_task,
         task_id,
         input_s3_key,
