@@ -135,6 +135,26 @@ class MedicalSeoHtmlTests(unittest.TestCase):
         self.assertIn('hreflang="en" href="https://www.getquickscribe.com/en/medical"', html)
         self.assertIn('rel="canonical" href="https://www.getquickscribe.com/medical"', html)
 
+    def test_medical_trailing_slash_redirects(self):
+        response = self.client.get("/medical/")
+        self.assertEqual(response.status_code, 301)
+        location = str(response.headers.get("Location") or "")
+        self.assertTrue(location.endswith("/medical"), location)
+        self.assertFalse(location.endswith("/medical/"), location)
+
+    def test_medical_trailing_slash_keeps_query(self):
+        response = self.client.get("/medical/?ref=gsc")
+        self.assertEqual(response.status_code, 301)
+        location = str(response.headers.get("Location") or "")
+        self.assertTrue(location.endswith("/medical?ref=gsc"), location)
+
+    def test_english_medical_trailing_slash_redirects(self):
+        response = self.client.get("/en/medical/")
+        self.assertEqual(response.status_code, 301)
+        location = str(response.headers.get("Location") or "")
+        self.assertTrue(location.endswith("/en/medical"), location)
+        self.assertFalse(location.endswith("/en/medical/"), location)
+
     def test_sitemap_medical_listed(self):
         import siteapp
 

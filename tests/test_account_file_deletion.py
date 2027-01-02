@@ -23,15 +23,32 @@ class _FakeS3:
             'IsTruncated': False,
         }
 
+    def list_objects_v2(self, **kwargs):
+        prefix = kwargs.get('Prefix') or ''
+        keys = []
+        seen = set()
+        for item in self.versions:
+            key = str(item.get('Key') or '')
+            if key.startswith(prefix) and key not in seen and not item.get('DeleteMarker'):
+                seen.add(key)
+                keys.append({'Key': key})
+        return {'Contents': keys, 'IsTruncated': False}
+
     def delete_objects(self, Bucket, Delete):
         if self.fail_delete:
             return {'Errors': [{'Key': 'x', 'Code': 'AccessDenied'}], 'Deleted': []}
         objects = list((Delete or {}).get('Objects') or [])
         self.deleted.extend(objects)
-        gone = {(item.get('Key'), item.get('VersionId')) for item in objects}
+        gone_versions = {
+            (item.get('Key'), item.get('VersionId'))
+            for item in objects
+            if item.get('VersionId')
+        }
+        gone_keys = {item.get('Key') for item in objects if not item.get('VersionId')}
         self.versions = [
             item for item in self.versions
-            if (item.get('Key'), item.get('VersionId')) not in gone
+            if item.get('Key') not in gone_keys
+            and (item.get('Key'), item.get('VersionId')) not in gone_versions
         ]
         return {'Deleted': objects, 'Errors': []}
 
@@ -104,3 +121,40 @@ class AccountFileDeletionTests(unittest.TestCase):
     def test_rejects_unsafe_user_id(self):
         with self.assertRaises(ValueError):
             self.siteapp._delete_account_storage('../other')
+
+    def test_r2_without_version_listing_deletes_current_objects(self):
+        class _R2NoVersions(_FakeS3):
+            def list_object_versions(self, **kwargs):
+                raise self.siteapp_client_error()
+
+            def siteapp_client_error(self):
+                from botocore.exceptions import ClientError
+                return ClientError(
+                    {'Error': {'Code': 'NotImplemented', 'Message': 'ListObjectVersions not implemented'}},
+                    'ListObjectVersions',
+                )
+
+        standard = _R2NoVersions([
+            {'Key': 'users/doc-1/output/visit.json', 'VersionId': 's1'},
+            {'Key': 'users/other/output/visit.json', 'VersionId': 'keep'},
+        ])
+        docs = _FakeS3([])
+        audio = _FakeS3([])
+        legacy = _FakeS3([])
+        clients = {
+            'standard-bucket': standard,
+            'docs-bucket': docs,
+            'audio-bucket': audio,
+            'legacy-bucket': legacy,
+        }
+
+        deleted = self.siteapp._delete_account_storage(
+            'doc-1',
+            client_factory=lambda bucket: clients[bucket],
+        )
+
+        self.assertEqual(deleted, 1)
+        self.assertEqual(
+            [item['Key'] for item in standard.versions],
+            ['users/other/output/visit.json'],
+        )

@@ -85,7 +85,7 @@
             : '';
 
         return el(`
-        <div id="user-menu-panel" class="user-menu-panel" aria-hidden="true">
+        <div id="user-menu-panel" class="user-menu-panel" aria-hidden="true" inert>
             <div class="user-menu-header">
                 <span class="user-menu-title" data-i18n="profile">${T('profile', 'Profile')}</span>
                 <button type="button" id="user-menu-close" class="user-menu-close-btn" aria-label="${T('close', 'Close')}">×</button>

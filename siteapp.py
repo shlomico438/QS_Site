@@ -11381,37 +11381,69 @@ def _delete_s3_version_batch(client, bucket, objects):
     return deleted
 
 
+def _s3_object_versions_unsupported(exc):
+    """True when the store has no ListObjectVersions API, as with Cloudflare R2."""
+    if isinstance(exc, ClientError):
+        err = (exc.response or {}).get('Error') or {}
+        code = str(err.get('Code') or '')
+        msg = str(err.get('Message') or '')
+        if code in ('NotImplemented', 'MethodNotAllowed'):
+            return True
+        if 'ListObjectVersions not implemented' in msg:
+            return True
+    return 'ListObjectVersions not implemented' in str(exc or '')
+
+
+def _list_s3_current_objects_under_prefix(client, bucket, prefix, exact_key=None):
+    """Current objects only. Used when the store cannot list versions."""
+    found = []
+    for key in _list_s3_keys_under_prefix(client, bucket, prefix):
+        if exact_key and key != exact_key:
+            continue
+        found.append({'Key': key})
+    return found
+
+
 def _list_s3_versions_under_prefix(client, bucket, prefix, exact_key=None):
     """Return Key/VersionId pairs for every version and delete marker under prefix."""
     found = []
     key_marker = None
     version_marker = None
     prefix = str(prefix or '').strip()
-    while True:
-        kwargs = {'Bucket': bucket, 'Prefix': prefix}
-        if key_marker:
-            kwargs['KeyMarker'] = key_marker
-        if version_marker:
-            kwargs['VersionIdMarker'] = version_marker
-        res = client.list_object_versions(**kwargs)
-        for item in (res.get('Versions') or []) + (res.get('DeleteMarkers') or []):
-            key = str((item or {}).get('Key') or '').strip()
-            if not key:
-                continue
-            if exact_key and key != exact_key:
-                continue
-            version_id = str((item or {}).get('VersionId') or '').strip()
-            entry = {'Key': key}
-            if version_id:
-                entry['VersionId'] = version_id
-            found.append(entry)
-        if not res.get('IsTruncated'):
-            break
-        key_marker = res.get('NextKeyMarker')
-        version_marker = res.get('NextVersionIdMarker')
-        if not key_marker:
-            break
-    return found
+    try:
+        while True:
+            kwargs = {'Bucket': bucket, 'Prefix': prefix}
+            if key_marker:
+                kwargs['KeyMarker'] = key_marker
+            if version_marker:
+                kwargs['VersionIdMarker'] = version_marker
+            res = client.list_object_versions(**kwargs)
+            for item in (res.get('Versions') or []) + (res.get('DeleteMarkers') or []):
+                key = str((item or {}).get('Key') or '').strip()
+                if not key:
+                    continue
+                if exact_key and key != exact_key:
+                    continue
+                version_id = str((item or {}).get('VersionId') or '').strip()
+                entry = {'Key': key}
+                if version_id:
+                    entry['VersionId'] = version_id
+                found.append(entry)
+            if not res.get('IsTruncated'):
+                break
+            key_marker = res.get('NextKeyMarker')
+            version_marker = res.get('NextVersionIdMarker')
+            if not key_marker:
+                break
+        return found
+    except Exception as exc:
+        if not _s3_object_versions_unsupported(exc):
+            raise
+        logging.warning(
+            "S3 ListObjectVersions unsupported bucket=%s; deleting current objects only",
+            bucket,
+        )
+        return _list_s3_current_objects_under_prefix(client, bucket, prefix, exact_key=exact_key)
 
 
 def _delete_s3_prefix_versions(client, bucket, prefix):
@@ -13486,7 +13518,7 @@ def delete_account():
                 return jsonify({"error": "Could not delete the account files. Please try again."}), 500
         # Delete all jobs for this user
         jobs_url = f"{supabase_url}/rest/v1/jobs?user_id=eq.{user_id}"
-        _supabase_http_request(
+        r_jobs = _supabase_http_request(
             'DELETE',
             jobs_url,
             headers={
@@ -13497,6 +13529,13 @@ def delete_account():
             timeout=15,
             retries=1,
         )
+        if r_jobs.status_code not in (200, 204):
+            logging.error(
+                "delete_account jobs delete failed user=%s status=%s",
+                user_id[:8],
+                r_jobs.status_code,
+            )
+            return jsonify({"error": "Could not close the account. Please try again."}), 500
         # Delete user from Auth (admin)
         r_del = _supabase_http_request(
             'DELETE',
@@ -13597,10 +13636,17 @@ def index_en_slash():
 
 
 @app.route('/medical')
-@app.route('/medical/')
 def medical_app():
     """Dedicated entry URL for HIPAA/clinical mode (parallel to the in-app medical toggle)."""
     return render_template('index.html', medical_entry=True)
+
+
+@app.route('/medical/')
+def medical_app_slash():
+    # Canonical Hebrew medical home is /medical (no trailing slash), matching /en/medical/.
+    qs = request.query_string.decode('utf-8', errors='ignore')
+    target = '/medical' + (('?' + qs) if qs else '')
+    return redirect(target, code=301)
 
 
 @app.route('/en/medical')

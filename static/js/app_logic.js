@@ -10228,8 +10228,21 @@ function closeUserMenuOnClickOutside(e) {
 function closeUserMenu() {
     const panel = document.getElementById('user-menu-panel');
     if (panel) {
+        const active = document.activeElement;
+        if (active && panel.contains(active)) {
+            const trigger = document.getElementById('nav-user-name-trigger');
+            const triggerMobile = document.getElementById('nav-user-name-trigger-mobile');
+            const focusTarget = (trigger && trigger.offsetParent !== null)
+                ? trigger
+                : ((triggerMobile && triggerMobile.offsetParent !== null) ? triggerMobile : (trigger || triggerMobile));
+            try { active.blur(); } catch (_) {}
+            if (focusTarget && typeof focusTarget.focus === 'function') {
+                try { focusTarget.focus(); } catch (_) {}
+            }
+        }
         panel.classList.remove('is-open');
         panel.setAttribute('aria-hidden', 'true');
+        panel.setAttribute('inert', '');
         document.removeEventListener('click', closeUserMenuOnClickOutside);
     }
 }
@@ -10320,16 +10333,18 @@ async function toggleUserMenu() {
     const panel = document.getElementById('user-menu-panel');
     if (!panel) return;
     ensureUserMenuCloseButton();
-    const isOpen = panel.classList.toggle('is-open');
-    panel.setAttribute('aria-hidden', isOpen ? 'false' : 'true');
-    if (isOpen) {
-        try { window.qsCloseMobileNav(); } catch (_) {}
-        const { data: { user } } = await supabase.auth.getUser();
-        if (user) loadUserMenuProfile(user);
-        document.addEventListener('click', closeUserMenuOnClickOutside);
-    } else {
-        document.removeEventListener('click', closeUserMenuOnClickOutside);
+    const isOpen = !panel.classList.contains('is-open');
+    if (!isOpen) {
+        closeUserMenu();
+        return;
     }
+    panel.classList.add('is-open');
+    panel.setAttribute('aria-hidden', 'false');
+    panel.removeAttribute('inert');
+    try { window.qsCloseMobileNav(); } catch (_) {}
+    const { data: { user } } = await supabase.auth.getUser();
+    if (user) loadUserMenuProfile(user);
+    document.addEventListener('click', closeUserMenuOnClickOutside);
 }
 
 /** Populate user menu panel with name + email (editable), note, Save and Cancel. */
@@ -10615,7 +10630,7 @@ async function loadUserMenuProfile(user) {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${session.access_token}` }
                 });
-                const data = res.ok ? await res.json().catch(() => ({})) : {};
+                const data = await res.json().catch(() => ({}));
                 if (!res.ok) {
                     const msg = data.error || res.statusText || (T('save_failed') || 'Failed');
                     if (typeof showStatus === 'function') showStatus(msg, true);
