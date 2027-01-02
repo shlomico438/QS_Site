@@ -18578,16 +18578,21 @@ def api_translate_segments():
     data = request.json or {}
     segments = data.get('segments') or []
     target_lang = data.get('targetLang') or data.get('target_lang') or 'he'
+    job_id = str(data.get('jobId') or data.get('job_id') or '').strip()
     if not isinstance(segments, list):
         return jsonify({"error": "segments must be an array"}), 400
+    timing_user = None
+    if job_id:
+        timing_user, denied = _translate_job_timing_user_or_denied(job_id)
+        if denied:
+            return denied
     _translate_in_flight += 1
     logging.info("GPT translate: in_flight=%d (concurrent requests)", _translate_in_flight)
     try:
         translated, meta = translate_segments(segments, target_lang=target_lang)
         elapsed = time.time() - t0
-        last_job, callback_at, last_user_id = _get_last_callback_for_gpt()
-        if last_job and callback_at is not None and (time.time() - callback_at) < 120:
-            _update_job_timings(last_job, user_id=last_user_id, gpt_sec=elapsed)
+        if job_id and timing_user:
+            _update_job_timings(job_id, user_id=timing_user, gpt_sec=elapsed)
         return jsonify({"segments": translated, "meta": meta})
     finally:
         _translate_in_flight -= 1
@@ -18956,7 +18961,7 @@ def _medical_apply_format_guardrail(raw_text: str, out: dict, target_lang: str =
     return safe
 
 
-def _format_request_is_music_context(data, job_id=None):
+def _format_request_is_music_context(data, job_id=None, *, check_owner=False):
     """True when regular GPT formatting belongs to a job classified as music."""
     def _opts_music(opts):
         return (
@@ -18972,6 +18977,8 @@ def _format_request_is_music_context(data, job_id=None):
 
     jid = str(job_id or '').strip()
     if not jid:
+        return False
+    if check_owner and not _regular_caller_may_use_job(jid):
         return False
 
     pending = pending_job_info.get(jid) if isinstance(pending_job_info.get(jid), dict) else {}
@@ -19089,6 +19096,17 @@ def api_format_transcript_summary():
             is_medical = True
     req_job_id = (data.get('jobId') or data.get('job_id') or '').strip() or None
     req_user_id = (data.get('userId') or data.get('user_id') or '').strip() or None
+    # Regular path: signed-in identity comes from the token. Guests cannot
+    # present a body user id to touch a signed-in row.
+    if not is_medical:
+        auth_uid = _supabase_user_id_from_request()
+        if auth_uid:
+            req_user_id = auth_uid
+            denied = _regular_format_job_denied(req_job_id, auth_uid)
+            if denied:
+                return denied
+        else:
+            req_user_id = 'anonymous'
     # Prefer authenticated user for medical Task 2 / personal template lookup.
     if is_medical:
         auth_uid = _supabase_user_id_from_request()
@@ -19115,7 +19133,9 @@ def api_format_transcript_summary():
             denied = medical_web_clinical_denied(account, data)
             if denied:
                 return denied
-    is_music_format = (not is_medical) and _format_request_is_music_context(data, req_job_id)
+    is_music_format = (not is_medical) and _format_request_is_music_context(
+        data, req_job_id, check_owner=True
+    )
     read_retries = max(0, int(os.environ.get('GPT_FORMAT_READ_RETRIES', '2') or 0))
 
     def _apply_format_timing(elapsed):
@@ -19127,7 +19147,10 @@ def api_format_transcript_summary():
                 timing_job_id = last_job
                 timing_user_id = timing_user_id or last_user_id
         if timing_job_id:
-            _update_job_timings(timing_job_id, user_id=timing_user_id, gpt_format_sec=elapsed)
+            if not is_medical:
+                timing_user_id = _regular_format_timing_user(timing_job_id, timing_user_id)
+            if timing_user_id:
+                _update_job_timings(timing_job_id, user_id=timing_user_id, gpt_format_sec=elapsed)
 
     if _gpt_disabled():
         raw_disabled = str(data.get('text') or '').strip()
@@ -19177,7 +19200,10 @@ def api_format_transcript_summary():
                 timing_job_id = last_job
                 timing_user_id = timing_user_id or last_user_id
         if timing_job_id:
-            _update_job_timings(timing_job_id, user_id=timing_user_id, gpt_format_sec=elapsed)
+            if not is_medical:
+                timing_user_id = _regular_format_timing_user(timing_job_id, timing_user_id)
+            if timing_user_id:
+                _update_job_timings(timing_job_id, user_id=timing_user_id, gpt_format_sec=elapsed)
 
     def _run_cleanup_only(raw):
         cleanup_timeout = int(os.environ.get('GPT_FORMAT_CLEANUP_TIMEOUT_SEC', '180') or 180)
@@ -20682,7 +20708,8 @@ def api_registration_feedback():
         if not email:
             return jsonify({"error": "email required for feedback"}), 400
         source = str(data.get("source") or "auth_modal").strip()[:80] or "auth_modal"
-        user_id = str(data.get("userId") or data.get("user_id") or "").strip() or None
+        # Body userId is not verified. Store the token user only.
+        user_id = _supabase_user_id_from_request()
         stored = _persist_user_feedback(
             email=email,
             name=name,
@@ -25595,7 +25622,7 @@ _burn_tasks_lock = threading.Lock()
 _BURN_TASK_KEEP_KEYS = (
     'runpod_run_id', 'output_s3_key', 'endpoint_id', 'notify_email', 'user_id',
     'job_id', 'subtitle_s3_key', 'safe_name', 'mode', 'bucket', 'started_at',
-    'subtitle_format',
+    'subtitle_format', 'input_s3_key', 'owner_key',
 )
 
 
@@ -25701,6 +25728,155 @@ def _load_burn_task(task_id):
         with _burn_tasks_lock:
             burn_tasks[task_id] = _merge_burn_info(burn_tasks.get(task_id) or {}, merged)
     return dict(burn_tasks.get(task_id) or merged or {})
+
+
+def _burn_regular_owner_or_denied(input_s3_key):
+    """Owner for a regular burn. Foreign or medical keys return 404.
+
+    Signed-in callers must present a verified token; the body user id is ignored.
+    Guests may burn only anonymous regular keys.
+    """
+    key = str(input_s3_key or '').strip().replace('\\', '/')
+    if not key or key.startswith('/') or '..' in key.split('/'):
+        return None, (jsonify({"error": "Not found"}), 404)
+    if _is_medical_s3_key(key):
+        return None, (jsonify({"error": "Not found"}), 404)
+    token_uid = _supabase_user_id_from_request()
+    if token_uid:
+        if not assert_s3_key_owned(key, token_uid):
+            return None, (jsonify({"error": "Not found"}), 404)
+        return token_uid, None
+    if _is_anonymous_standard_s3_key(key) and not _is_medical_s3_key(key):
+        return 'anonymous', None
+    return None, (jsonify({"error": "Not found"}), 404)
+
+
+def _burn_task_owner_denied(info):
+    """404 unless the caller owns this burn task. Guest tasks stay reachable by task id."""
+    info = info if isinstance(info, dict) else {}
+    owner = str(info.get('user_id') or '').strip()
+    key = str(info.get('input_s3_key') or info.get('output_s3_key') or '').strip()
+    key_owner = _s3_key_owner_id(key)
+    owner_key = str(info.get('owner_key') or '').strip()
+    if not key_owner and owner_key:
+        key_owner = owner_key
+    guest_task = (
+        (not owner or owner.lower() == 'anonymous')
+        and (not key_owner or key_owner.lower() == 'anonymous')
+        and not _is_medical_s3_key(key)
+    )
+    if guest_task:
+        return None
+    auth_uid = _supabase_user_id_from_request()
+    if auth_uid and owner and auth_uid == owner:
+        return None
+    if auth_uid and key_owner and auth_uid == key_owner and not _is_medical_s3_key(key):
+        return None
+    return jsonify({"status": "not_found"}), 404
+
+
+def _regular_format_job_denied(job_id, auth_uid):
+    """404 when a signed-in caller names a job that belongs to someone else."""
+    jid = str(job_id or '').strip()
+    uid = str(auth_uid or '').strip()
+    if not jid or not uid:
+        return None
+    row = _job_row_for_access(jid)
+    owner = ''
+    if isinstance(row, dict):
+        owner = str(row.get('user_id') or '').strip()
+    if not owner:
+        owner = str(_job_owner_user_id(jid) or '').strip()
+    if not owner or owner.lower() == 'anonymous' or owner == uid:
+        return None
+    return jsonify({"error": "Not found"}), 404
+
+
+def _regular_format_timing_user(job_id, user_id):
+    """Timing user for the regular summary path. Never a body id for a signed-in row."""
+    uid = str(user_id or '').strip()
+    jid = str(job_id or '').strip()
+    if uid and uid.lower() != 'anonymous':
+        if jid and _regular_format_job_denied(jid, uid):
+            return None
+        return uid
+    if not jid:
+        return 'anonymous'
+    row = _job_row_for_access(jid)
+    owner = str((row or {}).get('user_id') or '').strip() if isinstance(row, dict) else ''
+    if not owner:
+        owner = str(_job_owner_user_id(jid) or '').strip()
+    if owner and owner.lower() != 'anonymous':
+        return None
+    return 'anonymous'
+
+
+def _regular_job_row_owner(row):
+    if not isinstance(row, dict):
+        return ''
+    owner = str(row.get('user_id') or '').strip()
+    if owner:
+        return owner
+    return _s3_key_owner_id(str(row.get('input_s3_key') or ''))
+
+
+def _regular_caller_may_use_job(job_id):
+    """True when this caller owns the regular job, or it is their guest job.
+
+    Signed-in ownership comes from the Supabase jobs row. A guest may use only
+    an anonymous regular job. Memory is used only to refuse a known foreign owner.
+    """
+    jid = str(job_id or '').strip()
+    if not jid:
+        return False
+    auth_uid = str(_supabase_user_id_from_request() or '').strip()
+    row = _job_row_for_access(jid)
+    if isinstance(row, dict):
+        if _jobs_row_is_medical(row):
+            return False
+        owner = _regular_job_row_owner(row)
+        if auth_uid:
+            return bool(owner) and owner == auth_uid
+        return (not owner) or owner.lower() == 'anonymous'
+    if _cached_job_looks_medical(jid):
+        return False
+    mem_owner = str(_job_owner_user_id(jid) or '').strip()
+    if auth_uid:
+        return bool(mem_owner) and mem_owner == auth_uid
+    return (not mem_owner) or mem_owner.lower() == 'anonymous'
+
+
+def _translate_job_timing_user_or_denied(job_id):
+    """Owner allowed to receive a translate gpt_sec write, or a 404 response.
+
+    Signed-in callers must match the Supabase jobs row. Guests may update only
+    their own anonymous job.
+    """
+    jid = str(job_id or '').strip()
+    if not jid:
+        return None, None
+    auth_uid = str(_supabase_user_id_from_request() or '').strip()
+    row = _job_row_for_access(jid)
+    if auth_uid:
+        if not isinstance(row, dict) or _jobs_row_is_medical(row):
+            return None, (jsonify({"error": "Not found"}), 404)
+        owner = _regular_job_row_owner(row)
+        if owner != auth_uid:
+            return None, (jsonify({"error": "Not found"}), 404)
+        return auth_uid, None
+    if isinstance(row, dict):
+        if _jobs_row_is_medical(row):
+            return None, (jsonify({"error": "Not found"}), 404)
+        owner = _regular_job_row_owner(row)
+        if owner and owner.lower() != 'anonymous':
+            return None, (jsonify({"error": "Not found"}), 404)
+        return 'anonymous', None
+    if _cached_job_looks_medical(jid):
+        return None, (jsonify({"error": "Not found"}), 404)
+    mem_owner = str(_job_owner_user_id(jid) or '').strip()
+    if mem_owner and mem_owner.lower() != 'anonymous':
+        return None, (jsonify({"error": "Not found"}), 404)
+    return 'anonymous', None
 
 
 def _task_id_for_runpod_run(runpod_run_id):
@@ -26969,22 +27145,24 @@ def burn_subtitles_server():
         data = request.json or {}
         input_s3_key = data.get('input_s3_key')
         segments = data.get('segments', [])
-        user_id = data.get('userId') or data.get('user_id')
         subtitle_style = (data.get('subtitle_style') or 'tiktok').strip() or 'tiktok'
         subtitle_color = (data.get('subtitle_color') or 'yellow').strip() or 'yellow'
         is_portrait = bool(data.get('is_portrait'))
         force_local_burn = bool(data.get('force_local_burn'))
         notify_email = (data.get('notify_email') or '').strip() or None
         job_id = data.get('job_id')
-        if not input_s3_key or not segments or not user_id:
+        if not input_s3_key or not segments:
             return jsonify({"error": "input_s3_key, segments, and userId required"}), 400
-        if not input_s3_key.startswith(f"users/{user_id}/"):
-            return jsonify({"error": "Access denied"}), 403
+        user_id, owner_denied = _burn_regular_owner_or_denied(input_s3_key)
+        if owner_denied:
+            return owner_denied
 
         task_id = str(uuid.uuid4())
         _save_burn_task(task_id, {
             'status': 'processing',
             'user_id': user_id,
+            'owner_key': 'anonymous' if user_id == 'anonymous' else user_id,
+            'input_s3_key': input_s3_key,
             'job_id': job_id,
             'notify_email': notify_email,
             'bucket': os.environ.get('S3_BUCKET'),
@@ -27310,6 +27488,9 @@ def burn_subtitles_status():
             info = _reconcile_burn_task(task_id, info)
         if not info:
             return jsonify({"status": "not_found"}), 404
+        denied = _burn_task_owner_denied(info)
+        if denied:
+            return denied
         status = info.get('status', 'processing')
         out = {"task_id": task_id, "status": status}
         if status == 'failed':

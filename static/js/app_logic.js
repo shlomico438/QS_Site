@@ -7247,6 +7247,10 @@ async function qsSupabaseAccessToken() {
         || url.indexOf('/api/charge_job_credits') >= 0
         || url.indexOf('/api/format_transcript_summary') >= 0
         || url.indexOf('/api/export_docx') >= 0
+        || url.indexOf('/api/burn_subtitles_server') >= 0
+        || url.indexOf('/api/burn_subtitles_status') >= 0
+        || url.indexOf('/api/registration-feedback') >= 0
+        || url.indexOf('/api/translate_segments') >= 0
     );
     window.fetch = async function (input, init) {
         try {
