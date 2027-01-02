@@ -156,7 +156,7 @@ class BurnEngineTests(unittest.TestCase):
         ):
             self.assertEqual(siteapp._burn_engine(), "runpod")
 
-    def test_prefers_koyeb_over_runpod_when_enabled(self):
+    def test_prefers_runpod_over_koyeb_when_both_enabled(self):
         import siteapp
 
         with patch.object(siteapp, "SIMULATION_MODE", False), patch.object(
@@ -169,6 +169,31 @@ class BurnEngineTests(unittest.TestCase):
                 "BURN_ECS_SUBNETS": "",
                 "BURN_LAMBDA_FUNCTION_NAME": "",
                 "BURN_LAMBDA_FUNCTION_ARN": "",
+            },
+            clear=False,
+        ):
+            self.assertEqual(siteapp._burn_engine(), "runpod")
+
+    def test_uses_koyeb_only_when_runpod_is_unavailable(self):
+        import siteapp
+
+        with patch.object(siteapp, "SIMULATION_MODE", False), patch.object(
+            siteapp, "RUNPOD_API_KEY", ""
+        ), patch.object(siteapp, "RUNPOD_CPU_ENDPOINT_ID", ""), patch.object(
+            siteapp, "RUNPOD_MOVIE_ENDPOINT_ID", ""
+        ), patch.object(siteapp, "RUNPOD_ENDPOINT_ID", ""), patch.dict(
+            "os.environ",
+            {
+                "BURN_ON_KOYEB": "true",
+                "BURN_ECS_TASK_DEFINITION": "",
+                "BURN_ECS_SUBNETS": "",
+                "BURN_LAMBDA_FUNCTION_NAME": "",
+                "BURN_LAMBDA_FUNCTION_ARN": "",
+                "RUNPOD_API_KEY": "",
+                "RUNPOD_CPU_ENDPOINT_ID": "",
+                "RUNPOD_MOVIE_ENDPOINT_ID": "",
+                "RUNPOD_ENDPOINT_ID": "",
+                "RUNPOD_BURN_ENDPOINT_ID": "",
             },
             clear=False,
         ):
@@ -321,6 +346,69 @@ class QueueBurnTaskOnKoyebTests(unittest.TestCase):
         real_thread.assert_called_once()
         self.assertIs(real_thread.call_args.args[0], siteapp._run_burn_task)
         hub_pool.assert_not_called()
+
+
+class BurnServerDispatchOrderTests(unittest.TestCase):
+    def setUp(self):
+        import siteapp
+
+        self.siteapp = siteapp
+        self.client = siteapp.app.test_client()
+        self._sim = siteapp.SIMULATION_MODE
+        siteapp.SIMULATION_MODE = False
+        self._tasks = dict(siteapp.burn_tasks)
+        siteapp.burn_tasks.clear()
+
+    def tearDown(self):
+        self.siteapp.SIMULATION_MODE = self._sim
+        self.siteapp.burn_tasks.clear()
+        self.siteapp.burn_tasks.update(self._tasks)
+
+    def _guest_body(self):
+        return {
+            "input_s3_key": "users/anonymous/input/clip.mp4",
+            "segments": [{"start": 0, "end": 1, "text": "sample"}],
+            "userId": "anonymous",
+        }
+
+    def test_site_burn_dispatches_to_runpod_before_koyeb(self):
+        siteapp = self.siteapp
+        with patch.object(siteapp, "_burn_input_size_bytes", return_value=12), \
+             patch.object(siteapp, "_persist_burn_task_s3"), \
+             patch.object(siteapp, "_load_burn_task_s3", return_value={}), \
+             patch.object(siteapp, "_burn_ecs_configured", return_value=False), \
+             patch.object(siteapp, "_burn_use_runpod", return_value=True), \
+             patch.object(siteapp, "_burn_on_koyeb", return_value=True), \
+             patch.object(siteapp, "_burn_allow_local_fallback", return_value=True), \
+             patch.object(siteapp, "_burn_lambda_function_name", return_value=""), \
+             patch.object(siteapp, "_runpod_burn_endpoint_id", return_value="cpu-ep"), \
+             patch.object(siteapp, "_queue_burn_task_on_runpod") as runpod_queue, \
+             patch.object(siteapp, "_queue_burn_task_on_koyeb") as koyeb_queue:
+            response = self.client.post("/api/burn_subtitles_server", json=self._guest_body())
+        self.assertEqual(response.status_code, 202)
+        payload = response.get_json()
+        self.assertEqual(payload["mode"], "runpod")
+        runpod_queue.assert_called_once()
+        koyeb_queue.assert_not_called()
+
+    def test_site_burn_falls_back_to_koyeb_after_runpod_dispatch_fails(self):
+        siteapp = self.siteapp
+        with patch.object(siteapp, "_burn_input_size_bytes", return_value=12), \
+             patch.object(siteapp, "_persist_burn_task_s3"), \
+             patch.object(siteapp, "_load_burn_task_s3", return_value={}), \
+             patch.object(siteapp, "_burn_ecs_configured", return_value=False), \
+             patch.object(siteapp, "_burn_use_runpod", return_value=True), \
+             patch.object(siteapp, "_burn_on_koyeb", return_value=True), \
+             patch.object(siteapp, "_burn_allow_local_fallback", return_value=True), \
+             patch.object(siteapp, "_burn_lambda_function_name", return_value=""), \
+             patch.object(siteapp, "_queue_burn_task_on_runpod", side_effect=RuntimeError("runpod down")), \
+             patch.object(siteapp, "_queue_burn_task_on_koyeb") as koyeb_queue:
+            response = self.client.post("/api/burn_subtitles_server", json=self._guest_body())
+        self.assertEqual(response.status_code, 202)
+        payload = response.get_json()
+        self.assertEqual(payload["mode"], "koyeb")
+        self.assertEqual(payload["fallback_from"], "runpod")
+        koyeb_queue.assert_called_once()
 
 
 if __name__ == "__main__":

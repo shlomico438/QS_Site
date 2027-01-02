@@ -1989,7 +1989,7 @@ _KOYEB_BURN_MAX_BYTES = 512 * 1024 * 1024
 
 
 def _burn_on_koyeb():
-    """Run subtitle burn with ffmpeg on this service instead of RunPod CPU."""
+    """Allow Koyeb/site ffmpeg as a last-resort burn fallback."""
     raw = os.environ.get('BURN_ON_KOYEB')
     if raw is None or str(raw).strip() == '':
         return False
@@ -2054,7 +2054,9 @@ def _burn_use_runpod(force_local=False):
 def _burn_engine(force_local=False):
     """Preferred burn backend: ecs | runpod | lambda | local | none.
 
-    ECS Fargate RunTask is preferred so RunPod CPU (and Lambda) can be removed.
+    ECS Fargate RunTask is preferred when configured. Otherwise movie burn
+    goes to RunPod CPU (cpu_image_burn) so ffmpeg stays off the Site service.
+    Koyeb/local ffmpeg is last, for simulation or explicit fallback.
     """
     if force_local:
         return 'local'
@@ -2065,13 +2067,11 @@ def _burn_engine(force_local=False):
         return 'local' if _burn_allow_local_fallback() else 'none'
     if _burn_ecs_configured():
         return 'ecs'
-    if _burn_on_koyeb():
-        return 'local'
     if _burn_use_runpod(force_local=False):
         return 'runpod'
     if _burn_lambda_function_name():
         return 'lambda'
-    if _burn_allow_local_fallback():
+    if _burn_on_koyeb() or _burn_allow_local_fallback():
         return 'local'
     return 'none'
 
@@ -27211,7 +27211,7 @@ def burn_subtitles_server():
         engine_order = []
         if engine and engine != 'none':
             engine_order.append(engine)
-        for candidate in ('ecs', 'local', 'runpod', 'lambda'):
+        for candidate in ('ecs', 'runpod', 'lambda', 'local'):
             if candidate not in engine_order:
                 if candidate == 'ecs' and _burn_ecs_configured():
                     engine_order.append(candidate)
