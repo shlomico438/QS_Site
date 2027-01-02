@@ -376,6 +376,77 @@ def _pcm16_level(chunk: bytes) -> tuple[int, int]:
     return int((total / samples) ** 0.5) if samples else 0, peak
 
 
+# Same speech floor as the medical site and Windows helper (RMS 0.02 of full scale).
+_LIVE_SPEECH_RMS = int(0.02 * 32768)
+_LIVE_LOW_VOLUME_STOP_SEC_DEFAULT = 15 * 60
+
+
+def _live_low_volume_stop_sec() -> float:
+    try:
+        return max(1.0, float(os.environ.get('MEDICAL_LIVE_LOW_VOLUME_STOP_SEC', str(_LIVE_LOW_VOLUME_STOP_SEC_DEFAULT)) or _LIVE_LOW_VOLUME_STOP_SEC_DEFAULT))
+    except (TypeError, ValueError):
+        return float(_LIVE_LOW_VOLUME_STOP_SEC_DEFAULT)
+
+
+def _live_low_volume_should_stop(bridge, chunk: bytes, now: float | None = None) -> bool:
+    """True after continuous low-volume audio reaches the stop window.
+
+    Speech resets the clock. Quiet room audio and silence both count.
+    """
+    if bridge is None or getattr(bridge, '_low_volume_stopped', False):
+        return bool(getattr(bridge, '_low_volume_stopped', False))
+    rms, _peak = _pcm16_level(chunk or b'')
+    stamp = time.monotonic() if now is None else float(now)
+    if rms >= _LIVE_SPEECH_RMS:
+        bridge._low_volume_since = 0.0
+        return False
+    since = float(getattr(bridge, '_low_volume_since', 0.0) or 0.0)
+    if since <= 0:
+        bridge._low_volume_since = stamp
+        return False
+    if (stamp - since) < _live_low_volume_stop_sec():
+        return False
+    bridge._low_volume_stopped = True
+    return True
+
+
+def _stop_live_stream_for_low_volume(sid, bridge) -> dict:
+    """Close the live engine after prolonged low volume. Never logs audio."""
+    sid = str(sid or '')
+    payload = {
+        'type': 'error',
+        'error': 'low_volume_timeout',
+        'ok': False,
+        'message': 'Live transcription stopped after 15 minutes of low volume',
+    }
+    _SOCKETIO_SESSION_OWNERS.pop(sid, None)
+    if _SOCKETIO_BRIDGES.get(sid) is bridge:
+        _SOCKETIO_BRIDGES.pop(sid, None)
+    try:
+        send = getattr(bridge, '_send', None)
+        if callable(send):
+            send(payload)
+    except Exception:
+        logger.debug('low volume stop emit failed', exc_info=True)
+    try:
+        close = getattr(bridge, 'close', None)
+        if callable(close):
+            close()
+    except Exception:
+        logger.debug('low volume stop close failed', exc_info=True)
+    try:
+        finish = getattr(bridge, 'finish', None)
+        if callable(finish):
+            try:
+                finish(stop_timeout_sec=2.0)
+            except TypeError:
+                finish()
+    except Exception:
+        logger.debug('low volume stop finish failed', exc_info=True)
+    logger.info('transcribe low-volume stop sid=%s', sid[:12])
+    return payload
+
+
 _TOKEN_SPLIT = re.compile(r'[\s.,;:!?،۔]+')
 
 
@@ -2270,6 +2341,8 @@ def register_transcribe_socketio_handlers(socketio) -> None:
                 )
             return
         bridge.handle_audio(chunk)
+        if _live_low_volume_should_stop(bridge, chunk):
+            return _stop_live_stream_for_low_volume(sid, bridge)
         # Let the waiting GET send its ping. Skipping this lets audio POSTs
         # starve the poll until Engine.IO expires the sid (~60s → Invalid session).
         _yield_hub()
@@ -2323,6 +2396,7 @@ def run_transcribe_websocket_session(ws) -> dict:
     logger.info('transcribe ws session opened')
     bridge = TranscribeStreamBridge(lambda payload: _ws_send_json_from_hub(ws, payload))
     authorized = False
+    stopped_for_low_volume = False
 
     try:
         bridge.send_connected()
@@ -2363,7 +2437,17 @@ def run_transcribe_websocket_session(ws) -> dict:
                     _ws_send_json(ws, {'type': 'error', 'error': 'medical_auth_required'})
                     break
                 bridge.handle_audio(bytes(message))
+                if _live_low_volume_should_stop(bridge, bytes(message)):
+                    _stop_live_stream_for_low_volume('', bridge)
+                    stopped_for_low_volume = True
+                    break
 
+        if stopped_for_low_volume:
+            return {
+                'type': 'error',
+                'error': 'low_volume_timeout',
+                'ok': False,
+            }
         result_payload = bridge.finish()
         _ws_send_json(ws, result_payload)
         return result_payload
@@ -2472,6 +2556,10 @@ def register_transcribe_websocket_routes(app: Flask) -> None:
         if not chunk:
             return jsonify({'ok': False, 'error': 'empty_audio'}), 400
         bridge.handle_audio(chunk)
+        if _live_low_volume_should_stop(bridge, chunk):
+            # 200 keeps the helper from treating this like a missing bridge and
+            # continuing on the socket.
+            return jsonify(_stop_live_stream_for_low_volume(sid, bridge)), 200
         _yield_hub()
         payload = _medical_live_glossary_payload(bridge.latest_audio_ack())
         if not payload:

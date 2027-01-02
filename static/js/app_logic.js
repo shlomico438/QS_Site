@@ -24597,6 +24597,31 @@ document.addEventListener('DOMContentLoaded', () => {
         window._qsMedicalMicSilenceWatchGen = (Number(window._qsMedicalMicSilenceWatchGen) || 0) + 1;
     }
 
+    async function qsStopMedicalLiveForLowVolume() {
+        if (window._medicalLowVolumeStopBusy) return;
+        if (window._medicalRecordingToggleBusy) {
+            setTimeout(() => { void qsStopMedicalLiveForLowVolume(); }, 300);
+            return;
+        }
+        window._medicalLowVolumeStopBusy = true;
+        try {
+            const msg = qsMedicalMicT(
+                'medical_mic_low_volume_stopped',
+                'Live transcription stopped after 15 minutes of low volume. Press record to continue.'
+            );
+            if (typeof showStatus === 'function') showStatus(msg, true, { duration: 10000 });
+            qsCancelMedicalMicSilenceWatch();
+            const rec = window._medicalRecorder;
+            // Pause keeps the visit. Abort closes Soniox, which pause leaves open.
+            if (rec && rec.state === 'recording') {
+                await toggleMedicalRecording();
+            }
+            try { await abortMedicalAwsTranscribeStream({ emitStop: true }); } catch (_) {}
+        } finally {
+            window._medicalLowVolumeStopBusy = false;
+        }
+    }
+
     function qsArmMedicalMicSilenceWatch(stream) {
         if (typeof isMedicalModeEnabled !== 'function' || !isMedicalModeEnabled()) return;
         qsCancelMedicalMicSilenceWatch();
@@ -24629,6 +24654,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const meterFreezeMs = 5000;
         const hwMuteMs = 2000;
         const lowMs = 30000;
+        const lowStopMs = 15 * 60 * 1000;
+        let lowStopSince = 0;
+        let lowStopFired = false;
 
         const enterHealth = () => {
             phase = 'health';
@@ -24724,6 +24752,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 startedAt += held;
                 if (zeroSince) zeroSince += held;
                 if (lowSince) lowSince += held;
+                if (lowStopSince) lowStopSince += held;
                 if (mutedSince) mutedSince += held;
                 if (startupZeroSince) startupZeroSince += held;
                 // Pause/resume restarts AWS Transcribe with a fresh meter (ticks reset to 0).
@@ -24809,8 +24838,16 @@ document.addEventListener('DOMContentLoaded', () => {
                 zeroSince = 0;
                 zeroSamples = 0;
                 lowSince = 0;
+                lowStopSince = 0;
+                lowStopFired = false;
                 cutoffNotified = false;
                 lowNotified = false;
+                return;
+            }
+            if (!lowStopSince) lowStopSince = Date.now();
+            if (!lowStopFired && (Date.now() - lowStopSince) >= lowStopMs) {
+                lowStopFired = true;
+                void qsStopMedicalLiveForLowVolume();
                 return;
             }
             if (rms < silenceLevel) {
@@ -26360,6 +26397,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 renderMedicalLiveStreamTranscript(t);
             },
             onStatus: (s) => {
+                if (String(s || '') === 'low_volume_timeout') {
+                    void qsStopMedicalLiveForLowVolume();
+                    return;
+                }
                 qsNoteMedicalLiveStreamBanner(s);
                 renderMedicalLiveStreamStatus(s);
             },

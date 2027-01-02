@@ -453,6 +453,14 @@ export class MedicalAwsTranscribeStream {
             const err = String(msg.error || msg.message || 'transcribe_stream_error');
             const region = msg.region ? ` (region=${msg.region})` : '';
             console.error('[transcribe-stream] server error', err + region);
+            if (err === 'low_volume_timeout') {
+                this._sessionWanted = false;
+                this._feedPaused = true;
+                this._ready = false;
+                this._transportArmed = false;
+                this._emitStatus('low_volume_timeout');
+                return;
+            }
             const recoverable = /soniox_disconnected|soniox_connect_failed/.test(err);
             if (
                 recoverable

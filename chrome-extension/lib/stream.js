@@ -165,7 +165,10 @@ export class MedicalLiveStream {
     }
     if (type === 'error') {
       this.failed = true;
-      this.onError(String(payload.error || 'stream_error'));
+      const err = String(payload.error || 'stream_error');
+      this.onError(err === 'low_volume_timeout'
+        ? 'Live transcription stopped after 15 minutes of low volume'
+        : err);
       this.onStatus('error');
     }
   }
