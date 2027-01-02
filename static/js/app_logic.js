@@ -18923,7 +18923,7 @@ window.downloadFile = async function(type, bypassUser = null, options = {}) {
         const heightPx = (video.videoHeight && video.videoHeight > 0) ? video.videoHeight : 0;
         const isPortrait = heightPx > 0 && widthPx > 0 && heightPx > widthPx;
         logMovieStage('Video OK', { durationSec, widthPx, heightPx, isPortrait });
-        const inputS3Key = localStorage.getItem('lastS3Key');
+        let inputS3Key = localStorage.getItem('lastS3Key');
         if (!inputS3Key || !inputS3Key.startsWith('users/')) {
             logMovieStage('No/invalid lastS3Key', inputS3Key ? inputS3Key.substring(0, 30) + '…' : 'null');
             if (typeof showStatus === 'function') {
@@ -18953,6 +18953,10 @@ window.downloadFile = async function(type, bypassUser = null, options = {}) {
                 logMovieStage('Ensuring job record');
                 await ensureJobRecordOnExport();
                 logMovieStage('Job record done', { tookMs: Date.now() - tJob });
+            }
+            const claimedS3Key = String(localStorage.getItem('lastS3Key') || '').trim();
+            if (claimedS3Key.startsWith('users/')) {
+                inputS3Key = claimedS3Key;
             }
             logMovieStage('Fetching simulation_mode');
             let isSimulation = false;
@@ -19155,6 +19159,7 @@ window.downloadFile = async function(type, bypassUser = null, options = {}) {
             const start = Date.now();
             let statusJson = { status: 'processing' };
             let pollCount = 0;
+            let missingPolls = 0;
             const tPollStart = Date.now();
             logMovieStage('Polling burn status started', { pollIntervalMs: pollInterval, maxWaitMs: maxWait });
             while (statusJson.status === 'processing' && (Date.now() - start) < maxWait) {
@@ -19166,11 +19171,19 @@ window.downloadFile = async function(type, bypassUser = null, options = {}) {
                 try {
                     const statusRes = await fetch(`/api/burn_subtitles_status?task_id=${encodeURIComponent(taskId)}`);
                     if (statusRes.ok) {
+                        missingPolls = 0;
                         statusJson = await statusRes.json();
-                    } else if (statusRes.status !== 404) {
+                    } else if (statusRes.status === 404) {
+                        missingPolls++;
+                        logMovieStage('Polling burn status missing', { pollCount, missingPolls });
+                        if (missingPolls >= 8) {
+                            throw new Error('Burn status was not found');
+                        }
+                    } else {
                         logMovieStage('Polling burn status HTTP error', { status: statusRes.status, pollCount });
                     }
                 } catch (pollErr) {
+                    if (pollErr && pollErr.message === 'Burn status was not found') throw pollErr;
                     logMovieStage('Polling burn status network error', { pollCount, error: String(pollErr && pollErr.message || pollErr) });
                 }
             }

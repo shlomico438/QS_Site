@@ -150,6 +150,29 @@ class IdorPhase2Tests(unittest.TestCase):
         self.assertEqual(payload["status"], "completed")
         self.assertEqual(payload["output_url"], "https://example.test/a-movie")
 
+    def test_signed_in_burn_maps_stale_anonymous_key_after_claim(self):
+        claimed = f"users/{USER_A}/input/guest.mp4"
+        with self._as_user(USER_A), patch.object(
+            siteapp, "_s3_object_exists", side_effect=lambda bucket, key: key == claimed
+        ):
+            started = self.client.post(
+                "/api/burn_subtitles_server",
+                json=self._burn_body(GUEST_KEY, USER_A),
+            )
+        self.assertEqual(started.status_code, 202)
+        task_id = started.get_json()["task_id"]
+        self.assertEqual(siteapp.burn_tasks[task_id]["user_id"], USER_A)
+        self.assertEqual(siteapp.burn_tasks[task_id]["input_s3_key"], claimed)
+
+    def test_signed_in_cannot_burn_unclaimed_anonymous_key(self):
+        with self._as_user(USER_A), patch.object(siteapp, "_s3_object_exists", return_value=False):
+            denied = self.client.post(
+                "/api/burn_subtitles_server",
+                json=self._burn_body(GUEST_KEY, USER_A),
+            )
+        self.assertEqual(denied.status_code, 404)
+        _assert_no_leak(self, denied)
+
     def test_guest_burn_and_status_still_work_for_anonymous_keys(self):
         started = self.client.post("/api/burn_subtitles_server", json=self._burn_body(GUEST_KEY, "anonymous"))
         self.assertEqual(started.status_code, 202)

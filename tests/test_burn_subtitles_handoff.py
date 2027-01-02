@@ -259,6 +259,32 @@ class BurnMovieSizeTests(unittest.TestCase):
         )
 
 
+class QueueBurnTaskOnRunpodTests(unittest.TestCase):
+    def test_paused_endpoint_is_not_retried(self):
+        import siteapp
+
+        paused = MagicMock()
+        paused.status_code = 409
+        paused.text = '{"status":409,"detail":"Endpoint is paused (max_workers=0)."}'
+        paused.content = b"{}"
+        with patch.object(siteapp, "_prepare_burn_worker_input", return_value=({"task": "burn_subtitles"}, {})), \
+             patch.object(siteapp, "_runpod_burn_endpoint_id", return_value="cpu-ep"), \
+             patch.object(siteapp, "RUNPOD_API_KEY", "k"), \
+             patch.object(siteapp.requests, "post", return_value=paused) as post, \
+             patch.object(siteapp.time, "sleep") as sleeper:
+            with self.assertRaises(RuntimeError) as raised:
+                siteapp._queue_burn_task_on_runpod(
+                    task_id="t-paused",
+                    input_s3_key="users/anonymous/input/clip.mp4",
+                    segments=[{"start": 0, "end": 1, "text": "sample"}],
+                    user_id="anonymous",
+                    callback_url="https://example.test/callback",
+                )
+        self.assertIn("paused", str(raised.exception).lower())
+        self.assertEqual(post.call_count, 1)
+        sleeper.assert_not_called()
+
+
 class QueueBurnTaskOnEcsTests(unittest.TestCase):
     def test_run_task_receives_burn_payload_env(self):
         import siteapp

@@ -25755,6 +25755,19 @@ def _load_burn_task(task_id):
     return dict(burn_tasks.get(task_id) or merged or {})
 
 
+def _burn_claimed_input_key_for_signed_in_caller(input_s3_key, user_id):
+    """Map a stale guest key to the claimed users/{uid}/ object when it exists."""
+    key = str(input_s3_key or '').strip().replace('\\', '/')
+    uid = str(user_id or '').strip()
+    if not uid or not _is_anonymous_standard_s3_key(key):
+        return key
+    rewritten = _rewrite_anonymous_standard_s3_key(key, uid)
+    bucket = (os.environ.get('S3_BUCKET') or '').strip()
+    if rewritten and bucket and _s3_object_exists(bucket, rewritten):
+        return rewritten
+    return key
+
+
 def _burn_regular_owner_or_denied(input_s3_key):
     """Owner for a regular burn. Foreign or medical keys return 404.
 
@@ -26995,12 +27008,17 @@ def _queue_burn_task_on_runpod(task_id, input_s3_key, segments, user_id, callbac
     r = None
     last_err = None
     for attempt in range(1, max_attempts + 1):
+        paused = False
         try:
             r = requests.post(endpoint_url, json=payload, headers=headers, timeout=dispatch_timeout)
             if r.status_code in (200, 201, 202):
                 break
-            # Retry transient upstream statuses.
-            if r.status_code in (408, 409, 425, 429, 500, 502, 503, 504) and attempt < max_attempts:
+            body_text = str(r.text or '')
+            paused = r.status_code == 409 and (
+                'paused' in body_text.lower() or 'max_workers=0' in body_text.lower()
+            )
+            # Retry transient upstream statuses. A paused endpoint will not recover mid-request.
+            if (not paused) and r.status_code in (408, 409, 425, 429, 500, 502, 503, 504) and attempt < max_attempts:
                 sleep_s = backoff_sec * attempt
                 logging.warning(
                     "RunPod burn dispatch transient HTTP %s (attempt %s/%s), retrying in %.1fs",
@@ -27008,10 +27026,10 @@ def _queue_burn_task_on_runpod(task_id, input_s3_key, segments, user_id, callbac
                 )
                 time.sleep(sleep_s)
                 continue
-            raise RuntimeError(f"RunPod movie dispatch failed ({r.status_code}): {str(r.text)[:300]}")
+            raise RuntimeError(f"RunPod movie dispatch failed ({r.status_code}): {body_text[:300]}")
         except Exception as e:
             last_err = e
-            if attempt >= max_attempts:
+            if paused or attempt >= max_attempts:
                 break
             sleep_s = backoff_sec * attempt
             logging.warning(
@@ -27178,6 +27196,9 @@ def burn_subtitles_server():
         job_id = data.get('job_id')
         if not input_s3_key or not segments:
             return jsonify({"error": "input_s3_key, segments, and userId required"}), 400
+        token_uid = _supabase_user_id_from_request()
+        if token_uid:
+            input_s3_key = _burn_claimed_input_key_for_signed_in_caller(input_s3_key, token_uid)
         user_id, owner_denied = _burn_regular_owner_or_denied(input_s3_key)
         if owner_denied:
             return owner_denied
